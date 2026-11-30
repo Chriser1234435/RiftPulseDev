@@ -20,7 +20,7 @@ type Limits = {
 };
 type AudioPayload = {
   config: AudioConfig; assets: AudioAsset[]; tier: "free" | "premium";
-  limits: Limits; storageAvailable: boolean; billingReady: boolean; billingPortalReady: boolean;
+  limits: Limits; storageAvailable: boolean; hasTtsPass: boolean;
   usage: { assetCount: number; usedBytes: number; uploads: number; classAOperations: number; classBDownloads: number };
 };
 const providerNames: Record<AudioProvider, string> = {
@@ -50,7 +50,6 @@ export default function AudioSettingsPanel() {
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [uploading, setUploading] = useState(false);
-  const [billingBusy, setBillingBusy] = useState(false);
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
   const [previewUrl, setPreviewUrl] = useState("");
   const [notice, setNotice] = useState("");
@@ -73,20 +72,6 @@ export default function AudioSettingsPanel() {
     }
   };
 
-  const startBillingAction = async () => {
-    if (!payload) return;
-    setBillingBusy(true); setError(""); setNotice("");
-    try {
-      const endpoint = payload.tier === "premium" ? "/api/v1/billing/portal" : "/api/v1/billing/checkout";
-      const response = await fetch(endpoint, { method: "POST", credentials: "include" });
-      const result = await response.json().catch(() => ({}));
-      if (!response.ok) throw new Error(result?.error?.message || "Could not open Premium billing.");
-      if (typeof result.url !== "string") throw new Error("Stripe did not return a billing URL.");
-      window.location.assign(result.url);
-    } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "Could not open Premium billing.");
-    } finally { setBillingBusy(false); }
-  };
   useEffect(() => { void reload(); }, []);
   useEffect(() => {
     if (!previewUrl) return;
@@ -95,6 +80,7 @@ export default function AudioSettingsPanel() {
 
   const hasOverride = selectedProvider !== "default"
     && !!config?.platformOverrides[selectedProvider];
+  const hasTtsAccess = payload?.tier === "premium" || payload?.hasTtsPass === true;
   const profile = useMemo(() => {
     if (!config) return DEFAULT_AUDIO_CONFIG.defaults;
     return selectedProvider === "default"
@@ -250,8 +236,8 @@ export default function AudioSettingsPanel() {
       <div className="section-heading audio-settings-heading">
         <div><div className="section-overline">IN-GAME AUDIO</div><h3>TTS & Sound Alerts</h3>
           <p>Configure speech and custom stream sounds. Playback happens in the paired Beat Saber mod, not on this page.</p></div>
-        <span className={`audio-plan-pill ${payload?.tier === "premium" ? "premium" : "free"}`}>{payload?.tier === "premium" ? "RIFTPULSE PREMIUM" : "FREE PLAN"}</span>
-        <button className="audio-plan-action" onClick={() => void startBillingAction()} disabled={billingBusy || (payload?.tier === "premium" ? !payload?.billingPortalReady : !payload?.billingReady)}>{billingBusy ? "Opening…" : payload?.tier === "premium" ? "Manage Premium" : payload?.billingReady ? "Upgrade to Premium" : "Premium setup needed"}</button>
+        <span className={`audio-plan-pill ${payload?.tier === "premium" ? "premium" : payload?.hasTtsPass ? "pass" : "free"}`}>{payload?.tier === "premium" ? "RIFTPULSE PREMIUM" : payload?.hasTtsPass ? "24H TTS PASS" : "FREE PLAN"}</span>
+        <button className="audio-plan-action" onClick={() => window.location.assign("/pricing")}>View pricing</button>
       </div>
 
       {loading ? <div className="audio-state"><RefreshCw size={17} className="spin" /> Loading audio settings…</div> : !config || !payload ? (
@@ -271,7 +257,7 @@ export default function AudioSettingsPanel() {
           <div className="audio-card audio-platform-card">
             <div className="audio-card-title"><div><b>Configuration profile</b><small>One shared default with optional platform-specific overrides.</small></div></div>
             <div className="audio-profile-picker">
-            <p className="audio-hint">{payload.tier === "free" ? "Free uses the shared profile. Per-platform overrides and expanded TTS settings are Premium features." : "Premium unlocks separate Twitch, YouTube, and TikTok profiles."}</p>
+            <p className="audio-hint">{payload.tier === "premium" ? "Premium unlocks separate Twitch, YouTube, and TikTok profiles." : payload.hasTtsPass ? "Your 24-hour pass unlocks expanded TTS controls only. Per-platform profiles and expanded sound storage remain Premium features." : "Free uses the shared profile. A 24-hour pass unlocks expanded TTS controls; per-platform profiles and expanded sound storage require Premium."}</p>
               <label>Profile
                 <select value={selectedProvider} onChange={event => setSelectedProvider(event.target.value as "default" | AudioProvider)}>
                   <option value="default">Shared default</option>
@@ -292,7 +278,7 @@ export default function AudioSettingsPanel() {
               </div>
               <div className="audio-field-grid">
                 <label>Language<input value={profile.tts.language} disabled={selectedProvider !== "default" && !hasOverride} maxLength={24} onChange={event => updateTts({ language: event.target.value })} placeholder="en-US" /></label>
-                <label>PCVR voice name (Quest uses its system voice)<input value={profile.tts.voice} disabled={payload.tier !== "premium" || (selectedProvider !== "default" && !hasOverride)} maxLength={80} onChange={event => updateTts({ voice: event.target.value })} placeholder="default" /></label>
+                <label>PCVR voice name (Quest uses its system voice)<input value={profile.tts.voice} disabled={!hasTtsAccess || (selectedProvider !== "default" && !hasOverride)} maxLength={80} onChange={event => updateTts({ voice: event.target.value })} placeholder="default" /></label>
               </div>
               <div className="audio-check-row">
                 <label><input type="checkbox" checked={profile.tts.speakChat} disabled={selectedProvider !== "default" && !hasOverride} onChange={event => updateTts({ speakChat: event.target.checked })} /> Speak chat</label>
@@ -352,7 +338,7 @@ export default function AudioSettingsPanel() {
             <span>{notice && <><Check size={15} /> {notice}</>}{error && <span className="audio-error">{error}</span>}</span>
             <div><button className="audio-secondary-button" onClick={() => void reload()} disabled={loading}><RefreshCw size={14} /> Refresh</button><button className="audio-save-button" onClick={() => void save()} disabled={saving || loading}>{saving ? "Saving…" : "Save audio settings"}</button></div>
           </div>
-          <p className="audio-hint audio-premium-note">Premium quotas are enforced by a signed server-side subscription entitlement. The Upgrade button is enabled after the site owner configures Stripe Checkout and its signed subscription webhook.</p>
+          <p className="audio-hint audio-premium-note">Your plan and 24-hour TTS pass are enforced by RiftPulse on the server and follow your account across paired PCVR and Quest devices. A TTS pass unlocks expanded speech settings only; Premium unlocks the full audio feature set. Visit Pricing to upgrade or manage your subscription.</p>
         </>
       )}
     </section>

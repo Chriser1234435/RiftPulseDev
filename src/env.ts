@@ -39,7 +39,7 @@ export interface Env {
   TWITCH_CLIENT_SECRET?: string;
   /** Exact registered Twitch OAuth callback URI. */
   TWITCH_REDIRECT_URI?: string;
-  /** Twitch EventSub webhook HMAC secret (10–100 chars); never commit the value. */
+  /** Twitch EventSub webhook HMAC secret; never commit the value. */
   TWITCH_EVENTSUB_SECRET?: string;
   /** Google OAuth web client ID for YouTube read-only access. */
   YOUTUBE_CLIENT_ID?: string;
@@ -57,12 +57,18 @@ export interface Env {
   RAILWAY_API_URL?: string;
   /** Canonical base URL for auth redirects and cookies. */
   APP_BASE_URL?: string;
-  /** Stripe secret key for Premium Checkout and the customer billing portal. */
-  STRIPE_SECRET_KEY?: string;
-  /** Stripe recurring Premium Price ID. */
-  STRIPE_PREMIUM_PRICE_ID?: string;
-  /** Stripe endpoint signing secret for subscription webhook verification. */
-  STRIPE_WEBHOOK_SECRET?: string;
+  /** Paddle API key; store as a Cloudflare Worker secret. */
+  PADDLE_API_KEY?: string;
+  /** Paddle notification destination signing secret; store as a Worker secret. */
+  PADDLE_WEBHOOK_SECRET?: string;
+  /** Paddle client-side token; safe to return to the authenticated pricing page. */
+  PADDLE_CLIENT_TOKEN?: string;
+  /** "sandbox" or "live". Keep sandbox enabled until the adult account owner approves production billing. */
+  PADDLE_ENV?: string;
+  /** Recurring monthly RiftPulse Premium price ID from the Paddle catalog. */
+  PADDLE_PREMIUM_PRICE_ID?: string;
+  /** One-time 24-hour TTS access price ID from the Paddle catalog. */
+  PADDLE_TTS_24H_PRICE_ID?: string;
   /** Comma-separated exact trusted browser origins. */
   TRUSTED_ORIGINS?: string;
 }

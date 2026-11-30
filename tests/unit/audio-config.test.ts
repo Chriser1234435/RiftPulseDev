@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   AUDIO_LIMITS, AUDIO_EVENT_KINDS, DEFAULT_AUDIO_CONFIG,
-  applyAudioTierLimits, inspectWav, resolveAudioProfile, sanitizeAudioConfig,
+  applyAudioTierLimits, applyAudioTtsPassLimits, inspectWav, resolveAudioProfile, sanitizeAudioConfig,
 } from "../../packages/shared/src/audio-config.ts";
 
 function makeWav(durationMs = 1000, channels = 1, sampleRate = 24000, bits = 16, format = 1): Uint8Array {
@@ -131,4 +131,33 @@ test("Free and Premium upload/storage limits remain bounded", () => {
   assert.equal(AUDIO_LIMITS.premium.maxAssets, 25);
   assert.equal(AUDIO_LIMITS.premium.maxFileBytes, 10 * 1024 * 1024);
   assert.equal(AUDIO_LIMITS.premium.maxStorageBytes, 250 * 1024 * 1024);
+});
+
+
+test("24-hour TTS pass unlocks Premium speech limits without unlocking Premium sound features", () => {
+  const assetId = "12345678-1234-1234-1234-123456789abc";
+  const config = sanitizeAudioConfig({
+    version: 1,
+    defaults: {
+      tts: {
+        enabled: true, voice: "pass-voice", rate: 2, pitch: 0.5,
+        maxChars: 240, cooldownMs: 500, blockedWords: Array(100).fill("blocked"),
+      },
+      soundAlerts: {
+        events: Object.fromEntries(AUDIO_EVENT_KINDS.map(kind => [
+          kind, { enabled: true, assetId },
+        ])),
+      },
+    },
+    platformOverrides: { twitch: { tts: { voice: "platform-voice" } } },
+  });
+  assert.ok(config);
+  const limited = applyAudioTtsPassLimits(config);
+  assert.equal(limited.defaults.tts.voice, "pass-voice");
+  assert.equal(limited.defaults.tts.maxChars, 240);
+  assert.equal(limited.defaults.tts.cooldownMs, 500);
+  assert.equal(limited.defaults.tts.rate, 2);
+  assert.equal(limited.defaults.tts.blockedWords.length, 100);
+  assert.equal(AUDIO_EVENT_KINDS.filter(kind => limited.defaults.soundAlerts.events[kind].assetId).length, 3);
+  assert.deepEqual(limited.platformOverrides, {});
 });

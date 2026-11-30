@@ -22,3 +22,11 @@ KICK_CLIENT_SECRET=<kick-client-secret>
 KICK_REDIRECT_URI=http://127.0.0.1:5173/api/v1/providers/kick/callback
 # Generate a separate random secret for the isolated TikTok connector bridge; never reuse an app or OAuth secret.
 TIKTOK_CONNECTOR_INGEST_SECRET=<random-tiktok-bridge-hmac-secret>
+
+# Paddle sandbox only. Use sandbox catalog IDs/tokens; keep secret values local.
+PADDLE_ENV=sandbox
+PADDLE_API_KEY=<paddle-sandbox-api-key>
+PADDLE_WEBHOOK_SECRET=<paddle-sandbox-notification-secret>
+PADDLE_CLIENT_TOKEN=<paddle-sandbox-client-token>
+PADDLE_PREMIUM_PRICE_ID=<paddle-premium-monthly-price-id>
+PADDLE_TTS_24H_PRICE_ID=<paddle-tts-24h-price-id>

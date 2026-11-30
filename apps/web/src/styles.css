@@ -1237,3 +1237,75 @@ body{
 @media(max-width:480px){.audio-settings-footer{align-items:stretch;flex-direction:column}.audio-settings-footer>div{display:grid;grid-template-columns:1fr 1fr}.audio-event-row{grid-template-columns:minmax(92px,1fr) minmax(100px,1.1fr) 55px;gap:5px}.audio-event-row select{font-size:9px!important}.audio-field-grid{grid-template-columns:1fr}}
 .audio-plan-action{display:inline-flex;align-items:center;justify-content:center;min-height:34px;border:1px solid #78bfa0;border-radius:9px;padding:8px 12px;background:#245a45;color:#effff5;font-size:10px;font-weight:850;cursor:pointer;white-space:nowrap}
 .audio-plan-action:disabled{opacity:.5;cursor:not-allowed}
+
+/* RiftPulse pricing and Paddle checkout page */
+.pricing-page{width:min(1240px,100%);margin:0 auto;display:grid;gap:20px;color:#edf1ff}
+.pricing-hero{position:relative;overflow:hidden;padding:34px clamp(22px,4vw,42px);border:1px solid #37304f;border-radius:17px;background:radial-gradient(ellipse at 90% 5%,#51407855,transparent 42%),linear-gradient(135deg,#171b2b,#101521 62%,#102127)}
+.pricing-overline{display:flex;align-items:center;gap:8px;color:#b5a0f5;font:10px ui-monospace,Consolas,monospace;letter-spacing:1.3px}
+.pricing-hero h1{max-width:720px;margin:13px 0 10px;color:#f4f3ff;font-size:clamp(31px,4vw,49px);line-height:1.08;letter-spacing:-1.8px}
+.pricing-hero h1 span{color:#b9a2ff}
+.pricing-hero>p{max-width:740px;margin:0;color:#9ca7bd;font-size:13px;line-height:1.8}
+.pricing-trust-points{display:flex;flex-wrap:wrap;gap:10px 20px;margin-top:22px}
+.pricing-trust-points span{display:inline-flex;align-items:center;gap:7px;color:#b8c3d7;font-size:10px}
+.pricing-trust-points svg{color:#8bdec9}
+.pricing-notice{display:flex;align-items:center;gap:9px;padding:12px 14px;border:1px solid #2b5b4b;border-radius:9px;background:#142b25;color:#a5efd2;font-size:11px}
+.pricing-notice.is-error{border-color:#68404c;background:#2b1923;color:#ffc0c9}
+.pricing-current-state{display:flex;align-items:center;justify-content:space-between;gap:18px;padding:17px 19px;border:1px solid #2a3446;border-radius:12px;background:linear-gradient(145deg,#131b28,#0f151f)}
+.pricing-current-state>div:first-child{display:grid;gap:6px;min-width:0}
+.pricing-state-label{color:#9887c8;font:9px ui-monospace,Consolas,monospace;letter-spacing:1.2px}
+.pricing-current-state b{color:#edf1ff;font-size:13px}
+.pricing-current-state small{color:#8995aa;font-size:10px;line-height:1.6}
+.pricing-pass-line{display:flex;align-items:center;gap:6px;color:#9fe6d3!important}
+.pricing-current-actions{display:flex;flex-wrap:wrap;gap:8px}
+.pricing-secondary-button{display:inline-flex;align-items:center;justify-content:center;gap:7px;min-height:35px;padding:8px 11px;border:1px solid #354158;border-radius:7px;background:#171f2d;color:#cbd4e6;font-size:10px}
+.pricing-secondary-button:hover{border-color:#6e5a9b;color:#e3d7ff}
+.pricing-offers{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));align-items:stretch;gap:14px}
+.pricing-offer-card{position:relative;display:flex;flex-direction:column;min-width:0;padding:20px;border:1px solid #293346;border-radius:13px;background:linear-gradient(150deg,#141b28,#0f151f)}
+.pricing-offer-card.is-premium{border-color:#6955a0;background:radial-gradient(ellipse at 50% 0,#59408035,transparent 55%),linear-gradient(150deg,#19182a,#101521);box-shadow:0 12px 38px #0003}
+.pricing-offer-card.pricing-pass-card{border-color:#315c59;background:radial-gradient(ellipse at 90% 0,#1b6a5b25,transparent 48%),linear-gradient(150deg,#121e24,#0f151f)}
+.pricing-recommended{display:flex;align-items:center;gap:6px;margin:-20px -20px 17px;padding:9px 13px;border-bottom:1px solid #50416e;border-radius:12px 12px 0 0;background:#28203a;color:#cab9ff;font:9px ui-monospace,Consolas,monospace;letter-spacing:.7px}
+.pricing-offer-top{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:15px}
+.pricing-plan-label{padding:5px 7px;border:1px solid #39445a;border-radius:5px;background:#1a2533;color:#bdc8da;font:9px ui-monospace,Consolas,monospace;letter-spacing:.8px}
+.pricing-plan-label.premium{border-color:#59467d;background:#281f3c;color:#d2c0ff}
+.pricing-plan-label.pass{border-color:#315d58;background:#18342f;color:#9de2d4}
+.pricing-plan-status{color:#8591a6;font-size:9px;text-align:right}
+.pricing-offer-card h2{margin:0 0 8px;color:#f0f2fc;font-size:19px;line-height:1.25;letter-spacing:-.4px}
+.pricing-offer-copy{min-height:52px;margin:0;color:#909bb0;font-size:10px;line-height:1.7}
+.pricing-price{display:flex;align-items:baseline;flex-wrap:wrap;gap:8px;margin:18px 0 14px;padding-bottom:15px;border-bottom:1px solid #293244}
+.pricing-price b{color:#faf9ff;font-size:29px;letter-spacing:-1px}
+.pricing-price span{color:#8d99ad;font-size:10px}
+.pricing-benefits{display:grid;gap:10px;padding:0;margin:0 0 20px;list-style:none}
+.pricing-benefits li{display:flex;align-items:flex-start;gap:8px;color:#b7c1d3;font-size:10px;line-height:1.55}
+.pricing-benefits li svg{flex-shrink:0;margin-top:1px;color:#71d8b6}
+.pricing-benefits li svg.not-included{color:#d28a98}
+.pricing-free-button,.pricing-primary-button,.pricing-pass-button{display:flex;align-items:center;justify-content:center;gap:8px;min-height:40px;width:100%;margin-top:auto;padding:10px 12px;border:1px solid #38445a;border-radius:8px;font-size:10px;font-weight:700}
+.pricing-free-button{background:#1b2432;color:#aeb9cb}
+.pricing-primary-button{border-color:#9878e4;background:linear-gradient(135deg,#9d81ec,#7046ce);color:#fff;box-shadow:0 7px 18px #7652cd36}
+.pricing-primary-button:hover{filter:brightness(1.08)}
+.pricing-pass-button{border-color:#3c8e81;background:linear-gradient(135deg,#237d70,#18554f);color:#effffb}
+.pricing-fine-print{display:block;margin-top:10px;color:#738097;font-size:8px;line-height:1.6;text-align:center}
+.pricing-comparison,.pricing-promo{padding:22px;border:1px solid #293346;border-radius:13px;background:#101722}
+.pricing-section-heading{margin-bottom:16px}
+.pricing-section-heading h2,.pricing-promo h2{margin:7px 0;color:#f0f2fc;font-size:21px;letter-spacing:-.6px}
+.pricing-section-heading p,.pricing-promo p{margin:0;color:#8995aa;font-size:10px;line-height:1.7}
+.pricing-table-wrap{width:100%;overflow-x:auto;border:1px solid #293346;border-radius:9px}
+.pricing-table{width:100%;border-collapse:collapse;min-width:560px;background:#0d141e}
+.pricing-table th,.pricing-table td{padding:11px 13px;border-bottom:1px solid #222d3e;text-align:left;font-size:10px}
+.pricing-table thead th{background:#171f2d;color:#b9a8ef;font:9px ui-monospace,Consolas,monospace;letter-spacing:.8px}
+.pricing-table tbody th{width:48%;color:#b7c2d5;font-weight:550}
+.pricing-table td{color:#a6b2c6}
+.pricing-table td svg.included{color:#6eddb7}
+.pricing-table td svg.excluded{color:#758095}
+.pricing-table tr:last-child th,.pricing-table tr:last-child td{border-bottom:0}
+.pricing-promo{display:grid;grid-template-columns:1.2fr .8fr;align-items:center;gap:25px;background:linear-gradient(135deg,#171627,#101722)}
+.pricing-promo label{display:grid;gap:7px;color:#d8dcef;font-size:10px;font-weight:650}
+.pricing-promo input{width:100%;height:41px;padding:0 11px;border:1px solid #3a3c55;border-radius:7px;background:#0b111b;color:#f2f2ff;font-size:11px}
+.pricing-promo label small{color:#78849b;font-size:8px;font-weight:400;line-height:1.6}
+.pricing-footnote{display:flex;align-items:flex-start;gap:10px;padding:14px 16px;border:1px solid #293a43;border-radius:10px;background:#101d22;color:#94a9aa}
+.pricing-footnote svg{flex-shrink:0;margin-top:2px;color:#80d8c1}
+.pricing-footnote p{margin:0;font-size:9px;line-height:1.75}
+.pricing-setup-note{display:flex;align-items:flex-start;gap:8px;padding:12px 14px;border:1px solid #51452f;border-radius:9px;background:#241f17;color:#d8bd8b;font-size:9px;line-height:1.6}
+.audio-plan-pill.pass{border-color:#315d58;background:#18342f;color:#9de2d4}
+@media(max-width:1050px){.pricing-offers{grid-template-columns:repeat(2,minmax(0,1fr))}.pricing-offer-card.pricing-pass-card{grid-column:1/-1}.pricing-offer-card.pricing-pass-card .pricing-benefits{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:780px){.pricing-page{gap:14px}.pricing-hero{padding:26px 22px}.pricing-current-state{align-items:flex-start;flex-direction:column}.pricing-current-actions{width:100%}.pricing-offers{grid-template-columns:1fr}.pricing-offer-card.pricing-pass-card{grid-column:auto}.pricing-offer-card.pricing-pass-card .pricing-benefits{grid-template-columns:1fr}.pricing-promo{grid-template-columns:1fr;gap:17px}.pricing-comparison,.pricing-promo{padding:17px}}
+@media(max-width:520px){.pricing-hero{padding:23px 17px}.pricing-hero h1{font-size:31px}.pricing-trust-points{gap:9px 13px}.pricing-offer-card{padding:17px}.pricing-recommended{margin:-17px -17px 15px}.pricing-current-state{padding:15px}.pricing-current-actions{display:grid;grid-template-columns:1fr 1fr}.pricing-secondary-button{font-size:9px;padding:8px 6px}.pricing-table th,.pricing-table td{padding:10px}.pricing-footnote{padding:12px}}

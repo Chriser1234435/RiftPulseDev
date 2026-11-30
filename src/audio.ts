@@ -1,8 +1,8 @@
 import type { Env } from "./env.ts";
 import { createAuth } from "./auth.ts";
-import { handleBillingRequest } from "./billing.ts";
+
 import {
-  AUDIO_LIMITS, DEFAULT_AUDIO_CONFIG, applyAudioTierLimits, inspectWav, sanitizeAudioConfig,
+  AUDIO_LIMITS, DEFAULT_AUDIO_CONFIG, applyAudioTierLimits, applyAudioTtsPassLimits, inspectWav, sanitizeAudioConfig,
 } from "../packages/shared/src/audio-config.ts";
 
 const JSON_HEADERS = {
@@ -59,6 +59,32 @@ async function getTier(env: Env, accountId: string): Promise<"free" | "premium">
     "SELECT tier, status FROM account_entitlements WHERE account_id = ? LIMIT 1",
   ).bind(accountId).first<{ tier: string; status: string }>();
   return row?.tier === "premium" && row.status === "active" ? "premium" : "free";
+}
+async function hasActiveTtsPass(env: Env, accountId: string): Promise<boolean> {
+  if (!env.DB) return false;
+  const now = new Date().toISOString();
+  const pass = await env.DB.prepare(
+    "SELECT id FROM account_passes WHERE account_id = ? AND pass_key = 'tts_24h' AND status = 'active' AND starts_at <= ? AND expires_at > ? ORDER BY expires_at DESC LIMIT 1",
+  ).bind(accountId, now, now).first<{ id: string }>();
+  return !!pass;
+}
+function effectiveLimits(tier: "free" | "premium", hasTtsPass: boolean) {
+  const base = AUDIO_LIMITS[tier];
+  if (tier === "premium" || !hasTtsPass) return base;
+  const premium = AUDIO_LIMITS.premium;
+  return {
+    ...base,
+    maxTtsChars: premium.maxTtsChars,
+    minTtsCooldownMs: premium.minTtsCooldownMs,
+    minTtsRate: premium.minTtsRate,
+    maxTtsRate: premium.maxTtsRate,
+    maxBlockedWords: premium.maxBlockedWords,
+  };
+}
+function applyAccountAudioLimits(config: ReturnType<typeof getConfig> extends Promise<infer T> ? T : never,
+  tier: "free" | "premium", hasTtsPass: boolean) {
+  return tier === "premium" ? applyAudioTierLimits(config, "premium")
+    : hasTtsPass ? applyAudioTtsPassLimits(config) : applyAudioTierLimits(config, "free");
 }
 async function getConfig(env: Env, accountId: string) {
   if (!env.DB) return DEFAULT_AUDIO_CONFIG;
@@ -117,14 +143,8 @@ function wavResponse(bytes: ArrayBuffer, etag?: string): Response {
   if (etag) headers.set("etag", etag);
   return new Response(bytes, { status: 200, headers });
 }
-function readLimit(tier: "free" | "premium") {
-  return AUDIO_LIMITS[tier];
-}
-
 /** Handles private account/device audio routes before the general Railway API proxy. */
 export async function handleAudioRequest(request: Request, env: Env, requestId: string): Promise<Response | null> {
-  const billingResponse = await handleBillingRequest(request, env, requestId);
-  if (billingResponse) return billingResponse;
   const url = new URL(request.url);
   const path = url.pathname;
   const isDevicePath = path === "/api/v1/device/audio/config" || path.startsWith("/api/v1/device/audio/assets/");
@@ -137,11 +157,15 @@ export async function handleAudioRequest(request: Request, env: Env, requestId: 
     if (request.method !== "GET") return error(405, "method_not_allowed", "This audio route only supports GET.", requestId);
     const accountId = await deviceAccount(request, env);
     if (!accountId) return error(401, "device_authentication_required", "A valid paired-device credential is required.", requestId);
-    const tier = await getTier(env, accountId);
+    const [tier, hasTtsPass] = await Promise.all([getTier(env, accountId), hasActiveTtsPass(env, accountId)]);
     if (path === "/api/v1/device/audio/config") {
       const [config, assets] = await Promise.all([getConfig(env, accountId), listAssets(env, accountId)]);
       if (!assets) return error(503, "audio_asset_store_unavailable", "Could not load audio assets.", requestId);
-      return json(200, { config: applyAudioTierLimits(config, tier), assets, tier, limits: readLimit(tier), storageAvailable: !!env.AUDIO_BUCKET });
+      return json(200, {
+        config: applyAccountAudioLimits(config, tier, hasTtsPass),
+        assets, tier, hasTtsPass, limits: effectiveLimits(tier, hasTtsPass),
+        storageAvailable: !!env.AUDIO_BUCKET,
+      });
     }
     const match = /^\/api\/v1\/device\/audio\/assets\/([0-9a-f-]{36})$/i.exec(path);
     if (!match) return error(404, "audio_asset_not_found", "The requested sound was not found.", requestId);
@@ -175,26 +199,22 @@ export async function handleAudioRequest(request: Request, env: Env, requestId: 
 
   const accountId = await sessionAccount(request, env);
   if (!accountId) return error(401, "authentication_required", "Sign in to manage your RiftPulse audio.", requestId);
-  const tier = await getTier(env, accountId);
-  const limits = readLimit(tier);
+  const [tier, hasTtsPass] = await Promise.all([getTier(env, accountId), hasActiveTtsPass(env, accountId)]);
+  const limits = effectiveLimits(tier, hasTtsPass);
 
   if (path === "/api/v1/audio" && request.method === "GET") {
     const month = monthKey();
-    const [config, assets, usage, monthly, billing] = await Promise.all([
+    const [config, assets, usage, monthly] = await Promise.all([
       getConfig(env, accountId),
       listAssets(env, accountId),
       env.DB.prepare("SELECT COUNT(*) AS assetCount, COALESCE(SUM(bytes), 0) AS usedBytes FROM audio_assets WHERE account_id = ?")
         .bind(accountId).first<{ assetCount: number; usedBytes: number }>(),
       env.DB.prepare("SELECT uploads, class_a_ops AS classAOperations, class_b_ops AS classBDownloads FROM audio_monthly_usage WHERE account_id = ? AND month_key = ?")
         .bind(accountId, month).first<{ uploads: number; classAOperations: number; classBDownloads: number }>(),
-      env.DB.prepare("SELECT external_customer_id AS externalCustomerId FROM account_entitlements WHERE account_id = ? LIMIT 1")
-        .bind(accountId).first<{ externalCustomerId: string | null }>(),
     ]);
     if (!assets || !usage) return error(503, "audio_store_unavailable", "Could not load audio settings.", requestId);
     return json(200, {
-      config: applyAudioTierLimits(config, tier), assets, tier, limits, storageAvailable: !!env.AUDIO_BUCKET,
-      billingReady: !!env.STRIPE_SECRET_KEY && !!env.STRIPE_PREMIUM_PRICE_ID && !!env.STRIPE_WEBHOOK_SECRET,
-      billingPortalReady: !!env.STRIPE_SECRET_KEY && !!billing?.externalCustomerId,
+      config: applyAccountAudioLimits(config, tier, hasTtsPass), assets, tier, hasTtsPass, limits, storageAvailable: !!env.AUDIO_BUCKET,
       usage: {
         assetCount: usage.assetCount, usedBytes: usage.usedBytes,
         uploads: monthly?.uploads ?? 0,
@@ -208,7 +228,7 @@ export async function handleAudioRequest(request: Request, env: Env, requestId: 
     const body = await request.json().catch(() => null);
     const sanitizedConfig = sanitizeAudioConfig(body);
     if (!sanitizedConfig) return error(400, "invalid_audio_config", "Audio settings are invalid. Refresh the page and try again.", requestId);
-    const config = applyAudioTierLimits(sanitizedConfig, tier);
+    const config = applyAccountAudioLimits(sanitizedConfig, tier, hasTtsPass);
     const result = await env.DB.prepare(
       "INSERT INTO audio_settings (account_id, config_json, updated_at) VALUES (?, ?, ?) ON CONFLICT(account_id) DO UPDATE SET config_json = excluded.config_json, updated_at = excluded.updated_at",
     ).bind(accountId, JSON.stringify(config), new Date().toISOString()).run();

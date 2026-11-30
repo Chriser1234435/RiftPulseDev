@@ -416,7 +416,7 @@ export default {
       });
     }
 
-    // Signed Stripe webhooks and account checkout are handled at the Worker edge.
+    // Signed Paddle webhooks and account checkout are handled at the Worker edge.
     const billingResponse = await handleBillingRequest(request, env, requestId);
     if (billingResponse) return billingResponse;
 

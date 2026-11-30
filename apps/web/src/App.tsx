@@ -1,11 +1,12 @@
 import AudioSettingsPanel from "./AudioSettings.tsx";
+import PricingPage from "./PricingPage.tsx";
 import { useCallback, useEffect, useState } from "react";
 import { useRef } from "react";
 import type { FormEvent, ReactNode } from "react";
 import {
   ArrowDown, ArrowDownRight, ArrowRight, ArrowUpRight, AudioLines, Bell, Check, ChevronDown,
   CircleHelp, Command, Download, ExternalLink, Gamepad2, Gift, Headphones, LayoutDashboard,
-  Link2, LockKeyhole, LogOut, MessageCircle, Monitor, MoreHorizontal, Music2,
+  Link2, LockKeyhole, LogOut, MessageCircle, Monitor, MoreHorizontal, Music2, CreditCard,
   Plus, Radio, RefreshCw, Settings2, ShieldCheck, SlidersHorizontal, Sparkles,
   Unplug, Users, WandSparkles, X, Zap,
 } from "lucide-react";
@@ -124,7 +125,12 @@ const onboardingSteps = [
 ] as const;
 
 function App() {
-  const [activeTab, setActiveTab] = useState("Overview");
+  const [activeTab, setActiveTab] = useState(() => window.location.pathname.replace(/\/+$/, "") === "/pricing" ? "Pricing" : "Overview");
+  useEffect(() => {
+    const syncRoute = () => setActiveTab(window.location.pathname.replace(/\/+$/, "") === "/pricing" ? "Pricing" : "Overview");
+    window.addEventListener("popstate", syncRoute);
+    return () => window.removeEventListener("popstate", syncRoute);
+  }, []);
   const [enabled, setEnabled] = useState(initialEnabled);
   const [providerConnections, setProviderConnections] = useState<Record<ProviderKey, ProviderConnection>>({
     twitch: { status: "disconnected", displayName: null, connectedAt: null, configured: false, detailCode: "oauth_credentials_not_configured" },
@@ -1375,6 +1381,7 @@ function App() {
     { label: "Integrations", icon: Link2 },
     { label: "Devices", icon: Gamepad2 },
     { label: "Wheel", icon: Gift },
+    { label: "Pricing", icon: CreditCard },
     { label: "Settings", icon: SlidersHorizontal },
   ];
 
@@ -1429,13 +1436,19 @@ function App() {
             const Icon = item.icon;
             return <button key={item.label} data-tour-target={item.label === "Settings" ? "settings" : undefined} className={`nav-item ${activeTab === item.label ? "active" : ""}`} onClick={() => {
               setActiveTab(item.label);
-              if (item.label === "Settings") setModal("settings");
-              else if (item.label === "Devices") document.getElementById("devices")?.scrollIntoView({ behavior: "smooth", block: "start" });
-              else if (item.label === "Integrations") document.getElementById("integrations")?.scrollIntoView({ behavior: "smooth", block: "start" });
-              else if (item.label === "Modules") document.getElementById("modules")?.scrollIntoView({ behavior: "smooth", block: "start" });
-              else if (item.label === "Downloads") document.getElementById("downloads")?.scrollIntoView({ behavior: "smooth", block: "start" });
-              else if (item.label === "Wheel") document.getElementById("daily-wheel")?.scrollIntoView({ behavior: "smooth", block: "start" });
-              else window.scrollTo({ top: 0, behavior: "smooth" });
+              if (item.label === "Pricing") {
+                window.history.pushState({}, "", "/pricing");
+                window.scrollTo({ top: 0, behavior: "smooth" });
+              } else {
+                if (window.location.pathname.replace(/\/+$/, "") === "/pricing") window.history.pushState({}, "", "/");
+                if (item.label === "Settings") setModal("settings");
+                else if (item.label === "Devices") document.getElementById("devices")?.scrollIntoView({ behavior: "smooth", block: "start" });
+                else if (item.label === "Integrations") document.getElementById("integrations")?.scrollIntoView({ behavior: "smooth", block: "start" });
+                else if (item.label === "Modules") document.getElementById("modules")?.scrollIntoView({ behavior: "smooth", block: "start" });
+                else if (item.label === "Downloads") document.getElementById("downloads")?.scrollIntoView({ behavior: "smooth", block: "start" });
+                else if (item.label === "Wheel") document.getElementById("daily-wheel")?.scrollIntoView({ behavior: "smooth", block: "start" });
+                else window.scrollTo({ top: 0, behavior: "smooth" });
+              }
             }}><Icon size={17} /><span>{item.label}</span>{item.label === "Integrations" && <span className="nav-count">4</span>}</button>;
           })}
         </nav>
@@ -1457,6 +1470,7 @@ function App() {
         </header>
 
         <div className="page-content">
+          {activeTab === "Pricing" ? <PricingPage /> : <>
           <section className="welcome-row">
             <div><div className="eyebrow"><span className="eyebrow-line" /> YOUR STREAMING COMMAND CENTER</div><h1>Make your stream <span>pulse.</span></h1><p className="welcome-sub">Your setup at a glance. Let's get everything connected.</p></div>
             <div className="welcome-actions">{!tourCompleted && <button className="outline-button get-started-button" onClick={startTour}><WandSparkles size={15} /> Get started</button>}<button className="primary-button" onClick={() => { startPairing(); setModal("pair"); }}><Plus size={17} /> Connect a device</button></div>
@@ -1708,6 +1722,7 @@ function App() {
           </section>
 
           <footer className="page-footer"><div><span className="footer-pulse" /> RIFTPULSE <span className="footer-version">V0.1.0 | DEVELOPMENT PREVIEW</span></div><div><span>Built for the beat.</span><span className="footer-separator"> | </span><a href="/privacy">Privacy</a><span className="footer-separator"> | </span><a href="/terms">Terms</a><span className="footer-separator"> | </span><button onClick={startTour}>Support</button><span className="footer-separator"> | </span><button onClick={() => setModal("settings")}>Preferences</button></div></footer>
+          </>}
         </div>
       </main>
 

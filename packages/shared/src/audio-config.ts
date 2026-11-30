@@ -195,6 +195,16 @@ export function applyAudioTierLimits(config: AudioConfig, tier: AudioTier): Audi
   }
   return { version: 1, defaults, platformOverrides };
 }
+
+/** A 24-hour pass unlocks Premium TTS settings only; sound storage and mappings stay on Free limits. */
+export function applyAudioTtsPassLimits(config: AudioConfig): AudioConfig {
+  const free = applyAudioTierLimits(config, "free");
+  const premiumTts = limitAudioProfile(config.defaults, "premium").tts;
+  return {
+    ...free,
+    defaults: { ...free.defaults, tts: premiumTts },
+  };
+}
 export type WavInfo = { sampleRate: number; channels: number; bitsPerSample: number; durationMs: number; dataOffset: number; dataBytes: number };
 
 export function inspectWav(bytes: Uint8Array, maxDurationMs: number): WavInfo | null {

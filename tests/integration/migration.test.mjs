@@ -7,7 +7,7 @@ import { fileURLToPath } from "node:url";
 import test from "node:test";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
-const migrations = ["0001_initial.sql", "0002_auth.sql", "0003_chat_foundation.sql", "0004_provider_oauth_states.sql", "0005_kick_pkce.sql", "0006_provider_events.sql", "0007_youtube_live_chat_cursor.sql", "0008_provider_settings.sql", "0009_device_credentials.sql", "0010_release_updates.sql", "0011_remove_kick_provider.sql", "0012_onboarding_preferences.sql", "0013_song_request_runtime.sql", "0014_song_request_downloaded_status.sql", "0015_daily_wheel.sql", "0016_audio_and_entitlements.sql"].map(name =>
+const migrations = ["0001_initial.sql", "0002_auth.sql", "0003_chat_foundation.sql", "0004_provider_oauth_states.sql", "0005_kick_pkce.sql", "0006_provider_events.sql", "0007_youtube_live_chat_cursor.sql", "0008_provider_settings.sql", "0009_device_credentials.sql", "0010_release_updates.sql", "0011_remove_kick_provider.sql", "0012_onboarding_preferences.sql", "0013_song_request_runtime.sql", "0014_song_request_downloaded_status.sql", "0015_daily_wheel.sql", "0016_audio_and_entitlements.sql", "0017_paddle_billing_and_passes.sql"].map(name =>
   readFileSync(join(root, "migrations", name), "utf8")
 );
 
@@ -26,6 +26,7 @@ test("application, authentication, chat, OAuth-state, and provider-event migrati
       "release_updates", "release_update_reads", "account_preferences", "daily_wheel_spins",
       "account_entitlements", "audio_settings", "audio_assets", "audio_storage_usage",
       "audio_global_storage_usage", "audio_monthly_usage", "audio_global_monthly_usage",
+      "account_passes", "paddle_webhook_events", "paddle_subscription_state",
     ];
     for (const table of expected) assert.equal(tables.has(table), true, `missing table: ${table}`);
     const healthColumns = new Set(db.prepare("PRAGMA table_info(integration_health)").all().map(row => row.name));
@@ -61,6 +62,18 @@ test("application, authentication, chat, OAuth-state, and provider-event migrati
       .run("acct", "release-1", "now");
     assert.equal(db.prepare("SELECT count(*) AS total FROM release_update_reads WHERE account_id = ?").get("acct").total, 1);
     assert.equal(db.prepare("SELECT tier, status FROM account_entitlements WHERE account_id = ?").get("acct").tier, "free");
+    const passInsert = db.prepare(
+      "INSERT INTO account_passes (id, account_id, pass_key, source, status, external_transaction_id, starts_at, expires_at, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)"
+    );
+    passInsert.run("pass-1", "acct", "tts_24h", "paddle", "active", "txn-1", "2026-11-30T00:00:00.000Z", "2026-12-01T00:00:00.000Z", "2026-11-30T00:00:00.000Z");
+    assert.equal(db.prepare("SELECT pass_key FROM account_passes WHERE external_transaction_id = ?").get("txn-1").pass_key, "tts_24h");
+    assert.throws(() => passInsert.run("pass-2", "acct", "tts_24h", "paddle", "active", "txn-1", "2026-11-30T00:00:00.000Z", "2026-12-01T00:00:00.000Z", "2026-11-30T00:00:00.000Z"), /UNIQUE constraint failed/);
+    db.prepare("INSERT INTO paddle_webhook_events (event_id, event_type, occurred_at, processed_at) VALUES (?, ?, ?, ?)")
+      .run("evt-1", "transaction.completed", "2026-11-30T00:00:00.000Z", "2026-11-30T00:00:01.000Z");
+    assert.throws(() => db.prepare("INSERT INTO paddle_webhook_events (event_id, event_type, occurred_at, processed_at) VALUES (?, ?, ?, ?)")
+      .run("evt-1", "transaction.completed", "2026-11-30T00:00:00.000Z", "2026-11-30T00:00:02.000Z"), /UNIQUE constraint failed/);
+    db.prepare("INSERT INTO paddle_subscription_state (account_id, subscription_id, occurred_at, event_id) VALUES (?, ?, ?, ?)")
+      .run("acct", "sub-1", "2026-11-30T00:00:00.000Z", "evt-sub-1");
     assert.throws(() => db.prepare(
       "INSERT INTO audio_assets (id, account_id, object_key, name, mime_type, bytes, duration_ms, sha256, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
     ).run("invalid-audio", "acct", "acct/invalid.wav", "Invalid", "audio/mpeg", 100, 1000, "hash", "now"), /CHECK constraint failed/);
@@ -98,18 +111,18 @@ test("onboarding rollout opts in current sessions and existing inactive accounts
   const db = new DatabaseSync(join(temp, "onboarding.sqlite"));
   try {
     db.exec("PRAGMA foreign_keys = ON");
-    for (const sql of migrations.slice(0, -5)) db.exec(sql);
+    for (const sql of migrations.slice(0, -6)) db.exec(sql);
     const now = Date.now();
     const insertUser = db.prepare("INSERT INTO user (id, name, email, emailVerified, createdAt, updatedAt) VALUES (?, ?, ?, 0, ?, ?)");
     insertUser.run("active-user", "Active", "active@riftpulse.invalid", now, now);
     insertUser.run("inactive-user", "Inactive", "inactive@riftpulse.invalid", now, now);
     db.prepare("INSERT INTO session (id, expiresAt, token, createdAt, updatedAt, userId) VALUES (?, ?, ?, ?, ?, ?)")
       .run("active-session", now + 60_000, "active-session-token", now, now, "active-user");
-    db.exec(migrations.at(-5));
+    db.exec(migrations.at(-6));
+    db.exec(migrations.at(-6));
     db.exec(migrations.at(-5));
     db.exec(migrations.at(-4));
     db.exec(migrations.at(-3));
-    db.exec(migrations.at(-2));
     const active = JSON.parse(db.prepare("SELECT value_json FROM account_preferences WHERE account_id = ? AND preference_key = 'onboarding_v1'").get("active-user").value_json);
     const inactive = JSON.parse(db.prepare("SELECT value_json FROM account_preferences WHERE account_id = ? AND preference_key = 'onboarding_v1'").get("inactive-user").value_json);
     assert.equal(active.completed, false);
