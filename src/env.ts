@@ -16,6 +16,11 @@ export interface D1Database {
 }
 export interface Env {
   DB?: D1Database;
+  AUDIO_BUCKET?: {
+    put(key: string, value: ArrayBuffer | ArrayBufferView, options?: { httpMetadata?: { contentType?: string; cacheControl?: string }; customMetadata?: Record<string, string> }): Promise<unknown>;
+    get(key: string): Promise<{ body: ReadableStream; size: number; etag?: string } | null>;
+    delete(key: string): Promise<void>;
+  };
   CHAT_ROOM?: { idFromName(name: string): unknown; get(id: unknown): { fetch(request: Request): Promise<Response> } };
   ASSETS?: { fetch(request: Request): Promise<Response> };
   /** Set with a local-only .dev.vars file or Wrangler secret; never commit the value. */
@@ -52,6 +57,12 @@ export interface Env {
   RAILWAY_API_URL?: string;
   /** Canonical base URL for auth redirects and cookies. */
   APP_BASE_URL?: string;
+  /** Stripe secret key for Premium Checkout and the customer billing portal. */
+  STRIPE_SECRET_KEY?: string;
+  /** Stripe recurring Premium Price ID. */
+  STRIPE_PREMIUM_PRICE_ID?: string;
+  /** Stripe endpoint signing secret for subscription webhook verification. */
+  STRIPE_WEBHOOK_SECRET?: string;
   /** Comma-separated exact trusted browser origins. */
   TRUSTED_ORIGINS?: string;
 }

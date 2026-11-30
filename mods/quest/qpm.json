@@ -1,4 +1,4 @@
-﻿{
+{
     "$schema":  "https://raw.githubusercontent.com/QuestPackageManager/QPM.Package/refs/heads/main/qpm.schema.json",
     "version":  "0.1.5",
     "sharedDir":  "shared",
@@ -6,7 +6,7 @@
     "info":  {
                  "name":  "RiftPulse",
                  "id":  "riftpulse",
-                 "version":  "0.3.15",
+                 "version":  "0.3.48",
                  "url":  "https://app.riftpulse.me",
                  "additionalData":  {
                                         "overrideSoName":  "libriftpulse.so",
@@ -80,6 +80,13 @@
                          {
                              "id":  "paper2_scotland2",
                              "versionRange":  "=4.8.0",
+                             "additionalData":  {
+
+                                                }
+                         },
+                         {
+                             "id":  "songcore",
+                             "versionRange":  "^1.1.26",
                              "additionalData":  {
 
                                                 }

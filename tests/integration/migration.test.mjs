@@ -7,7 +7,7 @@ import { fileURLToPath } from "node:url";
 import test from "node:test";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
-const migrations = ["0001_initial.sql", "0002_auth.sql", "0003_chat_foundation.sql", "0004_provider_oauth_states.sql", "0005_kick_pkce.sql", "0006_provider_events.sql", "0007_youtube_live_chat_cursor.sql", "0008_provider_settings.sql", "0009_device_credentials.sql", "0010_release_updates.sql", "0011_remove_kick_provider.sql", "0012_onboarding_preferences.sql", "0013_song_request_runtime.sql", "0014_song_request_downloaded_status.sql", "0015_daily_wheel.sql"].map(name =>
+const migrations = ["0001_initial.sql", "0002_auth.sql", "0003_chat_foundation.sql", "0004_provider_oauth_states.sql", "0005_kick_pkce.sql", "0006_provider_events.sql", "0007_youtube_live_chat_cursor.sql", "0008_provider_settings.sql", "0009_device_credentials.sql", "0010_release_updates.sql", "0011_remove_kick_provider.sql", "0012_onboarding_preferences.sql", "0013_song_request_runtime.sql", "0014_song_request_downloaded_status.sql", "0015_daily_wheel.sql", "0016_audio_and_entitlements.sql"].map(name =>
   readFileSync(join(root, "migrations", name), "utf8")
 );
 
@@ -24,6 +24,8 @@ test("application, authentication, chat, OAuth-state, and provider-event migrati
       "chat_commands", "song_requests", "integration_health", "idempotency_keys", "chat_messages", "provider_events",
       "user", "session", "account", "verification", "provider_oauth_states", "youtube_live_chat_cursors",
       "release_updates", "release_update_reads", "account_preferences", "daily_wheel_spins",
+      "account_entitlements", "audio_settings", "audio_assets", "audio_storage_usage",
+      "audio_global_storage_usage", "audio_monthly_usage", "audio_global_monthly_usage",
     ];
     for (const table of expected) assert.equal(tables.has(table), true, `missing table: ${table}`);
     const healthColumns = new Set(db.prepare("PRAGMA table_info(integration_health)").all().map(row => row.name));
@@ -58,7 +60,19 @@ test("application, authentication, chat, OAuth-state, and provider-event migrati
     db.prepare("INSERT INTO release_update_reads (account_id, update_id, read_at) VALUES (?, ?, ?)")
       .run("acct", "release-1", "now");
     assert.equal(db.prepare("SELECT count(*) AS total FROM release_update_reads WHERE account_id = ?").get("acct").total, 1);
-
+    assert.equal(db.prepare("SELECT tier, status FROM account_entitlements WHERE account_id = ?").get("acct").tier, "free");
+    assert.throws(() => db.prepare(
+      "INSERT INTO audio_assets (id, account_id, object_key, name, mime_type, bytes, duration_ms, sha256, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+    ).run("invalid-audio", "acct", "acct/invalid.wav", "Invalid", "audio/mpeg", 100, 1000, "hash", "now"), /CHECK constraint failed/);
+    db.prepare("INSERT INTO audio_assets (id, account_id, object_key, name, mime_type, bytes, duration_ms, sha256, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)")
+      .run("asset-1", "acct", "acct/asset-1.wav", "Alert", "audio/wav", 1024, 1000, "sha256", "now");
+    assert.equal(db.prepare("SELECT asset_count, used_bytes FROM audio_storage_usage WHERE account_id = ?").get("acct").asset_count, 1);
+    assert.equal(db.prepare("SELECT used_bytes FROM audio_storage_usage WHERE account_id = ?").get("acct").used_bytes, 1024);
+    assert.equal(db.prepare("SELECT total_bytes FROM audio_global_storage_usage WHERE id = 1").get().total_bytes, 1024);
+    assert.throws(() => db.prepare("UPDATE audio_global_storage_usage SET total_bytes = ? WHERE id = 1").run(9 * 1024 * 1024 * 1024), /CHECK constraint failed/);
+    db.prepare("DELETE FROM audio_assets WHERE id = ? AND account_id = ?").run("asset-1", "acct");
+    assert.equal(db.prepare("SELECT asset_count, used_bytes FROM audio_storage_usage WHERE account_id = ?").get("acct").asset_count, 0);
+    assert.equal(db.prepare("SELECT total_bytes FROM audio_global_storage_usage WHERE id = 1").get().total_bytes, 0);
     const insertChat = db.prepare(
       "INSERT INTO chat_messages (id, account_id, provider, external_message_id, channel_id, channel_name, sender_id, sender_name, text, sent_at, received_at, badges_json) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
     );
@@ -84,17 +98,18 @@ test("onboarding rollout opts in current sessions and existing inactive accounts
   const db = new DatabaseSync(join(temp, "onboarding.sqlite"));
   try {
     db.exec("PRAGMA foreign_keys = ON");
-    for (const sql of migrations.slice(0, -4)) db.exec(sql);
+    for (const sql of migrations.slice(0, -5)) db.exec(sql);
     const now = Date.now();
     const insertUser = db.prepare("INSERT INTO user (id, name, email, emailVerified, createdAt, updatedAt) VALUES (?, ?, ?, 0, ?, ?)");
     insertUser.run("active-user", "Active", "active@riftpulse.invalid", now, now);
     insertUser.run("inactive-user", "Inactive", "inactive@riftpulse.invalid", now, now);
     db.prepare("INSERT INTO session (id, expiresAt, token, createdAt, updatedAt, userId) VALUES (?, ?, ?, ?, ?, ?)")
       .run("active-session", now + 60_000, "active-session-token", now, now, "active-user");
+    db.exec(migrations.at(-5));
+    db.exec(migrations.at(-5));
     db.exec(migrations.at(-4));
     db.exec(migrations.at(-3));
     db.exec(migrations.at(-2));
-    db.exec(migrations.at(-1));
     const active = JSON.parse(db.prepare("SELECT value_json FROM account_preferences WHERE account_id = ? AND preference_key = 'onboarding_v1'").get("active-user").value_json);
     const inactive = JSON.parse(db.prepare("SELECT value_json FROM account_preferences WHERE account_id = ? AND preference_key = 'onboarding_v1'").get("inactive-user").value_json);
     assert.equal(active.completed, false);

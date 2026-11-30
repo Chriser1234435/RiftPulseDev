@@ -26,7 +26,11 @@ static HMUI::ImageView* CreateQuestLayoutSurface(
 
   image->set_useScriptableObjectColors(false);
   image->set_gradient(false);
+  // HMUI.ImageView draws the final gradient from color0/color1. Setting only
+  // color can leave the surface at its default near-black tint on Quest.
   image->set_color(tint);
+  image->set_color0(tint);
+  image->set_color1(tint);
   image->set_raycastTarget(false);
   image->get_transform()->SetAsFirstSibling();
   TrackMainMenuObject(image->get_gameObject());
@@ -122,6 +126,9 @@ static HMUI::CurvedTextMeshPro* CreateQuestLayoutText(
       parent->get_transform(), text, fontSize, UnityEngine::Vector2(0.0f, 0.0f),
       UnityEngine::Vector2(width, height));
   if (!label) return nullptr;
+  // Set an explicit high-contrast foreground. CreateText inherits the game's
+  // current TMP material/color state, which can be too dark for our navy cards.
+  label->set_color(UnityEngine::Color(0.94f, 0.97f, 1.0f, 1.0f));
   label->set_alignment(alignment);
   ConfigureQuestLayoutElement(label->get_gameObject(), width, height);
   TrackMainMenuObject(label->get_gameObject());
@@ -136,25 +143,37 @@ static UnityEngine::UI::Button* CreateQuestLayoutButton(
       UnityEngine::Vector2(0.0f, 0.0f), UnityEngine::Vector2(width, height),
       std::move(onClick));
   if (!button) return nullptr;
-  ConfigureQuestLayoutElement(button->get_gameObject(), width, height);
-  BSML::Lite::ToggleButtonWordWrapping(button, false);
-  BSML::Lite::SetButtonTextSize(button, 2.75f);
-  if (auto* label = button->GetComponentInChildren<HMUI::CurvedTextMeshPro*>()) {
-    label->set_alignment(TMPro::TextAlignmentOptions::Center);
-    if (auto* labelRect = label->GetComponent<UnityEngine::RectTransform*>()) {
-      labelRect->set_anchorMin(UnityEngine::Vector2(0.0f, 0.0f));
-      labelRect->set_anchorMax(UnityEngine::Vector2(1.0f, 1.0f));
-      labelRect->set_pivot(UnityEngine::Vector2(0.5f, 0.5f));
-      labelRect->set_offsetMin(UnityEngine::Vector2(1.2f, 0.0f));
-      labelRect->set_offsetMax(UnityEngine::Vector2(-1.2f, 0.0f));
-      labelRect->set_anchoredPosition(UnityEngine::Vector2(0.0f, 0.0f));
-    }
+  auto* buttonRect = button->GetComponent<UnityEngine::RectTransform*>();
+  if (buttonRect) {
+    const auto center = UnityEngine::Vector2(0.5f, 0.5f);
+    buttonRect->set_anchorMin(center);
+    buttonRect->set_anchorMax(center);
+    buttonRect->set_pivot(center);
+    buttonRect->set_anchoredPosition(UnityEngine::Vector2(0.0f, 0.0f));
+    buttonRect->set_sizeDelta(UnityEngine::Vector2(width, height));
   }
+  ConfigureQuestLayoutElement(button->get_gameObject(), width, height);
+  // Keep the Quest controls consistent with RiftPulse's dark navy/cyan theme.
+  // HMUI.ImageView draws through color0/color1, not just its base color.
+  const auto tint = UnityEngine::Color(0.035f, 0.075f, 0.13f, 1.0f);
+  auto* imageView = button->GetComponent<HMUI::ImageView*>();
+  if (imageView) {
+    imageView->set_useScriptableObjectColors(false);
+    imageView->set_gradient(false);
+    imageView->set_color(tint);
+    imageView->set_color0(tint);
+    imageView->set_color1(tint);
+  }
+  auto* image = button->GetComponent<UnityEngine::UI::Image*>();
+  if (image) image->set_color(tint);
+  button->set_transition(UnityEngine::UI::Selectable_Transition::None);
+  BSML::Lite::ToggleButtonWordWrapping(button, false);
+  BSML::Lite::SetButtonTextSize(button, 2.7f);
   TrackMainMenuObject(button->get_gameObject());
   return button;
 }
 
-static void BuildRiftPulseMenuPcvrLayout(UnityEngine::Transform* root) {
+static void BuildRiftPulseMenuQuestLayout(UnityEngine::Transform* root) {
   const auto clear = UnityEngine::Color(0.0f, 0.0f, 0.0f, 0.0f);
   const auto surface = UnityEngine::Color(0.022f, 0.035f, 0.068f, 0.985f);
   const auto headerSurface = UnityEngine::Color(0.035f, 0.055f, 0.105f, 0.99f);
@@ -166,6 +185,11 @@ static void BuildRiftPulseMenuPcvrLayout(UnityEngine::Transform* root) {
       root, "RiftPulse Quest Command Page", 82.0f, 68.0f,
       0.9f, clear, false, 2);
   if (!page) return;
+  // Increase the complete Quest menu slightly without changing its internal
+  // spacing ratios or the positions of its individual cards.
+  auto* pageRect = page->GetComponent<UnityEngine::RectTransform*>();
+  if (pageRect)
+    pageRect->set_localScale(UnityEngine::Vector3(1.12f, 1.12f, 1.0f));
 
   auto* header = CreateQuestHorizontalLayout(
       page, "RiftPulse Brand Header", 78.0f, 7.0f,
@@ -224,10 +248,10 @@ static void BuildRiftPulseMenuPcvrLayout(UnityEngine::Transform* root) {
             2.05f, 36.5f, 2.2f,
             TMPro::TextAlignmentOptions::Center);
         codeButton = CreateQuestLayoutButton(
-            deviceCard, "GENERATE CODE", 36.2f, 3.2f,
+            deviceCard, "GENERATE CODE", 36.2f, 2.9f,
             []() { GeneratePairingCode(); });
         checkButton = CreateQuestLayoutButton(
-            deviceCard, "CHECK LINK STATUS", 36.2f, 3.2f,
+            deviceCard, "CHECK LINK STATUS", 36.2f, 2.9f,
             []() { CheckPairingStatus(); });
         CreateQuestLayoutText(
             deviceCard, "Enter your five-digit code at app.riftpulse.me.",
@@ -245,17 +269,17 @@ static void BuildRiftPulseMenuPcvrLayout(UnityEngine::Transform* root) {
             spatialCard, "Move and resize your floating chat panel.",
             2.0f, 36.5f, 2.4f);
         CreateQuestLayoutButton(
-            spatialCard, "DISPLAY SETTINGS", 36.2f, 3.1f,
+            spatialCard, "DISPLAY SETTINGS", 36.2f, 2.8f,
             []() { ShowChatPanelSettingsModal(); });
         CreateQuestLayoutButton(
-            spatialCard, "RE-CENTER PANEL", 36.2f, 3.1f,
+            spatialCard, "RE-CENTER PANEL", 36.2f, 2.8f,
             []() { ShowWorldChatPanel(); });
       }
     }
 
     if (rightColumn) {
       auto* chatCard = CreateQuestVerticalLayout(
-          rightColumn, "02 Live Chat Card", 38.5f, 20.8f,
+          rightColumn, "02 Live Chat Card", 38.5f, 22.8f,
           0.6f, surface, true, 1);
       if (chatCard) {
         CreateQuestLayoutText(
@@ -264,12 +288,12 @@ static void BuildRiftPulseMenuPcvrLayout(UnityEngine::Transform* root) {
             chatCard, "Messages and supported stream events from your connected platforms.",
             2.1f, 36.5f, 4.0f);
         chatButton = CreateQuestLayoutButton(
-            chatCard, "CHAT MODULE: LOCKED", 36.2f, 3.3f,
+            chatCard, "CHAT MODULE: LOCKED", 36.2f, 3.0f,
             []() { ToggleChat(); });
       }
 
       auto* songCard = CreateQuestVerticalLayout(
-          rightColumn, "03 Song Requests Card", 38.5f, 26.4f,
+          rightColumn, "03 Song Requests Card", 38.5f, 22.8f,
           0.6f, surface, true, 1);
       if (songCard) {
         CreateQuestLayoutText(
@@ -278,19 +302,14 @@ static void BuildRiftPulseMenuPcvrLayout(UnityEngine::Transform* root) {
             songCard, "Let viewers request songs through connected chat.",
             2.1f, 36.5f, 4.0f);
         bsrButton = CreateQuestLayoutButton(
-            songCard, "SONG REQUESTS: LOCKED", 36.2f, 3.3f,
+            songCard, "SONG REQUESTS: LOCKED", 36.2f, 3.0f,
             []() { ToggleBsr(); });
-        songQueueLabel = CreateQuestLayoutText(
-            songCard, "Live queue  /  waiting for requests",
-            1.85f, 35.5f, 2.5f);
         CreateQuestLayoutButton(
-            songCard, "CONFIGURE BSR", 36.2f, 2.8f,
+            songCard, "OPEN REQUEST QUEUE", 36.2f, 3.0f,
+            []() { RiftPulse::ShowBsrQueuePanel(); });
+        CreateQuestLayoutButton(
+            songCard, "CONFIGURE BSR", 36.2f, 3.0f,
             []() { ShowBsrSettingsModal(); });
-        CreateQuestLayoutButton(
-            songCard, "OPEN REQUEST QUEUE", 36.2f, 2.8f,
-            []() { RiftPulse::ShowBsrQueuePanel(); });        CreateQuestLayoutButton(
-            songCard, "RECENTER REQUEST PANEL", 36.2f, 2.8f,
-            []() { RiftPulse::RecenterBsrQueuePanel(); });
       }
     }
   }
@@ -300,8 +319,9 @@ static void BuildRiftPulseMenuPcvrLayout(UnityEngine::Transform* root) {
       0.1f, headerSurface, true, 0);
   if (footer) {
     modulePreviewStatusLabel = CreateQuestLayoutText(
-        footer, "DEVICE STATUS / PAIR THIS HEADSET TO SYNC ITS MODULES.",
+        footer, "QUEST STANDALONE  /  BEAT SABER 1.40.8",
         1.75f, 76.0f, 2.0f,
         TMPro::TextAlignmentOptions::Center);
   }
+  RefreshModuleButtons();
 }

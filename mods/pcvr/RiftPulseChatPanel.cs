@@ -16,14 +16,83 @@ using UnityEngine.UI;
 
 namespace RiftPulse.Pcvr
 {
+    /// <summary>
+    /// Stores PCVR identity and panel preferences beside the Beat Saber install,
+    /// so reinstalling or updating the mod does not reset the user's setup.
+    /// Legacy LocalAppData files are copied once and left untouched.
+    /// </summary>
+    internal static class RiftPulsePcvrPaths
+    {
+        private static string GameRoot
+        {
+            get
+            {
+                try
+                {
+                    var dataPath = Application.dataPath;
+                    if (!string.IsNullOrWhiteSpace(dataPath))
+                    {
+                        var dataDirectory = Directory.GetParent(dataPath);
+                        if (dataDirectory != null) return dataDirectory.FullName;
+                    }
+                }
+                catch { }
+                return Environment.CurrentDirectory;
+            }
+        }
+
+        private static string UserDataDirectory =>
+            Path.Combine(GameRoot, "UserData", "RiftPulse");
+
+        internal static string LegacyDirectory =>
+            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "RiftPulse");
+
+        internal static string GetPath(string fileName, params string[] legacyFileNames)
+        {
+            Directory.CreateDirectory(UserDataDirectory);
+            var destination = Path.Combine(UserDataDirectory, fileName);
+            if (File.Exists(destination)) return destination;
+
+            try
+            {
+                var legacyDirectory = LegacyDirectory;
+                var candidates = new string[1 + (legacyFileNames?.Length ?? 0)];
+                candidates[0] = fileName;
+                if (legacyFileNames != null)
+                    Array.Copy(legacyFileNames, 0, candidates, 1, legacyFileNames.Length);
+
+                foreach (var candidate in candidates)
+                {
+                    if (string.IsNullOrWhiteSpace(candidate)) continue;
+                    var source = Path.Combine(legacyDirectory, candidate);
+                    if (!File.Exists(source)) continue;
+                    File.Copy(source, destination, false);
+                    break;
+                }
+            }
+            catch (IOException) { }
+            catch (UnauthorizedAccessException) { }
+            return destination;
+        }
+    }
+
     internal static class RiftPulseChatPanelPreferences
     {
         private static bool _loaded;
+        private static bool _profileInitialized;
+        private static bool _activeGameplayProfile;
         private static float _x = 0f;
-        private static float _y = 0f;
-        private static float _z = 2.15f;
+        private static float _y = 1.1f;
+        private static float _z = 2.25f;
         private static float _width = 110f;
         private static float _height = 70f;
+        private static float _textSize = 3.5f;
+        private static float _padding = 5f;
+        private static int _nameColorMode;
+        private static float _rotationX;
+        private static float _rotationY = 180f;
+        private static float _rotationZ;
+        private static bool _rotationChanged;
         private static bool _settingsPoseCaptured;
         private static Vector3 _settingsCameraPosition;
         private static Vector3 _settingsCameraRight;
@@ -37,9 +106,7 @@ namespace RiftPulse.Pcvr
         {
             get
             {
-                var folder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "RiftPulse");
-                Directory.CreateDirectory(folder);
-                return Path.Combine(folder, "pcvr-chat-panel-settings.txt");
+                return RiftPulsePcvrPaths.GetPath("pcvr-chat-panel-settings.txt");
             }
         }
 
@@ -48,10 +115,127 @@ namespace RiftPulse.Pcvr
         internal static float Z { get { Load(); return _z; } }
         internal static float Width { get { Load(); return _width; } }
         internal static float Height { get { Load(); return _height; } }
+        internal static float TextSize { get { Load(); return _textSize; } }
+        internal static float Padding { get { Load(); return _padding; } }
+        internal static float RotationX { get { Load(); return _rotationX; } }
+        internal static float RotationY { get { Load(); return _rotationY; } }
+        internal static float RotationZ { get { Load(); return _rotationZ; } }
+        internal static int NameColorMode { get { Load(); return _nameColorMode; } }
+        internal static bool CurrentIsGameplayScene => IsGameplayScene();
+        internal static string NameColorModeLabel => NameColorMode == 0 ? "PLATFORM COLORS" : "CHATTER COLORS";
+
+        private static bool IsGameplayScene()
+        {
+            try
+            {
+                var name = SceneManager.GetActiveScene().name ?? string.Empty;
+                return name.IndexOf("GameCore", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                    name.IndexOf("Gameplay", StringComparison.OrdinalIgnoreCase) >= 0;
+            }
+            catch { return false; }
+        }
+
+        private static string ProfilePath(bool gameplay)
+        {
+            return RiftPulsePcvrPaths.GetPath(gameplay ? "pcvr-chat-panel-game.pose" : "pcvr-chat-panel-menu.pose");
+        }
+
+        private static void SavePlacementProfile()
+        {
+            try
+            {
+                File.WriteAllLines(ProfilePath(_activeGameplayProfile), new[] {
+                    _x.ToString("R", CultureInfo.InvariantCulture), _y.ToString("R", CultureInfo.InvariantCulture),
+                    _z.ToString("R", CultureInfo.InvariantCulture),
+                    _savedRotationOffset.x.ToString("R", CultureInfo.InvariantCulture),
+                    _savedRotationOffset.y.ToString("R", CultureInfo.InvariantCulture),
+                    _savedRotationOffset.z.ToString("R", CultureInfo.InvariantCulture),
+                    _savedRotationOffset.w.ToString("R", CultureInfo.InvariantCulture),
+                    _hasSavedRotationOffset ? "1" : "0",
+                    _rotationX.ToString("R", CultureInfo.InvariantCulture),
+                    _rotationY.ToString("R", CultureInfo.InvariantCulture),
+                    _rotationZ.ToString("R", CultureInfo.InvariantCulture)
+                });
+            }
+            catch { }
+        }
+
+        private static void LoadPlacementProfile()
+        {
+            var path = ProfilePath(_activeGameplayProfile);
+            if (!File.Exists(path)) { SavePlacementProfile(); return; }
+            try
+            {
+                var values = File.ReadAllLines(path);
+                float parsed;
+                if (values.Length >= 3)
+                {
+                    if (float.TryParse(values[0], NumberStyles.Float, CultureInfo.InvariantCulture, out parsed)) _x = Mathf.Clamp(parsed, -5f, 5f);
+                    if (float.TryParse(values[1], NumberStyles.Float, CultureInfo.InvariantCulture, out parsed)) _y = Mathf.Clamp(parsed, -4f, 4f);
+                    if (float.TryParse(values[2], NumberStyles.Float, CultureInfo.InvariantCulture, out parsed)) _z = Mathf.Clamp(parsed, 0.3f, 8f);
+                }
+                if (values.Length >= 8 && float.TryParse(values[3], NumberStyles.Float, CultureInfo.InvariantCulture, out var qx) &&
+                    float.TryParse(values[4], NumberStyles.Float, CultureInfo.InvariantCulture, out var qy) &&
+                    float.TryParse(values[5], NumberStyles.Float, CultureInfo.InvariantCulture, out var qz) &&
+                    float.TryParse(values[6], NumberStyles.Float, CultureInfo.InvariantCulture, out var qw))
+                {
+                    _savedRotationOffset = new Quaternion(qx, qy, qz, qw);
+                    _hasSavedRotationOffset = values[7] == "1";
+                }
+                if (values.Length >= 11)
+                {
+                    if (float.TryParse(values[8], NumberStyles.Float, CultureInfo.InvariantCulture, out parsed)) _rotationX = Mathf.Clamp(parsed, -180f, 180f);
+                    if (float.TryParse(values[9], NumberStyles.Float, CultureInfo.InvariantCulture, out parsed)) _rotationY = Mathf.Clamp(parsed, 0f, 360f);
+                    if (float.TryParse(values[10], NumberStyles.Float, CultureInfo.InvariantCulture, out parsed)) _rotationZ = Mathf.Clamp(parsed, -180f, 180f);
+                }
+            }
+            catch { }
+        }
+
+        internal static bool RefreshPlacementProfile()
+        {
+            var gameplay = IsGameplayScene();
+            if (!_profileInitialized)
+            {
+                _activeGameplayProfile = gameplay;
+                _profileInitialized = true;
+                LoadPlacementProfile();
+                return true;
+            }
+            if (gameplay == _activeGameplayProfile) return false;
+            SavePlacementProfile();
+            _activeGameplayProfile = gameplay;
+            _x = 0f; _y = 1.1f; _z = 2.25f;
+            _savedRotationOffset = Quaternion.identity; _hasSavedRotationOffset = false;
+            _rotationX = 0f; _rotationY = 180f; _rotationZ = 0f;
+            LoadPlacementProfile();
+            SaveFile();
+            return true;
+        }
 
         // Spatial placement uses a level horizon. Using the raw HMD forward/up
         // vectors tilts the distance offset downward when the player looks down,
         // which can put a "2.15 m in front" panel on the floor.
+        internal static Vector3 AnchorPosition(Transform cameraTransform)
+        {
+            if (cameraTransform == null) return Vector3.zero;
+
+            // Prefer the stable XR tracking-origin root. Some PCVR runtimes
+            // report the root below the actual floor after recentering, though,
+            // so validate its vertical offset against the tracked HMD position.
+            var root = cameraTransform.root;
+            var anchor = root != null ? root.position : cameraTransform.position;
+            var trackedHeadHeight = cameraTransform.position.y - anchor.y;
+            if (trackedHeadHeight < 0.75f || trackedHeadHeight > 2.35f)
+            {
+                var localHeadHeight = cameraTransform.localPosition.y;
+                if (localHeadHeight < 0.75f || localHeadHeight > 2.35f)
+                    localHeadHeight = 1.6f;
+                anchor.y = cameraTransform.position.y - localHeadHeight;
+            }
+            return anchor;
+        }
+
         internal static Vector3 HorizontalForward(Transform cameraTransform)
         {
             var forward = cameraTransform.forward;
@@ -74,22 +258,24 @@ namespace RiftPulse.Pcvr
         {
             if (_loaded) return;
             _loaded = true;
+            if (!_profileInitialized)
+            {
+                _activeGameplayProfile = IsGameplayScene();
+                _profileInitialized = true;
+            }
             try
             {
-                if (!File.Exists(SettingsPath)) return;
+                if (!File.Exists(SettingsPath)) { LoadPlacementProfile(); return; }
                 var values = File.ReadAllLines(SettingsPath);
                 if (values.Length >= 5)
                 {
                     float parsed;
-                    if (float.TryParse(values[0], NumberStyles.Float, CultureInfo.InvariantCulture, out parsed)) _x = Mathf.Clamp(parsed, -2.5f, 2.5f);
-                    if (float.TryParse(values[1], NumberStyles.Float, CultureInfo.InvariantCulture, out parsed)) _y = Mathf.Clamp(parsed, -2.0f, 2.0f);
-                    if (float.TryParse(values[2], NumberStyles.Float, CultureInfo.InvariantCulture, out parsed)) _z = Mathf.Clamp(parsed, 0.8f, 4.5f);
-                    if (float.TryParse(values[3], NumberStyles.Float, CultureInfo.InvariantCulture, out parsed)) _width = Mathf.Clamp(parsed, 60f, 180f);
-                    if (float.TryParse(values[4], NumberStyles.Float, CultureInfo.InvariantCulture, out parsed)) _height = Mathf.Clamp(parsed, 40f, 120f);
-                    // Rotation offsets written before the level-horizon coordinate frame
-                    // used a pitch-relative basis. Keep X/Y/Z/size, but migrate their
-                    // facing to the safe front-facing default once; new files use frame 2.
-                    if (values.Length >= 11 && values[10] == "2")
+                    if (float.TryParse(values[0], NumberStyles.Float, CultureInfo.InvariantCulture, out parsed)) _x = Mathf.Clamp(parsed, -5f, 5f);
+                    if (float.TryParse(values[1], NumberStyles.Float, CultureInfo.InvariantCulture, out parsed)) _y = Mathf.Clamp(parsed, -4f, 4f);
+                    if (float.TryParse(values[2], NumberStyles.Float, CultureInfo.InvariantCulture, out parsed)) _z = Mathf.Clamp(parsed, 0.3f, 8f);
+                    if (float.TryParse(values[3], NumberStyles.Float, CultureInfo.InvariantCulture, out parsed)) _width = Mathf.Clamp(parsed, 60f, 240f);
+                    if (float.TryParse(values[4], NumberStyles.Float, CultureInfo.InvariantCulture, out parsed)) _height = Mathf.Clamp(parsed, 40f, 180f);
+                    if (values.Length >= 11 && (values[10] == "2" || values[10] == "3"))
                     {
                         var rotationValues = new float[4];
                         var validRotation = true;
@@ -99,61 +285,97 @@ namespace RiftPulse.Pcvr
                         {
                             _savedRotationOffset = new Quaternion(rotationValues[0], rotationValues[1], rotationValues[2], rotationValues[3]);
                             _hasSavedRotationOffset = values[9] == "1";
+                            // Frame 2 stored offsets relative to headset yaw. Frame 3
+                            // adds a default 180-degree visible-face correction.
+                            if (values[10] == "2" && _hasSavedRotationOffset)
+                                _savedRotationOffset = Quaternion.Inverse(Quaternion.Euler(0f, 180f, 0f)) * _savedRotationOffset;
                         }
                     }
                     else
                     {
                         _savedRotationOffset = Quaternion.identity;
                         _hasSavedRotationOffset = false;
-                        SaveFile();
+                    }
+                    if (values.Length >= 17)
+                    {
+                        if (float.TryParse(values[11], NumberStyles.Float, CultureInfo.InvariantCulture, out parsed)) _textSize = Mathf.Clamp(parsed, 1.5f, 7f);
+                        if (float.TryParse(values[12], NumberStyles.Float, CultureInfo.InvariantCulture, out parsed)) _padding = Mathf.Clamp(parsed, 0f, 18f);
+                        if (int.TryParse(values[13], out var mode)) _nameColorMode = Mathf.Clamp(mode, 0, 1);
+                        if (float.TryParse(values[14], NumberStyles.Float, CultureInfo.InvariantCulture, out parsed)) _rotationX = Mathf.Clamp(parsed, -180f, 180f);
+                        if (float.TryParse(values[15], NumberStyles.Float, CultureInfo.InvariantCulture, out parsed)) _rotationY = Mathf.Clamp(parsed, 0f, 360f);
+                        if (float.TryParse(values[16], NumberStyles.Float, CultureInfo.InvariantCulture, out parsed)) _rotationZ = Mathf.Clamp(parsed, -180f, 180f);
                     }
                     // 0.3.1's initial defaults were slightly off-centre. Migrate only
                     // that untouched legacy default; preserve any other saved user pose.
-                    if (Mathf.Abs(_x - 0.72f) < 0.0001f &&
-                        Mathf.Abs(_y + 0.12f) < 0.0001f &&
-                        Mathf.Abs(_z - 2.15f) < 0.0001f)
+                    if ((Mathf.Abs(_x - 0.72f) < 0.0001f &&
+                         Mathf.Abs(_y + 0.12f) < 0.0001f &&
+                         Mathf.Abs(_z - 2.15f) < 0.0001f) ||
+                        (Mathf.Abs(_x) < 0.0001f &&
+                         Mathf.Abs(_y) < 0.0001f &&
+                         Mathf.Abs(_z - 2.15f) < 0.0001f))
                     {
                         _x = 0f;
-                        _y = 0f;
+                        _y = 1.1f;
+                        _z = 2.25f;
+                        _rotationX = 0f;
+                        _rotationY = 180f;
+                        _rotationZ = 0f;
+                        _hasSavedRotationOffset = false;
                         SaveFile();
                     }
                 }
+                LoadPlacementProfile();
             }
-            catch (Exception) { /* Keep safe defaults when settings cannot be read. */ }
+            catch (Exception) { LoadPlacementProfile(); /* Keep safe defaults when settings cannot be read. */ }
         }
 
-        internal static void SetX(float value) { Load(); _x = Mathf.Clamp(value, -2.5f, 2.5f); SaveAndApply(); }
-        internal static void SetY(float value) { Load(); _y = Mathf.Clamp(value, -2.0f, 2.0f); SaveAndApply(); }
-        internal static void SetZ(float value) { Load(); _z = Mathf.Clamp(value, 0.8f, 4.5f); SaveAndApply(); }
-        internal static void SetWidth(float value) { Load(); _width = Mathf.Clamp(value, 60f, 180f); SaveAndApply(); }
-        internal static void SetHeight(float value) { Load(); _height = Mathf.Clamp(value, 40f, 120f); SaveAndApply(); }
+        internal static void SetX(float value) { Load(); _x = Mathf.Clamp(value, -5f, 5f); SaveAndApply(); }
+        internal static void SetY(float value) { Load(); _y = Mathf.Clamp(value, -4f, 4f); SaveAndApply(); }
+        internal static void SetZ(float value) { Load(); _z = Mathf.Clamp(value, 0.3f, 8f); SaveAndApply(); }
+        internal static void SetWidth(float value) { Load(); _width = Mathf.Clamp(value, 60f, 240f); SaveAndApply(); }
+        internal static void SetHeight(float value) { Load(); _height = Mathf.Clamp(value, 40f, 180f); SaveAndApply(); }
+        internal static void SetTextSize(float value) { Load(); _textSize = Mathf.Clamp(value, 1.5f, 7f); SaveAndApply(); }
+        internal static void SetPadding(float value) { Load(); _padding = Mathf.Clamp(value, 0f, 18f); SaveAndApply(); }
+        internal static void SetRotationX(float value) { Load(); _rotationX = Mathf.Clamp(value, -180f, 180f); _rotationChanged = true; SaveAndApply(); }
+        internal static void SetRotationY(float value) { Load(); _rotationY = Mathf.Clamp(value, 0f, 360f); _rotationChanged = true; SaveAndApply(); }
+        internal static void SetRotationZ(float value) { Load(); _rotationZ = Mathf.Clamp(value, -180f, 180f); _rotationChanged = true; SaveAndApply(); }
+        internal static void ToggleNameColorMode() { Load(); _nameColorMode = _nameColorMode == 0 ? 1 : 0; SaveFile(); if (RiftPulseChatPanel.Instance != null) RiftPulseChatPanel.Instance.ReapplyLastFeed(); }
+
+        internal static bool ConsumeRotationChanged() { var changed = _rotationChanged; _rotationChanged = false; return changed; }
+
+        private static Quaternion ConfiguredRotation =>
+            Quaternion.Euler(_rotationX, _rotationY, _rotationZ);
 
         internal static Quaternion GetInitialPanelRotation(Transform cameraTransform, Vector3 panelPosition)
         {
             Load();
-            var referenceRotation = HorizontalCameraRotation(cameraTransform);
-            if (_hasSavedRotationOffset) return referenceRotation * _savedRotationOffset;
-            return Quaternion.LookRotation(cameraTransform.position - panelPosition, Vector3.up);
+            var baseRotation = HorizontalCameraRotation(cameraTransform) * ConfiguredRotation;
+            return _hasSavedRotationOffset ? baseRotation * _savedRotationOffset : baseRotation;
         }
 
         internal static void SaveRotationOffset(Quaternion worldRotation, Quaternion referenceCameraRotation)
         {
             Load();
-            _savedRotationOffset = Quaternion.Inverse(referenceCameraRotation) * worldRotation;
+            var baseRotation = referenceCameraRotation * ConfiguredRotation;
+            _savedRotationOffset = Quaternion.Inverse(baseRotation) * worldRotation;
             _hasSavedRotationOffset = true;
             SaveFile();
+            SavePlacementProfile();
         }
 
         internal static void ResetForRecenter()
         {
             Load();
-            // Recenter is an explicit reset, not a reuse of the last manually dragged pose.
             _x = 0f;
-            _y = 0f;
-            _z = 2.15f;
+            _y = 1.1f;
+            _z = 2.25f;
+            _rotationX = 0f;
+            _rotationY = 180f;
+            _rotationZ = 0f;
             _savedRotationOffset = Quaternion.identity;
             _hasSavedRotationOffset = false;
             SaveFile();
+            SavePlacementProfile();
         }
 
         internal static Quaternion SettingsCameraRotation(Transform cameraTransform)
@@ -168,7 +390,7 @@ namespace RiftPulse.Pcvr
             var camera = Camera.main;
             if (camera == null) return;
             var transform = camera.transform;
-            _settingsCameraPosition = transform.position;
+            _settingsCameraPosition = AnchorPosition(transform);
             _settingsCameraRight = HorizontalRight(transform);
             _settingsCameraUp = Vector3.up;
             _settingsCameraForward = HorizontalForward(transform);
@@ -190,12 +412,13 @@ namespace RiftPulse.Pcvr
         internal static void SyncPositionFromWorld(Vector3 position, Transform cameraTransform)
         {
             Load();
-            var delta = position - cameraTransform.position;
-            // X/Z are relative to headset yaw; Y is true world vertical.
-            _x = Mathf.Clamp(Vector3.Dot(delta, HorizontalRight(cameraTransform)), -2.5f, 2.5f);
-            _y = Mathf.Clamp(delta.y, -2f, 2f);
-            _z = Mathf.Clamp(Vector3.Dot(delta, HorizontalForward(cameraTransform)), 0.8f, 4.5f);
+            var delta = position - AnchorPosition(cameraTransform);
+            // X/Z are relative to the stable XR tracking origin, not the moving HMD.
+            _x = Mathf.Clamp(Vector3.Dot(delta, HorizontalRight(cameraTransform)), -5f, 5f);
+            _y = Mathf.Clamp(delta.y, -4f, 4f);
+            _z = Mathf.Clamp(Vector3.Dot(delta, HorizontalForward(cameraTransform)), 0.3f, 8f);
             SaveFile();
+            SavePlacementProfile();
         }
 
         private static void SaveFile()
@@ -213,7 +436,13 @@ namespace RiftPulse.Pcvr
                     _savedRotationOffset.z.ToString("R", CultureInfo.InvariantCulture),
                     _savedRotationOffset.w.ToString("R", CultureInfo.InvariantCulture),
                     _hasSavedRotationOffset ? "1" : "0",
-                    "2"
+                    "3",
+                    _textSize.ToString("R", CultureInfo.InvariantCulture),
+                    _padding.ToString("R", CultureInfo.InvariantCulture),
+                    _nameColorMode.ToString(CultureInfo.InvariantCulture),
+                    _rotationX.ToString("R", CultureInfo.InvariantCulture),
+                    _rotationY.ToString("R", CultureInfo.InvariantCulture),
+                    _rotationZ.ToString("R", CultureInfo.InvariantCulture)
                 });
             }
             catch (Exception) { }
@@ -222,6 +451,7 @@ namespace RiftPulse.Pcvr
         private static void SaveAndApply()
         {
             SaveFile();
+            SavePlacementProfile();
             RiftPulseChatPanel.ApplyPreferences();
         }
     }
@@ -235,6 +465,7 @@ namespace RiftPulse.Pcvr
         private const string FeedUrl = "https://app.riftpulse.me/api/v1/device/chat/panel";
         private static readonly HttpClient Http = new HttpClient { Timeout = TimeSpan.FromSeconds(8) };
         private static RiftPulseChatPanel? _instance;
+        internal static RiftPulseChatPanel? Instance => _instance;
 
         private FloatingScreen? _panel;
         private TextMeshProUGUI? _headerText;
@@ -252,16 +483,19 @@ namespace RiftPulse.Pcvr
         private readonly ConcurrentQueue<Action> _pendingUiActions = new ConcurrentQueue<Action>();
         private float _nextPollAt;
         private string _sessionStartedAtUtc = string.Empty;
+        private string _lastFeedJson = string.Empty;
+
+        internal void ReapplyLastFeed()
+        {
+            if (!string.IsNullOrEmpty(_lastFeedJson))
+                _pendingUiActions.Enqueue(() => RenderFeed(_lastFeedJson));
+        }
 
         private static string PlacementPath
         {
             get
             {
-                var folder = Path.Combine(
-                    Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-                    "RiftPulse");
-                Directory.CreateDirectory(folder);
-                return Path.Combine(folder, "pcvr-chat-panel-position.dat");
+                return RiftPulsePcvrPaths.GetPath("pcvr-chat-panel-position.dat");
             }
         }
 
@@ -312,7 +546,7 @@ namespace RiftPulse.Pcvr
                 if (!captured)
                 {
                     var cameraTransform = camera!.transform;
-                    cameraPosition = cameraTransform.position;
+                    cameraPosition = RiftPulseChatPanelPreferences.AnchorPosition(cameraTransform);
                     right = RiftPulseChatPanelPreferences.HorizontalRight(cameraTransform);
                     up = Vector3.up;
                     forward = RiftPulseChatPanelPreferences.HorizontalForward(cameraTransform);
@@ -320,33 +554,37 @@ namespace RiftPulse.Pcvr
                 var position = cameraPosition + right * RiftPulseChatPanelPreferences.X
                     + up * RiftPulseChatPanelPreferences.Y + forward * RiftPulseChatPanelPreferences.Z;
                 _panel.ScreenPosition = position;
-                // Preserve the panel's current facing while its position sliders update.
-                // Recomputing LookRotation on every slider callback caused it to flip.
-                if (camera != null)
+                var activeCameraTransform = camera != null ? camera.transform : null;
+                if (activeCameraTransform != null && RiftPulseChatPanelPreferences.ConsumeRotationChanged())
+                    _panel.ScreenRotation = RiftPulseChatPanelPreferences.GetInitialPanelRotation(activeCameraTransform, position);
+                else if (activeCameraTransform != null)
                     RiftPulseChatPanelPreferences.SaveRotationOffset(
-                        _panel.ScreenRotation, RiftPulseChatPanelPreferences.HorizontalCameraRotation(camera.transform));
+                        _panel.ScreenRotation, RiftPulseChatPanelPreferences.HorizontalCameraRotation(activeCameraTransform));
                 else if (captured)
                     RiftPulseChatPanelPreferences.SaveRotationOffset(
                         _panel.ScreenRotation, RiftPulseChatPanelPreferences.CapturedSettingsCameraRotation);
             }
             _panel.ScreenSize = new Vector2(RiftPulseChatPanelPreferences.Width, RiftPulseChatPanelPreferences.Height);
-            var readableScale = Mathf.Clamp(1f / Mathf.Min(RiftPulseChatPanelPreferences.Width / 110f, RiftPulseChatPanelPreferences.Height / 70f), 1f, 1.75f);
-            if (_text != null) { _text.fontSize = 3.0f * readableScale; _text.fontStyle = FontStyles.Bold; }
-            if (_headerText != null) { _headerText.fontSize = 2.8f * readableScale; _headerText.fontStyle = FontStyles.Bold; }
+            // Keep the see-through surface after live width/height changes as well as initial creation.
+            ApplyTransparentPanelBackgrounds(_panel);
+            if (_text != null) { _text.fontSize = RiftPulseChatPanelPreferences.TextSize; _text.fontStyle = FontStyles.Normal; }
+            if (_headerText != null) { _headerText.fontSize = RiftPulseChatPanelPreferences.TextSize * 0.85f; _headerText.fontStyle = FontStyles.Bold; }
             if (_headerText != null)
             {
                 var headerRect = _headerText.GetComponent<RectTransform>();
-                headerRect.anchoredPosition = new Vector2(5f, RiftPulseChatPanelPreferences.Height * 0.5f - 5.5f);
+                var padding = RiftPulseChatPanelPreferences.Padding;
+                headerRect.anchoredPosition = new Vector2(padding, RiftPulseChatPanelPreferences.Height * 0.5f - padding - 5.5f);
                 headerRect.sizeDelta = new Vector2(
-                    Mathf.Max(32f, RiftPulseChatPanelPreferences.Width - 20f), 11f);
+                    Mathf.Max(32f, RiftPulseChatPanelPreferences.Width - padding * 2f), 11f);
             }
             if (_text != null)
             {
                 var textRect = _text.GetComponent<RectTransform>();
-                textRect.anchoredPosition = new Vector2(5f, -5f);
+                var padding = RiftPulseChatPanelPreferences.Padding;
+                textRect.anchoredPosition = new Vector2(padding, -padding);
                 textRect.sizeDelta = new Vector2(
-                    Mathf.Max(32f, RiftPulseChatPanelPreferences.Width - 20f),
-                    Mathf.Max(18f, RiftPulseChatPanelPreferences.Height - 22f));
+                    Mathf.Max(24f, RiftPulseChatPanelPreferences.Width - padding * 2f),
+                    Mathf.Max(18f, RiftPulseChatPanelPreferences.Height - 22f - padding * 2f));
             }
             if (_handleLabel != null)
             {
@@ -364,6 +602,12 @@ namespace RiftPulse.Pcvr
 
         private void Update()
         {
+            RiftPulseAudioRuntime.Update();
+            if (RiftPulseChatPanelPreferences.RefreshPlacementProfile())
+            {
+                DestroyPanel(savePlacement: false);
+                _nextPollAt = 0f;
+            }
             // HttpClient can finish on a worker thread. Apply all Unity and
             // TextMeshPro changes from this Update loop on the Unity main thread.
             while (_pendingUiActions.TryDequeue(out var action))
@@ -383,8 +627,8 @@ namespace RiftPulse.Pcvr
             }
 
             if (_panel == null && !CreatePanel()) return;
-            if (_panel != null && !_panel.gameObject.activeSelf)
-                _panel.gameObject.SetActive(true);
+            if (_panel != null && _panel.gameObject.activeSelf != _chatEnabled)
+                _panel.gameObject.SetActive(_chatEnabled);
 
             // Only a world-space panel transform change indicates a controller drag.
             // Head movement alone does not alter ScreenPosition, so it cannot overwrite X/Y/Z.
@@ -403,13 +647,16 @@ namespace RiftPulse.Pcvr
             // Prefer a neutral, high-legibility sans-serif when the game has one
             // loaded; fall back to Beat Saber's default TMP asset on every version.
             var fonts = Resources.FindObjectsOfTypeAll<TMP_FontAsset>();
-            for (var i = 0; i < fonts.Length; i++)
+            // Prefer Roboto/Noto Sans for a clean, modern chat appearance.
+            var preferredFamilies = new[] { "roboto", "noto sans", "arial", "liberation" };
+            for (var family = 0; family < preferredFamilies.Length; family++)
             {
-                if (fonts[i] == null) continue;
-                var name = fonts[i].name.ToLowerInvariant();
-                if (name.Contains("liberation") || name.Contains("arial") ||
-                    name.Contains("roboto") || name.Contains("noto sans"))
-                    return fonts[i];
+                for (var i = 0; i < fonts.Length; i++)
+                {
+                    if (fonts[i] == null) continue;
+                    if (fonts[i].name.IndexOf(preferredFamilies[family], StringComparison.OrdinalIgnoreCase) >= 0)
+                        return fonts[i];
+                }
             }
             var font = TMP_Settings.defaultFontAsset;
             if (font != null) return font;
@@ -435,7 +682,7 @@ namespace RiftPulse.Pcvr
             var font = ResolvePanelFont();
             if (font != null) text.font = font;
             text.fontSize = fontSize;
-            text.fontStyle = FontStyles.Bold;
+            text.fontStyle = FontStyles.Normal;
             text.enableWordWrapping = true;
             text.alignment = alignment;
             text.color = new Color(0.91f, 0.93f, 1f, 1f);
@@ -452,10 +699,16 @@ namespace RiftPulse.Pcvr
 
             RiftPulseChatPanelPreferences.Load();
             var cameraTransform = camera.transform;
-            var position = cameraTransform.position
+            var position = RiftPulseChatPanelPreferences.AnchorPosition(cameraTransform)
                 + RiftPulseChatPanelPreferences.HorizontalRight(cameraTransform) * RiftPulseChatPanelPreferences.X
                 + Vector3.up * RiftPulseChatPanelPreferences.Y
                 + RiftPulseChatPanelPreferences.HorizontalForward(cameraTransform) * RiftPulseChatPanelPreferences.Z;
+            // Some PCVR tracking origins are offset from the world floor. Preserve
+            // the user's saved X/Z and rotation, but prevent a migrated/saved Y
+            // offset from creating the chat surface below the current headset.
+            var minimumVisibleCenterY = cameraTransform.position.y - 0.45f;
+            if (position.y < minimumVisibleCenterY)
+                position.y = minimumVisibleCenterY;
             // Face the headset: screen's front normal must point from panel toward camera.
             var rotation = RiftPulseChatPanelPreferences.GetInitialPanelRotation(cameraTransform, position);
             // Ignore stale absolute world coordinates; headset-relative saved offsets are canonical.
@@ -469,27 +722,31 @@ namespace RiftPulse.Pcvr
 
             _panel.ShowHandle = true;
             _panel.HighlightHandle = true;
+            // FloatingScreen can be parented beneath a scene-owned canvas. Detach it
+            // before persistence so Beat Saber settings/room scene reloads cannot destroy it.
+            if (_panel.transform.parent != null)
+                _panel.transform.SetParent(null, true);
             DontDestroyOnLoad(_panel.gameObject);
 
             var root = _panel.GetComponent<RectTransform>();
+            // Keep the panel readable while allowing the Beat Saber menu to remain visible behind it.
+            ApplyTransparentPanelBackgrounds(_panel);
             // Keep the title/viewer count pinned at the top. The feed itself is bottom-aligned
             // so new messages enter at the bottom and older messages are trimmed from the top.
+            var padding = RiftPulseChatPanelPreferences.Padding;
             _headerText = CreatePanelText(root, "RiftPulse PCVR Chat Header",
-                new Vector2(5f, RiftPulseChatPanelPreferences.Height * 0.5f - 5.5f),
-                new Vector2(Mathf.Max(32f, RiftPulseChatPanelPreferences.Width - 20f), 11f),
-                2.8f, TextAlignmentOptions.TopLeft);
+                new Vector2(padding, RiftPulseChatPanelPreferences.Height * 0.5f - padding - 5.5f),
+                new Vector2(Mathf.Max(32f, RiftPulseChatPanelPreferences.Width - padding * 2f), 11f),
+                RiftPulseChatPanelPreferences.TextSize * 0.85f, TextAlignmentOptions.TopLeft);
             _headerText.text = "RIFTPULSE  /  LIVE CHAT\nCOMBINED VIEWERS  -";
 
             _text = CreatePanelText(root, "RiftPulse PCVR Live Chat Feed",
-                new Vector2(5f, -5f),
-                new Vector2(Mathf.Max(32f, RiftPulseChatPanelPreferences.Width - 20f),
-                    Mathf.Max(18f, RiftPulseChatPanelPreferences.Height - 22f)),
-                3.0f, TextAlignmentOptions.BottomLeft);
+                new Vector2(padding, -padding),
+                new Vector2(Mathf.Max(24f, RiftPulseChatPanelPreferences.Width - padding * 2f),
+                    Mathf.Max(18f, RiftPulseChatPanelPreferences.Height - 22f - padding * 2f)),
+                RiftPulseChatPanelPreferences.TextSize, TextAlignmentOptions.BottomLeft);
             _text.text = "Waiting for live messages...";
-            var readableScale = Mathf.Clamp(1f / Mathf.Min(RiftPulseChatPanelPreferences.Width / 110f, RiftPulseChatPanelPreferences.Height / 70f), 1f, 1.75f);
-            _text.fontSize = 3.0f * readableScale;
-            _text.fontStyle = FontStyles.Bold;
-            _headerText.fontSize = 2.8f * readableScale;
+            _text.fontStyle = FontStyles.Normal;
             _headerText.fontStyle = FontStyles.Bold;
             // Old entries are trimmed before rendering. Keep TMP in its default
             // overflow mode because Masking can hide all text on some VR canvases.
@@ -546,6 +803,27 @@ namespace RiftPulse.Pcvr
             if (_whiteSprite == null)
                 _whiteSprite = Sprite.Create(Texture2D.whiteTexture, new Rect(0f, 0f, 1f, 1f), new Vector2(0.5f, 0.5f));
             return _whiteSprite;
+        }
+
+        private static void ApplyTransparentPanelBackgrounds(FloatingScreen panel)
+        {
+            if (panel == null) return;
+            var images = panel.GetComponentsInChildren<Image>(true);
+            foreach (var image in images)
+            {
+                if (image == null) continue;
+                var imageName = image.gameObject.name;
+                // Only tint the FloatingScreen surface and named background
+                // graphics. Keep action buttons, platform marks and lock artwork solid.
+                var isPanelSurface = image.transform == panel.transform;
+                var isBackground = imageName.IndexOf("background", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                    imageName.IndexOf("surface", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                    imageName.IndexOf("viewport", StringComparison.OrdinalIgnoreCase) >= 0;
+                if (!isPanelSurface && !isBackground) continue;
+                var tint = image.color;
+                tint.a = 0.75f;
+                image.color = tint;
+            }
         }
 
         private Image CreateLockPart(RectTransform parent, string name, Vector2 size, Vector2 position)
@@ -718,7 +996,7 @@ namespace RiftPulse.Pcvr
                 {
                     _pendingUiActions.Enqueue(() =>
                     {
-                        if (_panel != null) _panel.gameObject.SetActive(true);
+                        if (_panel != null) _panel.gameObject.SetActive(_chatEnabled);
                         if (_headerText != null)
                             _headerText.text = "RIFTPULSE  /  LIVE CHAT\nDEVICE LINK REQUIRED";
                         if (_text != null)
@@ -747,7 +1025,7 @@ namespace RiftPulse.Pcvr
 
         private void SetFeedStatus(string detail)
         {
-            if (_panel != null) _panel.gameObject.SetActive(true);
+            if (_panel != null) _panel.gameObject.SetActive(_chatEnabled);
             if (_headerText != null) _headerText.text = "RIFTPULSE  /  LIVE CHAT\nCONNECTION STATUS";
             if (_text == null) return;
             _text.gameObject.SetActive(true);
@@ -802,7 +1080,21 @@ namespace RiftPulse.Pcvr
         private static string ProviderBadge(string provider)
         {
             var color = provider == "twitch" ? "#9146FF" : provider == "youtube" ? "#FF3333" : provider == "tiktok" ? "#FFFFFF" : "#64748B";
-            return "<size=90%><color=" + color + "><b>■</b></color></size>";
+            // Platform glyphs are encoded as Unicode escapes for source portability.
+            var mark = provider == "twitch" ? "T" : provider == "youtube" ? "\u25B6" : provider == "tiktok" ? "\u266A" : "?";
+            return "<size=105%><color=" + color + "><b>" + mark + "</b></color></size>";
+        }
+
+        private static string ChatterNameColor(string sender)
+        {
+            unchecked
+            {
+                uint hash = 2166136261;
+                foreach (var character in sender.ToLowerInvariant())
+                    hash = (hash ^ character) * 16777619;
+                var palette = new[] { "#66D9EF", "#F6C85F", "#9C8CFF", "#5DD39E", "#F28EAD", "#76B7B2", "#D7A6F5", "#FFA66B" };
+                return palette[hash % (uint)palette.Length];
+            }
         }
 
         private static string FormatFeedEntry(string provider, string eventKind, string sender, string message, DateTime messageTime)
@@ -811,7 +1103,9 @@ namespace RiftPulse.Pcvr
             var safeMessage = Escape(message, 180);
             var timeLabel = messageTime.ToLocalTime().ToString("hh:mm tt", CultureInfo.CurrentCulture);
             var prefix = timeLabel + " " + ProviderBadge(provider) + " ";
-            var nameColor = provider == "twitch" ? "#D7C4FF" : provider == "youtube" ? "#FF8585" : provider == "tiktok" ? "#FFFFFF" : "#E1E8F3";
+            var nameColor = RiftPulseChatPanelPreferences.NameColorMode == 1
+                ? ChatterNameColor(sender)
+                : provider == "twitch" ? "#D7C4FF" : provider == "youtube" ? "#FF8585" : provider == "tiktok" ? "#FFFFFF" : "#E1E8F3";
             if (string.IsNullOrEmpty(eventKind))
                 return prefix + "<color=" + nameColor + "><b>" + safeSender + ":</b></color> <b>" + safeMessage + "</b>\n";
 
@@ -830,20 +1124,18 @@ namespace RiftPulse.Pcvr
                 + ProviderBadge(provider) + " <color=" + nameColor + "><b>" + safeSender + ":</b></color> <color=#F4F6FA><b>" + safeMessage + "</b></color>\n";
         }
 
-        private void RenderFeed(string json)
+        private void RenderFeed(string? json)
         {
+            json ??= string.Empty;
+            _lastFeedJson = json;
+            RiftPulseAudioRuntime.ProcessFeed(json);
             var enabledMatch = Regex.Match(json, "\\\"chatEnabled\\\"\\s*:\\s*(true|false)");
             _chatEnabled = !enabledMatch.Success || enabledMatch.Groups[1].Value == "true";
-            if (_panel != null) _panel.gameObject.SetActive(true);
+            if (_panel != null) _panel.gameObject.SetActive(_chatEnabled);
             if (_text == null) return;
             _text.gameObject.SetActive(true);
             _text.enabled = true;
-            if (!_chatEnabled)
-            {
-                if (_headerText != null) _headerText.text = "RIFTPULSE  /  LIVE CHAT\nCHAT MODULE OFF";
-                _text.text = "Chat is currently disabled for this installation. Enable the Chat module on app.riftpulse.me.";
-                return;
-            }
+            if (!_chatEnabled) return;
 
             var total = "-";
             var viewerMatch = Regex.Match(json, "\\\"total\\\"\\s*:\\s*(null|[0-9]+)");
@@ -856,7 +1148,7 @@ namespace RiftPulse.Pcvr
 
             var messagesStart = json.IndexOf("\"messages\"", StringComparison.Ordinal);
             var arrayStart = messagesStart < 0 ? -1 : json.IndexOf('[', messagesStart);
-            var arrayEnd = FindMatchingArrayEnd(json, arrayStart);
+            var arrayEnd = arrayStart < 0 ? -1 : FindMatchingArrayEnd(json, arrayStart);
             if (arrayStart >= 0 && arrayEnd > arrayStart)
             {
                 var cursor = arrayStart + 1;
@@ -888,12 +1180,14 @@ namespace RiftPulse.Pcvr
                     chatEntries.Add(new KeyValuePair<DateTime, string>(messageTime, entry));
                 }
                 chatEntries.Sort((left, right) => left.Key.CompareTo(right.Key));
-                var charsPerMessageLine = Mathf.Max(24f, RiftPulseChatPanelPreferences.Width * 0.62f);
+                var innerWidth = Mathf.Max(24f, RiftPulseChatPanelPreferences.Width - RiftPulseChatPanelPreferences.Padding * 2f);
+                var charsPerMessageLine = Mathf.Max(24f, innerWidth * 0.62f / Mathf.Max(1f, RiftPulseChatPanelPreferences.TextSize / 3.5f));
                 var messageLines = 1f + Mathf.CeilToInt(180f / charsPerMessageLine);
-                var availableLines = Mathf.Max(1f, (RiftPulseChatPanelPreferences.Height - 22f) / 3.2f);
-                // Keep a conservative fixed-capacity feed so each refresh removes the
-                // oldest entries before rendering; never let a burst fill the panel.
-                var visibleMessageCapacity = Mathf.Clamp(Mathf.FloorToInt(availableLines / messageLines), 1, 5);
+                var innerHeight = Mathf.Max(1f, RiftPulseChatPanelPreferences.Height - 22f - RiftPulseChatPanelPreferences.Padding * 2f);
+                var availableLines = Mathf.Max(1f, innerHeight / Mathf.Max(1.4f, RiftPulseChatPanelPreferences.TextSize * 1.2f));
+                // Keep older entries out of view while allowing taller panels to use
+                // their actual available height. The bound prevents pathological feeds.
+                var visibleMessageCapacity = Mathf.Clamp(Mathf.FloorToInt(availableLines / messageLines), 1, 30);
                 if (chatEntries.Count > visibleMessageCapacity)
                     chatEntries.RemoveRange(0, chatEntries.Count - visibleMessageCapacity);
                 // Bottom-anchored feed: keep chronological order so newest entries sit at the bottom.

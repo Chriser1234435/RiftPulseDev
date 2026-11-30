@@ -13,6 +13,7 @@ import { decryptProviderToken, encryptProviderToken } from "../packages/shared/s
 import { disconnectProvider, ensureFreshTwitchProviderTokens, persistProviderTokens, readProviderTokens } from "../packages/shared/src/provider-connections.ts";
 import { claimPairingChallenge, createPairingChallenge, digestDeviceCredential } from "../packages/shared/src/pairing.ts";
 import { createAuth } from "./auth.ts";
+import { handleAudioRequest } from "./audio.ts";
 export { ChatRoom } from "./chat-room.ts";
 
 const VERSION = "0.1.0-dev";
@@ -399,7 +400,7 @@ export default {
     // A QMOD uses a ZIP container internally, but must be saved and imported as
     // a .qmod file. The static asset response has no MIME/disposition metadata,
     // so some mobile browsers relabel it as .zip based on its archive signature.
-    const questQmodMatch = /^\/downloads\/(RiftPulse-Quest-\d+\.\d+\.\d+-Alpha\.qmod|RiftPulse\.Quest\.qmod)$/i.exec(url.pathname);
+    const questQmodMatch = /^\/downloads\/(RiftPulse-Quest-(?:\d+\.\d+\.\d+-)?\d+\.\d+\.\d+-Alpha\.qmod|RiftPulse\.Quest\.qmod)$/i.exec(url.pathname);
     if (questQmodMatch && (request.method === "GET" || request.method === "HEAD") && env.ASSETS) {
       const assetResponse = await env.ASSETS.fetch(request);
       if (!assetResponse.ok) return assetResponse;
@@ -413,6 +414,11 @@ export default {
         headers,
       });
     }
+
+    // Audio settings and R2 objects stay at the Worker edge so binary uploads/downloads
+    // never traverse the general Railway API proxy. Every route enforces account/device auth.
+    const audioResponse = await handleAudioRequest(request, env, requestId);
+    if (audioResponse) return audioResponse;
 
     // Keep Cloudflare as the browser-facing origin, but run all API logic on Railway.
     // This also keeps Better Auth cookies same-origin for the Cloudflare-hosted UI.

@@ -6,13 +6,14 @@
     <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
     <AssemblyName>RiftPulse.Pcvr</AssemblyName>
     <RootNamespace>RiftPulse.Pcvr</RootNamespace>
-    <Version>0.3.8</Version>
+    <Version>0.3.48</Version>
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="Plugin.cs" />
     <Compile Include="RiftPulseFlowCoordinator.cs" />
     <Compile Include="RiftPulseChatPanel.cs" />
     <Compile Include="RiftPulseSongRequestPanel.cs" />
+    <Compile Include="RiftPulseAudioRuntime.cs" />
     <EmbeddedResource Include="manifest.json">
       <LogicalName>RiftPulse.Pcvr.manifest.json</LogicalName>
     </EmbeddedResource>
@@ -22,9 +23,13 @@
     <EmbeddedResource Include="chatsettings.bsml">
       <LogicalName>RiftPulse.Pcvr.chatsettings.bsml</LogicalName>
     </EmbeddedResource>
+    <EmbeddedResource Include="chatmodulesettings.bsml">
+      <LogicalName>RiftPulse.Pcvr.chatmodulesettings.bsml</LogicalName>
+    </EmbeddedResource>
     <EmbeddedResource Include="bsrsettings.bsml">
       <LogicalName>RiftPulse.Pcvr.bsrsettings.bsml</LogicalName>
     </EmbeddedResource>
+    <Reference Include="System.Speech" />
     <PackageReference Include="Microsoft.NETFramework.ReferenceAssemblies.net472" Version="1.0.3" PrivateAssets="All" />
     <Reference Include="IPA.Loader">
       <HintPath>C:\Users\chris\BSManager\BSInstances\1.40.8\Beat Saber_Data\Managed\IPA.Loader.dll</HintPath>
@@ -59,10 +64,16 @@
       <HintPath>C:\Users\chris\BSManager\BSInstances\1.40.8\Beat Saber_Data\Managed\Unity.TextMeshPro.dll</HintPath>
       <Private>false</Private>
     </Reference>
+    <Reference Include="UnityEngine.JSONSerializeModule"><HintPath>C:\Users\chris\BSManager\BSInstances\1.40.8\Beat Saber_Data\Managed\UnityEngine.JSONSerializeModule.dll</HintPath><Private>false</Private></Reference>
     <Reference Include="UnityEngine.UI">
       <HintPath>C:\Users\chris\BSManager\BSInstances\1.40.8\Beat Saber_Data\Managed\UnityEngine.UI.dll</HintPath>
       <Private>false</Private>
     </Reference>
+    <Reference Include="UnityEngine.AudioModule">
+      <HintPath>C:\Users\chris\BSManager\BSInstances\1.40.8\Beat Saber_Data\Managed\UnityEngine.AudioModule.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+
     <Reference Include="UnityEngine.CoreModule">
       <HintPath>C:\Users\chris\BSManager\BSInstances\1.40.8\Beat Saber_Data\Managed\UnityEngine.CoreModule.dll</HintPath>
       <Private>false</Private>
@@ -71,5 +82,4 @@
       <HintPath>C:\Users\chris\BSManager\BSInstances\1.40.8\Beat Saber_Data\Managed\UnityEngine.PhysicsModule.dll</HintPath>
       <Private>false</Private>
     </Reference>
-  </ItemGroup>
-</Project>
+  </ItemGroup></Project>

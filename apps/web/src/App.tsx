@@ -1,3 +1,4 @@
+import AudioSettingsPanel from "./AudioSettings.tsx";
 import { useCallback, useEffect, useState } from "react";
 import { useRef } from "react";
 import type { FormEvent, ReactNode } from "react";
@@ -1545,9 +1546,10 @@ function App() {
             <div className="module-grid">
               <ModuleCard title="Chat" description="Bring Twitch, YouTube, and TikTok LIVE messages into your game." tag="COMMUNITY" icon={<MessageCircle size={21} />} accent="purple" onConfigure={() => { setActiveTab("Integrations"); document.getElementById("chat-feed")?.scrollIntoView({ behavior: "smooth", block: "start" }); }} status="Chat & Events" />
               <ModuleCard title="BSR Song Request" description="Let your viewers request Beat Saber tracks with a simple chat command." tag="INTERACTIVE" icon={<Music2 size={21} />} accent="cyan" onConfigure={() => setModal("settings")} status={`Command: ${command}`} />
+              <ModuleCard title="TTS & Sound Alerts" description="Speak eligible chat and play your custom event sounds inside Beat Saber." tag="IN-GAME AUDIO" icon={<AudioLines size={21} />} accent="cyan" onConfigure={() => document.getElementById("audio-settings")?.scrollIntoView({ behavior: "smooth", block: "start" })} status="PCVR + Quest" />
             </div>
           </section>
-
+          <AudioSettingsPanel />
 
           <section className="section-block song-queue-block" id="song-request-queue">
             <div className="section-heading">
@@ -1583,34 +1585,45 @@ function App() {
           </section>
 
           <section className="section-block downloads-block" id="downloads" data-tour-target="downloads">
-            <div className="section-heading"><div><div className="section-overline">LATEST MOD BUILDS</div><h3>Beat Saber downloads <span className="subtle-count">02</span></h3><p>Choose your Beat Saber 1.40.8 version and follow the matching install steps.</p></div><span className="settings-badge">PCVR v0.3.8 / Quest v0.3.15 Alpha</span></div>
+            <div className="section-heading"><div><div className="section-overline">LATEST MOD BUILDS</div><h3>Beat Saber downloads <span className="subtle-count">03</span></h3><p>Choose the package that matches your Beat Saber platform and game version.</p></div><span className="settings-badge">PCVR + Quest / v0.3.48</span></div>
             <div className="downloads-grid">
               <article className="panel-card download-card">
-                <div className="download-card-head"><div className="download-platform-icon pcvr-download"><Monitor size={20} /></div><div><b>PCVR</b><small>Windows / Beat Saber 1.40.8 (PCVR)</small></div><span className="download-state">v0.3.8 | ZIP BUILT</span></div>
+                <div className="download-card-head"><div className="download-platform-icon pcvr-download"><Monitor size={20} /></div><div><b>PCVR</b><small>Windows / Beat Saber 1.40.8</small></div><span className="download-state">v0.3.48 | ZIP BUILT</span></div>
                 <p className="download-step-title">Install PCVR</p>
                 <ol className="download-steps">
                   <li>Download the PCVR ZIP.</li>
-                  <li>Open your Beat Saber PCVR 1.40.8 folder — the one containing <code>Beat Saber.exe</code>.</li>
+                  <li>Open your Beat Saber PCVR 1.40.8 folder - the one containing <code>Beat Saber.exe</code>.</li>
                   <li>Extract the ZIP into that folder and keep the included folder structure.</li>
                   <li>Start Beat Saber once to complete the installation.</li>
                 </ol>
-                <p className="download-platform-note">PCVR only · Windows ZIP · Beat Saber 1.40.8</p>
-                <a className="primary-button download-link" href="/downloads/RiftPulse.Pcvr-0.3.8.zip" download><Download size={15} /> Download PCVR ZIP</a>
+                <p className="download-platform-note">PCVR only - Windows ZIP - Beat Saber 1.40.8</p>
+                <a className="primary-button download-link" href="/downloads/RiftPulse.Pcvr-0.3.48.zip" download><Download size={15} /> Download PCVR ZIP</a>
               </article>
               <article className="panel-card download-card">
-                <div className="download-card-head"><div className="download-platform-icon quest-download"><Gamepad2 size={20} /></div><div><b>Quest Standalone</b><small>Meta Quest headset / Beat Saber 1.40.8</small></div><span className="download-state">v0.3.15 Alpha | QMOD BUILT</span></div>
-                <p className="download-step-title">Install Quest Standalone</p>
+                <div className="download-card-head"><div className="download-platform-icon quest-download"><Gamepad2 size={20} /></div><div><b>Quest Standalone</b><small>Meta Quest / Beat Saber 1.40.8</small></div><span className="download-state">v0.3.48 | QMOD</span></div>
+                <p className="download-step-title">Install Quest 1.40.8</p>
                 <ol className="download-steps">
-                  <li>Make sure the headset has standalone Beat Saber 1.40.8 installed.</li>
+                  <li>Make sure standalone Beat Saber 1.40.8 is installed on the headset.</li>
                   <li>Connect the Quest to ModsBeforeFriday (MBF).</li>
-                  <li>Import the downloaded QMOD in MBF and install it.</li>
+                  <li>Import the 1.40.8 QMOD in MBF and install it.</li>
                   <li>Start Beat Saber once to complete the installation.</li>
                 </ol>
-                <p className="download-platform-note">Quest Standalone only · QMOD · Beat Saber 1.40.8</p>
-                <a className="primary-button download-link" href="/downloads/RiftPulse-Quest-0.3.15-Alpha.qmod" download="RiftPulse-Quest-0.3.15-Alpha.qmod"><Download size={15} /> Download Quest QMOD</a>
+                <p className="download-platform-note">Quest Standalone only - QMOD - Beat Saber 1.40.8</p>
+                <a className="primary-button download-link" href="/downloads/RiftPulse-Quest-1.40.8-0.3.48-Alpha.qmod" download="RiftPulse-Quest-1.40.8-0.3.48-Alpha.qmod"><Download size={15} /> Download Quest 1.40.8 QMOD</a>
+              </article>
+              <article className="panel-card download-card">
+                <div className="download-card-head"><div className="download-platform-icon quest-download"><Gamepad2 size={20} /></div><div><b>Quest Standalone</b><small>Meta Quest / Beat Saber 1.45.3</small></div><span className="download-state">v0.3.48 | QMOD</span></div>
+                <p className="download-step-title">Install Quest 1.45.3</p>
+                <ol className="download-steps">
+                  <li>Make sure standalone Beat Saber 1.45.3 is installed on the headset.</li>
+                  <li>Connect the Quest to ModsBeforeFriday (MBF).</li>
+                  <li>Import the 1.45.3 QMOD in MBF and install it.</li>
+                  <li>Start Beat Saber once to complete the installation.</li>
+                </ol>
+                <p className="download-platform-note">Quest Standalone only - QMOD - Beat Saber 1.45.3</p>
+                <a className="primary-button download-link" href="/downloads/RiftPulse-Quest-1.45.3-0.3.48-Alpha.qmod" download="RiftPulse-Quest-1.45.3-0.3.48-Alpha.qmod"><Download size={15} /> Download Quest 1.45.3 QMOD</a>
               </article>
             </div>
-
           </section>
 
           <section className="section-block integrations-block" id="integrations" data-tour-target="integrations">
@@ -1755,7 +1768,7 @@ function App() {
               <div className="field-group"><label htmlFor="bsr-cooldown">Requester cooldown (seconds)</label><input id="bsr-cooldown" type="number" min="0" max="3600" step="5" value={requesterCooldownSeconds} onChange={e => setRequesterCooldownSeconds(Math.max(0, Math.min(3600, Number(e.target.value))))} /><small>Set to 0 to disable per-viewer cooldown.</small></div>
               <div className="field-group"><label htmlFor="bsr-queue-limit">Maximum queue size</label><input id="bsr-queue-limit" type="number" min="1" max="50" step="1" value={queueLimit} onChange={e => setQueueLimit(Math.max(1, Math.min(50, Number(e.target.value))))} /><small>Active requests allowed at once (1–50).</small></div>
             </div>
-            <div className="settings-option"><div><b>Reduced motion</b><small>Respect your device's motion preference.</small></div><span className="settings-badge">PCVR v0.3.8 / Quest v0.3.15 Alpha</span></div>
+            <div className="settings-option"><div><b>Reduced motion</b><small>Respect your device's motion preference.</small></div><span className="settings-badge">PCVR 0.3.30 / Quest 0.3.46 + 0.3.48</span></div>
             <button className="primary-button modal-submit" onClick={() => void saveSettings()}>Save settings to account <Check size={15} /></button>
           </>}
           {modal === "help" && <><div className="modal-icon purple-modal"><Headphones size={22} /></div><div className="modal-eyebrow">RIFTPULSE GUIDE</div><h2 id="modal-title">Ready when you are.</h2><p className="modal-copy">RiftPulse connects your livestream community with Beat Saber. V1 is focused on two modules: in-game Chat and BSR Song Request.</p><div className="help-list"><div><MessageCircle size={18} /><span><b>Chat</b><small>Bring supported live messages into your game.</small></span></div><div><Music2 size={18} /><span><b>BSR Song Request</b><small>Queue viewer song requests with configurable commands.</small></span></div><div><Gamepad2 size={18} /><span><b>Pair your game</b><small>Use the in-game five-digit pairing flow once the mod is installed.</small></span></div></div><button className="primary-button modal-submit" onClick={() => { setModal(null); startPairing(); setModal("pair"); }}>Connect a device <ArrowUpRight size={15} /></button></>}
