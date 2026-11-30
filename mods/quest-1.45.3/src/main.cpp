@@ -116,6 +116,8 @@ static HMUI::CurvedTextMeshPro* heading = nullptr;
 static HMUI::CurvedTextMeshPro* instructions = nullptr;
 static HMUI::CurvedTextMeshPro* overview = nullptr;
 static HMUI::CurvedTextMeshPro* modulePreviewStatusLabel = nullptr;
+static HMUI::CurvedTextMeshPro* accountPlanLabel = nullptr;
+static std::string accountPlanStatusText = "ACCOUNT PLAN: CHECKING";
 static HMUI::CurvedTextMeshPro* pairingCodeLabel = nullptr;
 static UnityEngine::UI::Button* codeButton = nullptr;
 static UnityEngine::UI::Button* checkButton = nullptr;
@@ -222,6 +224,11 @@ static void SetStatus(const std::string& text) {
     if (footer.size() > 60) footer = footer.substr(0, 57) + "...";
     modulePreviewStatusLabel->set_text(StringW(footer));
   }
+}
+
+static void SetAccountPlanStatus(const std::string& text) {
+  accountPlanStatusText = text;
+  if (accountPlanLabel) accountPlanLabel->set_text(StringW(accountPlanStatusText));
 }
 
 static void RefreshPairingCodeLabel() {
@@ -1362,9 +1369,14 @@ static void BuildRiftPulseMenu(HMUI::ViewController* viewController,
 
   checkButton = BSML::Lite::CreateUIButton(
       root, "CHECK LINK STATUS", "PracticeButton",
-      UnityEngine::Vector2({-15.0f, -14.0f}), UnityEngine::Vector2({25.5f, 4.0f}),
+      UnityEngine::Vector2({-15.0f, -13.6f}), UnityEngine::Vector2({25.5f, 3.4f}),
       []() { CheckPairingStatus(); });
   if (checkButton) TrackMainMenuObject(checkButton->get_gameObject());
+
+  accountPlanLabel = BSML::Lite::CreateText(
+      root, accountPlanStatusText, 2.0f,
+      {-15.0f, -16.3f}, {27.0f, 1.8f});
+  if (accountPlanLabel) TrackMainMenuObject(accountPlanLabel->get_gameObject());
 
   auto* chatTitle = BSML::Lite::CreateText(
       root, "02  /  LIVE CHAT", 3.5f,

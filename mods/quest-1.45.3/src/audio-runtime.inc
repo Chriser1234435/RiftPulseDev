@@ -467,7 +467,7 @@ static void RefreshWorldAudioConfig() {
             : hasTtsPass ? "ACCOUNT PLAN: 24H TTS PASS" : "ACCOUNT PLAN: FREE";
         if (planLabel != worldAudioEntitlementLabel) {
           worldAudioEntitlementLabel = planLabel;
-          SetStatus(planLabel);
+          SetAccountPlanStatus(planLabel);
         }
         for (const auto& message : worldAudioPendingMessages)
           ProcessWorldAudioMessage(message);
