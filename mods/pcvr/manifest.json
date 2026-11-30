@@ -3,7 +3,7 @@
     "id":  "RiftPulse.Pcvr",
     "name":  "RiftPulse",
     "author":  "RiftPulse Team",
-    "version": "0.3.30",
+    "version":  "0.3.48",
     "gameVersion":  "1.40.8",
     "description":  [
                         "RiftPulse PCVR adapter for Beat Saber 1.40.8.",

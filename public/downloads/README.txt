@@ -1,23 +1,18 @@
 RiftPulse Beat Saber Mod Downloads
-Beat Saber 1.40.8
 
-PCVR:
-- Download RiftPulse.Pcvr-0.3.6.zip for Windows / Beat Saber PCVR 1.40.8.
-- Extract the ZIP into the Beat Saber game folder.
-- The archive places RiftPulse.Pcvr.dll in Plugins. The BSIPA manifest is embedded in the DLL.
-- PCVR 0.3.6 includes the account-backed song-request queue view and manual queue refresh in the mod menu.
-- Download: https://app.riftpulse.me/downloads/RiftPulse.Pcvr-0.3.6.zip
+PCVR — Beat Saber 1.40.8
+- RiftPulse.Pcvr-0.3.48.zip: https://app.riftpulse.me/downloads/RiftPulse.Pcvr-0.3.48.zip
 
-Quest Standalone:
-- Download RiftPulse-Quest-0.3.13-Alpha.qmod for Meta Quest / Beat Saber standalone 1.40.8.
-- Import and install the QMOD with ModsBeforeFriday (MBF).
-- The Quest package is a QMOD only; there is no Quest ZIP.
-- Quest 0.3.13 includes the account-backed song-request queue view and a single refresh control in the Song Requests card.
-- Download: https://app.riftpulse.me/downloads/RiftPulse-Quest-0.3.13-Alpha.qmod
+Quest Standalone — Beat Saber 1.40.8
+- RiftPulse-Quest-1.40.8-0.3.48-Alpha.qmod: https://app.riftpulse.me/downloads/RiftPulse-Quest-1.40.8-0.3.48-Alpha.qmod
 
-Song requests:
-- Viewers can use !bsr [BeatSaver key or URL] in connected chat.
-- The website queue validates BeatSaver maps and gives the streamer Start, Complete, and Remove controls.
-- Requester cooldown and maximum queue size are configurable from RiftPulse settings.
+Quest Standalone — Beat Saber 1.45.3
+- RiftPulse-Quest-1.45.3-0.3.48-Alpha.qmod: https://app.riftpulse.me/downloads/RiftPulse-Quest-1.45.3-0.3.48-Alpha.qmod
 
-These are development/alpha builds. Build and package checks passed; physical PCVR and Quest sessions are still needed to verify headset rendering and live requests.
+TTS and Sound Alerts
+- Open app.riftpulse.me and go to Modules.
+- Speech synthesis is local to PCVR/Quest; no external TTS API key is required.
+- Upload PCM 16-bit WAV files. Audio is private to your account and only fetched with paired-device authentication.
+- Free and Premium limits are server-enforced. Premium checkout is not connected yet.
+
+Quest downloads are .qmod files. PCVR is a separate ZIP. These are alpha/dev builds; test each build on its matching Beat Saber version before streaming.

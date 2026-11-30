@@ -14,6 +14,7 @@ import { disconnectProvider, ensureFreshTwitchProviderTokens, persistProviderTok
 import { claimPairingChallenge, createPairingChallenge, digestDeviceCredential } from "../packages/shared/src/pairing.ts";
 import { createAuth } from "./auth.ts";
 import { handleAudioRequest } from "./audio.ts";
+import { handleBillingRequest } from "./billing.ts";
 export { ChatRoom } from "./chat-room.ts";
 
 const VERSION = "0.1.0-dev";
@@ -414,6 +415,10 @@ export default {
         headers,
       });
     }
+
+    // Signed Stripe webhooks and account checkout are handled at the Worker edge.
+    const billingResponse = await handleBillingRequest(request, env, requestId);
+    if (billingResponse) return billingResponse;
 
     // Audio settings and R2 objects stay at the Worker edge so binary uploads/downloads
     // never traverse the general Railway API proxy. Every route enforces account/device auth.

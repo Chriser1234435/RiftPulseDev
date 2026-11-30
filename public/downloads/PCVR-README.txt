@@ -1,18 +1,14 @@
-RiftPulse PCVR 0.3.8
-
-Beat Saber 1.40.8 / PCVR only
+RiftPulse PCVR 0.3.48
+Beat Saber PCVR 1.40.8
 
 Install:
-1. Open your Beat Saber PCVR 1.40.8 game folder (the folder containing Beat Saber.exe).
-2. Extract this ZIP into that folder, preserving the Plugins folder structure.
-3. Start Beat Saber once to finish installing the mod.
+1. Extract RiftPulse.Pcvr-0.3.48.zip into the Beat Saber game folder.
+2. Keep the Plugins folder structure so RiftPulse.Pcvr.dll lands in Plugins.
+3. Start Beat Saber and open RiftPulse from the Mods panel.
 
-In game:
-- Open RiftPulse from the Mods panel.
-- Configure Chat and Song Requests after pairing your device.
-- The Chat and BSR panels are floating world-space panels with white controller grab handles.
-- Use the Chat Display Settings and BSR Configure Song Requests screens to change X/Y/Z position and width/height.
-- BSR request queue: select a song, choose YES to download it to CustomLevels, or NO to remove it.
-- Chat uses timestamp → platform color square → sender → message; stream events retain highlighted event labels.
+Audio:
+- Configure TTS and Sound Alerts at app.riftpulse.me under Modules.
+- Speech synthesis is local to PCVR; custom sounds use private, paired-account WAV downloads.
+- Free and Premium quotas are enforced server-side.
 
-PCVR package only. Do not install this ZIP on Quest Standalone.
+This archive is for PCVR only. Do not install it on Quest Standalone.

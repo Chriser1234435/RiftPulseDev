@@ -16,7 +16,7 @@ type Limits = {
   maxDurationMs: number; uploadsPerMonth: number;
   classAOperationsPerMonth: number; classBOperationsPerMonth: number;
   maxCustomSoundMappings: number; maxTtsChars: number; minTtsCooldownMs: number;
-  minTtsRate: number; maxTtsRate: number; maxBlockedWords: number; maxClassAOperations: number; maxClassBDownloads: number;
+  minTtsRate: number; maxTtsRate: number; maxBlockedWords: number; 
 };
 type AudioPayload = {
   config: AudioConfig; assets: AudioAsset[]; tier: "free" | "premium";
@@ -264,8 +264,8 @@ export default function AudioSettingsPanel() {
             <div><b>{bytesLabel(payload.limits.maxFileBytes)}</b><small>Maximum file size</small></div>
             <div><b>{Math.round(payload.limits.maxDurationMs / 1000)} sec</b><small>Maximum duration</small></div>
             <div><b>{payload.usage.uploads} / {payload.limits.uploadsPerMonth}</b><small>Uploads this month</small></div>
-            <div><b>{payload.usage.classAOperations} / {payload.limits.maxClassAOperations}</b><small>R2 writes this month</small></div>
-            <div><b>{payload.usage.classBDownloads} / {payload.limits.maxClassBDownloads}</b><small>R2 downloads this month</small></div>
+            <div><b>{payload.usage.classAOperations} / {payload.limits.classAOperationsPerMonth}</b><small>R2 writes this month</small></div>
+            <div><b>{payload.usage.classBDownloads} / {payload.limits.classBOperationsPerMonth}</b><small>R2 downloads this month</small></div>
           </div>
 
           <div className="audio-card audio-platform-card">
@@ -292,16 +292,16 @@ export default function AudioSettingsPanel() {
               </div>
               <div className="audio-field-grid">
                 <label>Language<input value={profile.tts.language} disabled={selectedProvider !== "default" && !hasOverride} maxLength={24} onChange={event => updateTts({ language: event.target.value })} placeholder="en-US" /></label>
-                <label>PCVR voice name (Quest uses its system voice)<input value={profile.tts.voice} disabled={selectedProvider !== "default" && !hasOverride} maxLength={80} onChange={event => updateTts({ voice: event.target.value })} placeholder="default" /></label>
+                <label>PCVR voice name (Quest uses its system voice)<input value={profile.tts.voice} disabled={payload.tier !== "premium" || (selectedProvider !== "default" && !hasOverride)} maxLength={80} onChange={event => updateTts({ voice: event.target.value })} placeholder="default" /></label>
               </div>
               <div className="audio-check-row">
                 <label><input type="checkbox" checked={profile.tts.speakChat} disabled={selectedProvider !== "default" && !hasOverride} onChange={event => updateTts({ speakChat: event.target.checked })} /> Speak chat</label>
                 <label><input type="checkbox" checked={profile.tts.speakEvents} disabled={selectedProvider !== "default" && !hasOverride} onChange={event => updateTts({ speakEvents: event.target.checked })} /> Speak event announcements</label>
               </div>
-              <label className="audio-range">Speech rate <b>{profile.tts.rate.toFixed(2)}×</b><input type="range" min="0.5" max="2" step="0.05" value={profile.tts.rate} disabled={selectedProvider !== "default" && !hasOverride} onChange={event => updateTts({ rate: Number(event.target.value) })} /></label>
-              <label className="audio-range">Pitch <b>{profile.tts.pitch.toFixed(2)}×</b><input type="range" min="0.5" max="2" step="0.05" value={profile.tts.pitch} disabled={selectedProvider !== "default" && !hasOverride} onChange={event => updateTts({ pitch: Number(event.target.value) })} /></label>
+              <label className="audio-range">Speech rate <b>{profile.tts.rate.toFixed(2)}×</b><input type="range" min={payload.limits.minTtsRate} max={payload.limits.maxTtsRate} step="0.05" value={profile.tts.rate} disabled={selectedProvider !== "default" && !hasOverride} onChange={event => updateTts({ rate: Number(event.target.value) })} /></label>
+              <label className="audio-range">Pitch <b>{profile.tts.pitch.toFixed(2)}×</b><input type="range" min={payload.limits.minTtsRate} max={payload.limits.maxTtsRate} step="0.05" value={profile.tts.pitch} disabled={selectedProvider !== "default" && !hasOverride} onChange={event => updateTts({ pitch: Number(event.target.value) })} /></label>
               <label className="audio-range">TTS volume <b>{Math.round(profile.tts.volume * 100)}%</b><input type="range" min="0" max="1" step="0.05" value={profile.tts.volume} disabled={selectedProvider !== "default" && !hasOverride} onChange={event => updateTts({ volume: Number(event.target.value) })} /></label>
-              <label>Blocked words (comma-separated)<input value={profile.tts.blockedWords.join(", ")} disabled={selectedProvider !== "default" && !hasOverride} onChange={event => updateTts({ blockedWords: event.target.value.split(",").map(word => word.trim().toLowerCase()).filter(Boolean).slice(0, 100) })} placeholder="word1, word2" /></label>
+              <label>Blocked words (comma-separated)<input value={profile.tts.blockedWords.join(", ")} disabled={selectedProvider !== "default" && !hasOverride} onChange={event => updateTts({ blockedWords: event.target.value.split(",").map(word => word.trim().toLowerCase()).filter(Boolean).slice(0, payload.limits.maxBlockedWords) })} placeholder="word1, word2" /></label>
               <p className="audio-hint">PCVR uses the named installed Windows voice. Quest uses the headset's default Android voice. The mod applies message limits, blocked-word filtering, cooldowns, and a bounded speech queue.</p>
             </article>
 
@@ -313,10 +313,12 @@ export default function AudioSettingsPanel() {
               <div className="audio-event-list">
                 {AUDIO_EVENT_KINDS.map(kind => {
                   const mapping = profile.soundAlerts.events[kind];
+                  const assignedCount = AUDIO_EVENT_KINDS.filter(event => !!profile.soundAlerts.events[event].assetId).length;
+                  const mappingLocked = payload.tier === "free" && !mapping.assetId && assignedCount >= payload.limits.maxCustomSoundMappings;
                   return <div className="audio-event-row" key={kind}>
                     <label className="audio-event-enable"><input type="checkbox" checked={mapping.enabled} disabled={selectedProvider !== "default" && !hasOverride} onChange={event => setEventMapping(kind, "enabled", event.target.checked)} /><span>{eventNames[kind]}</span></label>
-                    <select aria-label={`${eventNames[kind]} sound`} value={mapping.assetId ?? ""} disabled={selectedProvider !== "default" && !hasOverride} onChange={event => setEventMapping(kind, "assetId", event.target.value || null)}>
-                      <option value="">Default RiftPulse ping</option>
+                    <select aria-label={`${eventNames[kind]} sound`} value={mapping.assetId ?? ""} disabled={mappingLocked || (selectedProvider !== "default" && !hasOverride)} onChange={event => setEventMapping(kind, "assetId", event.target.value || null)}>
+                      <option value="">No sound</option>
                       {payload.assets.map(asset => <option value={asset.id} key={asset.id}>{asset.name}</option>)}
                     </select>
                     <input aria-label={`${eventNames[kind]} volume`} type="range" min="0" max="1" step="0.05" value={mapping.volume} disabled={selectedProvider !== "default" && !hasOverride} onChange={event => setEventMapping(kind, "volume", Number(event.target.value))} />
@@ -333,7 +335,7 @@ export default function AudioSettingsPanel() {
               <input type="file" accept=".wav,audio/wav" disabled={!payload.storageAvailable || uploading || payload.usage.assetCount >= payload.limits.maxAssets} onChange={event => setSelectedFile(event.target.files?.[0] ?? null)} />
               <button className="audio-upload-button" disabled={!selectedFile || !payload.storageAvailable || uploading} onClick={() => void upload()}>{uploading ? <RefreshCw size={15} className="spin" /> : <CloudUpload size={15} />}{uploading ? "Uploading…" : "Upload sound"}</button>
             </div>
-            <p className="audio-hint">Free: 5 sounds, 20 MB total, 3 MB per file, 8 seconds per sound. Premium: 25 sounds, 250 MB total, 10 MB per file, 15 seconds per sound.</p>
+            <p className="audio-hint">Free: 5 sounds, 20 MB total, 3 MB per file, 8 seconds per sound, 3 custom event mappings, and 120 TTS characters. Premium: 25 sounds, 250 MB total, 10 MB per file, 15 seconds per sound, all event mappings, and 240 TTS characters.</p>
             <div className="audio-assets-list">
               {payload.assets.length === 0 ? <div className="audio-state">No uploaded sounds yet.</div> : payload.assets.map(asset => (
                 <div className="audio-asset-row" key={asset.id}>

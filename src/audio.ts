@@ -206,8 +206,9 @@ export async function handleAudioRequest(request: Request, env: Env, requestId: 
   if (path === "/api/v1/audio/config" && request.method === "PUT") {
     if (!isTrustedOrigin(request, env)) return error(403, "untrusted_origin", "This origin is not allowed to update audio settings.", requestId);
     const body = await request.json().catch(() => null);
-    const config = sanitizeAudioConfig(body);
-    if (!config) return error(400, "invalid_audio_config", "Audio settings are invalid. Refresh the page and try again.", requestId);
+    const sanitizedConfig = sanitizeAudioConfig(body);
+    if (!sanitizedConfig) return error(400, "invalid_audio_config", "Audio settings are invalid. Refresh the page and try again.", requestId);
+    const config = applyAudioTierLimits(sanitizedConfig, tier);
     const result = await env.DB.prepare(
       "INSERT INTO audio_settings (account_id, config_json, updated_at) VALUES (?, ?, ?) ON CONFLICT(account_id) DO UPDATE SET config_json = excluded.config_json, updated_at = excluded.updated_at",
     ).bind(accountId, JSON.stringify(config), new Date().toISOString()).run();
