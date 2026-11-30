@@ -1,27 +1,27 @@
-# RiftPulse Quest alpha 0.3.15
+# RiftPulse Quest Standalone 0.3.48 — Beat Saber 1.40.8
 
-Native ARM64 Scotland2 client for Beat Saber 1.40.8 (1.40.8_7379). The Quest menu mirrors the PCVR RiftPulse module flow using Quest-native C++/BSML.
+Native ARM64 Scotland2 client for Beat Saber 1.40.8 (1.40.8_7379). This target is maintained independently from the Quest 1.45.3 build.
 
-## Floating Chat panel
+## Floating Chat and BSR panels
 
-- A real world-space floating screen, not a HUD overlay, with a visible white controller grab handle.
-- X/Y/Z position, width, and height are saved on the headset; the panel stays at the selected placement after leaving/restarting gameplay.
-- Chat rows use local timestamp → platform-color square → sender name → message, with bold mixed-case text.
-- Follow, membership, gift, bits, Super Chat, donation, like, share, raid, and member events keep their highlighted event labels.
-- Chat text scales up at smaller panel sizes and new messages are placed at the bottom.
+- Chat is a movable world-space panel with a visible controller grab handle.
+- X/Y/Z position, width, and height are saved on the headset.
+- Chat rows show a timestamp, platform color, sender, and message.
+- Supported follows, memberships, gifts, bits, Super Chats, donations, likes, shares, raids, and member events use highlighted labels.
+- BSR uses a movable queue panel with request selection, approval/removal, paging, and automatic refresh.
+- BSR placement and size settings are saved in Quest app storage.
 
-## Floating BSR queue panel
+## Account and audio features
 
-- Open **RiftPulse → Song Requests → Configure BSR** to set the viewer command, requester cooldown, queue limit, and panel display.
-- X/Y/Z position and width/height are saved in Quest app storage. Re-centering keeps the selected panel size.
-- The queue is a movable world-space panel with a white controller grab handle, previous/next queue pages, and automatic refresh.
-- Select a request and press **YES / Download** to import it into SongCore CustomLevels. Press **NO / Remove** to remove it from the active queue.
-- Text, request labels, and controls scale with panel size to remain readable.
+- The mod generates its own five-digit pairing code and loads Chat, BSR, and audio configuration through paired-device authentication.
+- The in-game menu reports the account's current plan: Free, RiftPulse Premium, or a 24-hour TTS pass.
+- Premium status and temporary passes follow the RiftPulse account across paired PCVR and Quest versions.
+- Quest TTS uses Android's local TextToSpeech service. Sound Alerts use private WAV files retrieved with paired-device authentication.
+- A 24-hour TTS pass unlocks expanded speech controls only; it does not unlock Premium sound storage or per-platform profiles.
+- Free and Premium limits are enforced server-side.
 
-## Pairing and modules
+## Install and validation
 
-The mod generates its own five-digit pairing code, registers the pairing challenge, checks claim status, and loads/saves account Chat and BSR module preferences. Chat and BSR use the device-authenticated RiftPulse API.
+Download the matching `RiftPulse-Quest-1.40.8-0.3.48-Alpha.qmod` and import the QMOD with ModsBeforeFriday (MBF) or a compatible Quest installer.
 
-## Alpha validation
-
-The Quest native library and QMOD package build successfully. A real headset test is still required for QMOD import, in-game placement, grab-handle behavior, display sliders at minimum/maximum sizes, request approvals/rejections, and BeatSaver installation into SongCore CustomLevels. Platform availability and live provider events remain dependent on connected provider services.
+The native library and QMOD package build successfully. A real headset test is still required for QMOD import, menu interaction, panel placement/grabbing, request approvals, and BeatSaver installation into SongCore CustomLevels.

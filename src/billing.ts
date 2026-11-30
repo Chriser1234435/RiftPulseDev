@@ -42,7 +42,7 @@ function appBase(env: Env): string {
   return (env.APP_BASE_URL ?? "https://app.riftpulse.me").replace(/\/+$/, "");
 }
 function paddleApiBase(env: Env): string {
-  return env.PADDLE_ENV === "sandbox" ? "https://sandbox-api.paddle.com" : "https://api.paddle.com";
+  return env.PADDLE_ENV === "live" ? "https://api.paddle.com" : "https://sandbox-api.paddle.com";
 }
 async function paddleRequest(
   env: Env,
@@ -155,7 +155,7 @@ async function billingCatalog(request: Request, env: Env, requestId: string): Pr
   ]);
   return json(200, {
     provider: "paddle",
-    environment: env.PADDLE_ENV === "sandbox" ? "sandbox" : "live",
+    environment: env.PADDLE_ENV === "live" ? "live" : "sandbox",
     clientToken: env.PADDLE_CLIENT_TOKEN ?? null,
     billingReady: !!env.PADDLE_API_KEY && !!env.PADDLE_WEBHOOK_SECRET && !!env.PADDLE_CLIENT_TOKEN && !!premium && !!ttsPass,
     prices: { premium, ttsPass },
@@ -207,7 +207,6 @@ async function createCheckout(request: Request, env: Env, requestId: string): Pr
   const transactionBody: Record<string, unknown> = {
     items: [{ price_id: priceId, quantity: 1 }],
     collection_mode: "automatic",
-    enable_checkout: true,
     checkout: { url: appBase(env) + "/pricing" },
     custom_data: {
       riftpulse_account_id: accountId,

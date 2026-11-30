@@ -21,11 +21,16 @@
     </vertical>
     <vertical bg="round-rect-panel" child-expand-height="false" spacing="3" pad-left="6" pad-right="6" pad-top="4" pad-bottom="4">
       <text text="FLOATING BSR PANEL DISPLAY" font-size="3.5" align="Left"/>
-      <slider-setting text="LEFT / RIGHT  -  X" value="bsr-panel-x" bind-value="true" min="-2.5" max="2.5" increment="0.05" show-buttons="true" apply-on-change="true"/>
-      <slider-setting text="UP / DOWN  -  Y" value="bsr-panel-y" bind-value="true" min="-2" max="2" increment="0.05" show-buttons="true" apply-on-change="true"/>
-      <slider-setting text="VIEWING DISTANCE  -  Z" value="bsr-panel-z" bind-value="true" min="0.8" max="4.5" increment="0.05" show-buttons="true" apply-on-change="true"/>
-      <slider-setting text="PANEL WIDTH" value="bsr-panel-width" bind-value="true" min="104" max="180" increment="2" show-buttons="true" apply-on-change="true"/>
-      <slider-setting text="PANEL HEIGHT" value="bsr-panel-height" bind-value="true" min="68" max="120" increment="2" show-buttons="true" apply-on-change="true"/>
+      <slider-setting text="LEFT / RIGHT  -  X" value="bsr-panel-x" bind-value="true" min="-5" max="5" increment="0.05" show-buttons="true" apply-on-change="true"/>
+      <slider-setting text="UP / DOWN  -  Y" value="bsr-panel-y" bind-value="true" min="-4" max="4" increment="0.05" show-buttons="true" apply-on-change="true"/>
+      <slider-setting text="DISTANCE  -  Z" value="bsr-panel-z" bind-value="true" min="0.3" max="8" increment="0.05" show-buttons="true" apply-on-change="true"/>
+      <slider-setting text="PANEL WIDTH" value="bsr-panel-width" bind-value="true" min="60" max="240" increment="2" show-buttons="true" apply-on-change="true"/>
+      <slider-setting text="PANEL HEIGHT" value="bsr-panel-height" bind-value="true" min="40" max="180" increment="2" show-buttons="true" apply-on-change="true"/>
+      <text text="BSR PANEL ROTATION" font-size="3.2" align="Left"/>
+      <slider-setting text="PITCH  /  X" value="bsr-panel-rotation-x" bind-value="true" min="-180" max="180" increment="1" show-buttons="true" apply-on-change="true"/>
+      <slider-setting text="YAW  /  Y" value="bsr-panel-rotation-y" bind-value="true" min="0" max="360" increment="1" show-buttons="true" apply-on-change="true"/>
+      <slider-setting text="ROLL  /  Z" value="bsr-panel-rotation-z" bind-value="true" min="-180" max="180" increment="1" show-buttons="true" apply-on-change="true"/>
+      <button text="RE-CENTER REQUEST PANEL" on-click="recenter-bsr-panel"/>
     </vertical>
     <text text="A zero-second cooldown disables requester cooldown. Queue size is limited to 1–50 songs." font-size="2.7" align="Center"/>
   </vertical>

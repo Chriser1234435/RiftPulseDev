@@ -1,6 +1,6 @@
 $ErrorActionPreference = 'Stop'
 $root = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
-$version = '0.3.8'
+$version = '0.3.48'
 $project = Join-Path $root 'mods\pcvr\RiftPulse.Pcvr.csproj'
 $manifestPath = Join-Path $root 'mods\pcvr\manifest.json'
 $built = Join-Path $root 'mods\pcvr\bin\Release\net472\RiftPulse.Pcvr.dll'
@@ -24,7 +24,7 @@ $bsmlPath = Join-Path $root 'mods\pcvr\pairing.bsml'
 $controllerPath = Join-Path $root 'mods\pcvr\RiftPulseFlowCoordinator.cs'
 $bsmlText = Get-Content $bsmlPath -Raw
 $controllerText = Get-Content $controllerPath -Raw
-foreach ($componentId in @('pairingCodeText', 'statusText', 'connectButton', 'customizeChatPanelButton', 'chatToggleButton', 'bsrToggleButton', 'bsrQueueText')) {
+foreach ($componentId in @('pairingCodeText', 'statusText', 'accountPlanStatusText', 'connectButton', 'customizeChatPanelButton', 'chatToggleButton', 'bsrToggleButton')) {
     if ($bsmlText -notmatch ('id="' + [regex]::Escape($componentId) + '"')) {
         throw "BSML component ID missing: $componentId"
     }
@@ -32,7 +32,7 @@ foreach ($componentId in @('pairingCodeText', 'statusText', 'connectButton', 'cu
         throw "Controller has no UIComponent binding for: $componentId"
     }
 }
-foreach ($actionId in @('connect-click', 'toggle-chat', 'toggle-bsr', 'move-chat-panel', 'open-chat-settings', 'refresh-bsr-queue', 'open-bsr-settings', 'open-bsr-panel', 'recenter-bsr-panel')) {
+foreach ($actionId in @('connect-click', 'toggle-chat', 'toggle-bsr', 'move-chat-panel', 'open-chat-settings', 'open-chat-module-settings', 'open-bsr-settings', 'open-bsr-panel')) {
     if ($bsmlText -notmatch ('on-click="' + [regex]::Escape($actionId) + '"')) {
         throw "BSML click action missing: $actionId"
     }
@@ -41,9 +41,16 @@ foreach ($actionId in @('connect-click', 'toggle-chat', 'toggle-bsr', 'move-chat
     }
 }
 
+$bsrSettingsBsmlPath = Join-Path $root 'mods\pcvr\bsrsettings.bsml'
+$bsrSettingsText = Get-Content $bsrSettingsBsmlPath -Raw
+if ($bsrSettingsText -notmatch 'on-click="recenter-bsr-panel"' -or
+    $controllerText -notmatch 'UIAction\("recenter-bsr-panel"\)') {
+    throw 'BSR settings recenter action is not bound to its controller.'
+}
+
 $chatSettingsBsmlPath = Join-Path $root 'mods\pcvr\chatsettings.bsml'
 $chatSettingsText = Get-Content $chatSettingsBsmlPath -Raw
-foreach ($settingValue in @('panel-x', 'panel-y', 'panel-z', 'panel-width', 'panel-height')) {
+foreach ($settingValue in @('panel-x', 'panel-y', 'panel-z', 'panel-width', 'panel-height', 'panel-text-size', 'panel-padding')) {
     if ($chatSettingsText -notmatch ('value="' + [regex]::Escape($settingValue) + '"')) {
         throw "Chat settings slider missing value binding: $settingValue"
     }
@@ -54,12 +61,26 @@ foreach ($settingValue in @('panel-x', 'panel-y', 'panel-z', 'panel-width', 'pan
         throw "Chat settings controller missing UIValue: $settingValue"
     }
 }
-if ($chatSettingsText -notmatch 'show-buttons="true"' -or $chatSettingsText -notmatch 'bind-value="true"') {
-    throw 'Chat settings sliders must expose arrow buttons and bind values.'
+if ($chatSettingsText -notmatch 'show-buttons="true"' -or $chatSettingsText -notmatch 'bind-value="true"' -or
+    $chatSettingsText -notmatch 'on-click="toggle-name-color-mode"' -or
+    $controllerText -notmatch 'UIAction\("toggle-name-color-mode"\)') {
+    throw 'Chat display settings sliders or name-color toggle are not wired.'
+}
+
+$chatModuleSettingsPath = Join-Path $root 'mods\pcvr\chatmodulesettings.bsml'
+$chatModuleSettingsText = Get-Content $chatModuleSettingsPath -Raw
+foreach ($settingValue in @('chat-module-rotation-x', 'chat-module-rotation-y', 'chat-module-rotation-z')) {
+    if ($chatModuleSettingsText -notmatch ('value="' + [regex]::Escape($settingValue) + '"') -or
+        $chatModuleSettingsText -notmatch 'bind-value="true"') {
+        throw "Chat module rotation slider is missing or not bound: $settingValue"
+    }
+    if ($controllerText -notmatch ('UIValue\("' + [regex]::Escape($settingValue) + '"\)')) {
+        throw "Chat module settings controller missing UIValue: $settingValue"
+    }
 }
 $bsrSettingsBsmlPath = Join-Path $root 'mods\pcvr\bsrsettings.bsml'
 $bsrSettingsText = Get-Content $bsrSettingsBsmlPath -Raw
-foreach ($settingValue in @('bsr-command', 'bsr-cooldown', 'bsr-queue-limit', 'bsr-panel-x', 'bsr-panel-y', 'bsr-panel-z', 'bsr-panel-width', 'bsr-panel-height')) {
+foreach ($settingValue in @('bsr-command', 'bsr-cooldown', 'bsr-queue-limit', 'bsr-panel-x', 'bsr-panel-y', 'bsr-panel-z', 'bsr-panel-width', 'bsr-panel-height', 'bsr-panel-rotation-x', 'bsr-panel-rotation-y', 'bsr-panel-rotation-z')) {
     if ($bsrSettingsText -notmatch ('value="' + [regex]::Escape($settingValue) + '"')) {
         throw "BSR settings input missing value binding: $settingValue"
     }
@@ -91,7 +112,10 @@ if (-not ($resources -contains 'RiftPulse.Pcvr.bsrsettings.bsml')) {
     throw "Embedded BSR settings BSML missing."
 }
 if (-not ($resources -contains 'RiftPulse.Pcvr.chatsettings.bsml')) {
-    throw "Embedded chat settings BSML missing. Found: $($resources -join ', ')"
+    throw "Embedded chat display settings BSML missing. Found: $($resources -join ', ')"
+}
+if (-not ($resources -contains 'RiftPulse.Pcvr.chatmodulesettings.bsml')) {
+    throw "Embedded chat module settings BSML missing. Found: $($resources -join ', ')"
 }
 
 # The ZIP mirrors the Beat Saber game root. It contains only the plugin DLL

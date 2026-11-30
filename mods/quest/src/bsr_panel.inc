@@ -1,3 +1,6 @@
+#include "UnityEngine/SceneManagement/Scene.hpp"
+#include "UnityEngine/SceneManagement/SceneManager.hpp"
+
 // RiftPulse Quest standalone BSR queue and importer.
 struct BsrQueueRequest {
   std::string id;
@@ -6,50 +9,103 @@ struct BsrQueueRequest {
   std::string requester;
   std::string provider;
   std::string status;
+  std::string createdAt;
+  bool alreadyInstalled = false;
 };
+
+struct BsrInstallResult {
+  bool success = false;
+  std::string installedPath;
+  std::string error;
+};
+static std::future<BsrInstallResult> pendingBsrInstallTask;
+static bool pendingBsrInstallTaskActive = false;
+static BsrQueueRequest pendingBsrInstallRequest;
 
 static void RefreshBsrQueuePanel();
 static void ApproveBsrPanelRequest();
 static void RejectBsrPanelRequest();
+static void HandleAlreadyInstalledBsrRequest(const BsrQueueRequest& item);
+static void BeginBsrLibraryRefresh(const BsrQueueRequest& item);
+static void PollBsrLibraryRefresh();
+static SongCore::SongLoader::CustomBeatmapLevel* FindInstalledBsrSong(const std::string& key, const std::string& songName);
 static BSML::FloatingScreen* worldBsrPanel = nullptr;
 static TMPro::TextMeshProUGUI* worldBsrHeader = nullptr;
 static TMPro::TextMeshProUGUI* worldBsrDetail = nullptr;
 static TMPro::TextMeshProUGUI* worldBsrStatus = nullptr;
 static TMPro::TextMeshProUGUI* worldBsrHandleLabel = nullptr;
 static UnityEngine::RectTransform* worldBsrSurfaceRect = nullptr;
+static UnityEngine::RectTransform* worldBsrRoot = nullptr;
 static UnityEngine::UI::Button* worldBsrRefresh = nullptr;
 static UnityEngine::UI::Button* worldBsrPrevious = nullptr;
 static UnityEngine::UI::Button* worldBsrNext = nullptr;
 static UnityEngine::UI::Button* worldBsrYes = nullptr;
 static UnityEngine::UI::Button* worldBsrNo = nullptr;
+static UnityEngine::UI::Button* worldBsrQueueTab = nullptr;
+static UnityEngine::UI::Button* worldBsrHistoryTab = nullptr;
 static std::vector<UnityEngine::UI::Button*> worldBsrRows;
 static std::vector<BsrQueueRequest> worldBsrRequests;
+static std::vector<BsrQueueRequest> worldBsrHistoryRequests;
+static bool worldBsrShowingHistory = false;
 static int worldBsrSelectedIndex = -1;
 static int worldBsrPage = 0;
 static float worldBsrNextPoll = 0.0f;
+static float worldBsrActionStartedAt = 0.0f;
 static float worldBsrNextPlacementSave = 0.0f;
 static bool worldBsrPollInFlight = false;
 static bool worldBsrActionInFlight = false;
 static bool worldBsrPanelRequested = false;
 static UnityEngine::GameObject* worldBsrDriverObject = nullptr;
+static std::shared_future<void> pendingBsrSongRefresh;
+static bool pendingBsrLibraryRefresh = false;
+static BsrQueueRequest pendingBsrLibraryRequest;
+static float pendingBsrLibraryRefreshStartedAt = 0.0f;
+static bool pendingBsrLibraryWarningShown = false;
+static SongCore::SongLoader::CustomLevelPack* worldBsrRequestsPack = nullptr;
+static std::vector<SongCore::SongLoader::CustomBeatmapLevel*> worldBsrPlaylistLevels;
+static std::vector<BsrQueueRequest> worldBsrPlaylistRequests;
+static bool worldBsrPlaylistPackCreated = false;
+static std::vector<SongCore::SongLoader::CustomBeatmapLevel*> cachedBsrInstalledLevels;
+static float cachedBsrInstalledLevelsAt = -1000.0f;
+static bool cachedBsrInstalledLevelsInitialized = false;
+static std::string worldBsrAutoHandlingId;
+static std::vector<std::string> worldBsrAutoHandledIds;
 
 struct BsrPanelPose {
   float x = 0.0f;
-  float y = 0.0f;
-  float z = 2.35f;
+  float y = 1.1f;
+  float z = 2.25f;
   UnityEngine::Quaternion rotationOffset = UnityEngine::Quaternion(0.0f, 0.0f, 0.0f, 1.0f);
   bool hasRotationOffset = false;
   float width = 142.0f;
   float height = 86.0f;
+  UnityEngine::Vector3 rotationEuler = UnityEngine::Vector3(0.0f, 180.0f, 0.0f);
 };
 static BsrPanelPose worldBsrPose;
+static bool worldBsrActiveGameplayProfile = false;
+static bool worldBsrProfileInitialized = false;
 static UnityEngine::Vector3 worldBsrLastSavedPosition;
 static UnityEngine::Quaternion worldBsrLastSavedRotation = UnityEngine::Quaternion(0.0f, 0.0f, 0.0f, 1.0f);
 static bool worldBsrHasSavedPose = false;
 
 static std::string BsrPanelPosePath() {
-  const std::string dataDir = static_cast<std::string>(UnityEngine::Application::get_persistentDataPath());
-  return dataDir.empty() ? std::string{} : dataDir + "/riftpulse-bsr-panel-pose.dat";
+  const auto name = worldBsrActiveGameplayProfile
+      ? "riftpulse-bsr-panel-pose-game-v6.dat"
+      : "riftpulse-bsr-panel-pose-menu-v6.dat";
+  const auto path = RiftPulseDataFile(name);
+  if (!worldBsrActiveGameplayProfile) {
+    std::ifstream current(path, std::ios::binary);
+    if (!current.good()) {
+      current.close();
+      const auto legacy = RiftPulseDataFile("riftpulse-bsr-panel-pose-v5.dat");
+      std::ifstream previous(legacy, std::ios::binary);
+      if (previous.good()) {
+        previous.close();
+        rename(legacy.c_str(), path.c_str());
+      }
+    }
+  }
+  return path;
 }
 
 static void WriteBsrPanelPoseToDisk() {
@@ -63,7 +119,9 @@ static void WriteBsrPanelPoseToDisk() {
         << worldBsrPose.rotationOffset.x << " " << worldBsrPose.rotationOffset.y << " "
         << worldBsrPose.rotationOffset.z << " " << worldBsrPose.rotationOffset.w << " "
         << (worldBsrPose.hasRotationOffset ? 1 : 0) << " "
-        << worldBsrPose.width << " " << worldBsrPose.height << std::endl;
+        << worldBsrPose.width << " " << worldBsrPose.height << " "
+        << worldBsrPose.rotationEuler.x << " " << worldBsrPose.rotationEuler.y << " "
+        << worldBsrPose.rotationEuler.z << std::endl;
     output.flush();
     if (!output.good()) { unlink(temporaryPath.c_str()); return; }
   }
@@ -77,23 +135,101 @@ static void LoadBsrPanelPose() {
   const auto path = BsrPanelPosePath();
   if (path.empty()) return;
   std::ifstream input(path);
-  float x = 0.0f, y = 0.0f, z = 2.35f;
+  float x = 0.0f, y = 1.1f, z = 2.25f;
   float qx = 0.0f, qy = 0.0f, qz = 0.0f, qw = 1.0f;
   int hasRotation = 0;
   float width = 142.0f;
   float height = 86.0f;
   if (!(input >> x >> y >> z >> qx >> qy >> qz >> qw >> hasRotation)) return;
   if (!(input >> width >> height)) { width = 142.0f; height = 86.0f; }
-  worldBsrPose.x = std::clamp(x, -2.5f, 2.5f);
-  worldBsrPose.y = std::clamp(y, -2.0f, 2.0f);
-  worldBsrPose.z = std::clamp(z, 0.8f, 4.5f);
+  float rotationX = 0.0f, rotationY = 180.0f, rotationZ = 0.0f;
+  const bool hasEulerSettings = static_cast<bool>(input >> rotationX >> rotationY >> rotationZ);
+  worldBsrPose.rotationEuler = UnityEngine::Vector3(
+      std::clamp(rotationX, -180.0f, 180.0f),
+      std::clamp(rotationY, 0.0f, 360.0f),
+      std::clamp(rotationZ, -180.0f, 180.0f));
+  worldBsrPose.x = std::clamp(x, -5.0f, 5.0f);
+  worldBsrPose.y = std::clamp(y, -4.0f, 4.0f);
+  worldBsrPose.z = std::clamp(z, 0.3f, 8.0f);
   worldBsrPose.rotationOffset = UnityEngine::Quaternion(qx, qy, qz, qw);
   worldBsrPose.hasRotationOffset = hasRotation != 0;
-  worldBsrPose.width = std::clamp(width, 104.0f, 180.0f);
-  worldBsrPose.height = std::clamp(height, 68.0f, 120.0f);
+  // Previous v5 files stored drag offsets relative to camera yaw alone.
+  // Convert those offsets into the new base frame that includes default 180° yaw.
+  if (!hasEulerSettings && worldBsrPose.hasRotationOffset) {
+    const auto oldFacingCorrection = UnityEngine::Quaternion::Euler(0.0f, 180.0f, 0.0f);
+    worldBsrPose.rotationOffset = UnityEngine::Quaternion::op_Multiply(
+        UnityEngine::Quaternion::Inverse(oldFacingCorrection), worldBsrPose.rotationOffset);
+  }
+  worldBsrPose.width = std::clamp(width, 60.0f, 240.0f);
+  worldBsrPose.height = std::clamp(height, 40.0f, 180.0f);
+  if (std::abs(worldBsrPose.x) < 0.0001f &&
+      std::abs(worldBsrPose.y - 0.4f) < 0.0001f &&
+      std::abs(worldBsrPose.z - 2.15f) < 0.0001f) {
+    worldBsrPose.y = 1.1f;
+    worldBsrPose.z = 2.25f;
+    worldBsrPose.hasRotationOffset = false;
+    WriteBsrPanelPoseToDisk();
+  }
+}
+
+static bool IsBsrGameplayScene() {
+  try {
+    const auto activeScene = UnityEngine::SceneManagement::SceneManager::GetActiveScene();
+    const auto name = static_cast<std::string>(
+        UnityEngine::SceneManagement::Scene::GetNameInternal(activeScene.m_Handle));
+    return name.find("GameCore") != std::string::npos ||
+           name.find("Gameplay") != std::string::npos;
+  } catch (...) { return false; }
+}
+
+static void SwitchBsrPlacementProfileIfNeeded() {
+  const bool gameplay = IsBsrGameplayScene();
+  if (!worldBsrProfileInitialized) {
+    worldBsrActiveGameplayProfile = gameplay;
+    worldBsrProfileInitialized = true;
+    return;
+  }
+  if (gameplay == worldBsrActiveGameplayProfile) return;
+
+  // Capture the live screen into the old profile before changing the path.
+  if (worldBsrPanel && worldBsrPanel->get_transform()) {
+    const auto position = worldBsrPanel->get_ScreenPosition();
+    const auto rotation = worldBsrPanel->get_ScreenRotation();
+    auto camera = UnityEngine::Camera::get_main();
+    if (camera && camera->get_transform()) {
+      auto transform = camera->get_transform();
+      const auto origin = WorldChatAnchorPosition(transform);
+      const auto right = WorldChatHorizontalRight(transform);
+      const auto forward = WorldChatHorizontalForward(transform);
+      worldBsrPose.x = std::clamp((position.x-origin.x)*right.x+(position.z-origin.z)*right.z,-5.0f,5.0f);
+      worldBsrPose.y = std::clamp(position.y-origin.y,-4.0f,4.0f);
+      worldBsrPose.z = std::clamp((position.x-origin.x)*forward.x+(position.z-origin.z)*forward.z,0.3f,8.0f);
+      const auto base = UnityEngine::Quaternion::op_Multiply(
+          WorldChatHorizontalCameraRotation(transform), UnityEngine::Quaternion::Euler(worldBsrPose.rotationEuler));
+      worldBsrPose.rotationOffset = UnityEngine::Quaternion::op_Multiply(
+          UnityEngine::Quaternion::Inverse(base), rotation);
+      worldBsrPose.hasRotationOffset = true;
+    }
+  }
+  WriteBsrPanelPoseToDisk();
+  worldBsrActiveGameplayProfile = gameplay;
+  worldBsrPose = BsrPanelPose{};
+  LoadBsrPanelPose();
+  if (worldBsrPanel && worldBsrPanel->get_gameObject())
+    UnityEngine::Object::Destroy(worldBsrPanel->get_gameObject());
+  worldBsrPanel = nullptr;
+  worldBsrHeader = nullptr;
+  worldBsrDetail = nullptr;
+  worldBsrStatus = nullptr;
+  worldBsrRoot = nullptr;
+  worldBsrSurfaceRect = nullptr;
+  worldBsrRows.clear();
+  worldBsrHasSavedPose = false;
+  worldBsrNextPoll = 0.0f;
 }
 
 static void SaveBsrPanelPose() {
+  SwitchBsrPlacementProfileIfNeeded();
   if (!worldBsrPanel) { WriteBsrPanelPoseToDisk(); return; }
   const auto position = worldBsrPanel->get_ScreenPosition();
   const auto rotation = worldBsrPanel->get_ScreenRotation();
@@ -119,16 +255,19 @@ static void SaveBsrPanelPose() {
   auto camera = UnityEngine::Camera::get_main();
   if (!camera || !camera->get_transform()) return;
   auto cameraTransform = camera->get_transform();
-  const auto cameraPosition = cameraTransform->get_position();
+  const auto cameraPosition = WorldChatAnchorPosition(cameraTransform);
   const auto right = WorldChatHorizontalRight(cameraTransform);
   const auto forward = WorldChatHorizontalForward(cameraTransform);
   worldBsrPose.x = std::clamp((position.x - cameraPosition.x) * right.x +
-      (position.z - cameraPosition.z) * right.z, -2.5f, 2.5f);
-  worldBsrPose.y = std::clamp(position.y - cameraPosition.y, -2.0f, 2.0f);
+      (position.z - cameraPosition.z) * right.z, -5.0f, 5.0f);
+  worldBsrPose.y = std::clamp(position.y - cameraPosition.y, -4.0f, 4.0f);
   worldBsrPose.z = std::clamp((position.x - cameraPosition.x) * forward.x +
-      (position.z - cameraPosition.z) * forward.z, 0.8f, 4.5f);
+      (position.z - cameraPosition.z) * forward.z, 0.3f, 8.0f);
+  const auto configuredRotation = UnityEngine::Quaternion::Euler(worldBsrPose.rotationEuler);
+  const auto baseRotation = UnityEngine::Quaternion::op_Multiply(
+      WorldChatHorizontalCameraRotation(cameraTransform), configuredRotation);
   worldBsrPose.rotationOffset = UnityEngine::Quaternion::op_Multiply(
-      UnityEngine::Quaternion::Inverse(WorldChatHorizontalCameraRotation(cameraTransform)), rotation);
+      UnityEngine::Quaternion::Inverse(baseRotation), rotation);
   worldBsrPose.hasRotationOffset = true;
   const auto path = BsrPanelPosePath();
   const auto temporaryPath = path + ".tmp";
@@ -139,7 +278,9 @@ static void SaveBsrPanelPose() {
           << worldBsrPose.rotationOffset.x << " " << worldBsrPose.rotationOffset.y << " "
           << worldBsrPose.rotationOffset.z << " " << worldBsrPose.rotationOffset.w << " "
           << (worldBsrPose.hasRotationOffset ? 1 : 0) << " "
-          << worldBsrPose.width << " " << worldBsrPose.height << std::endl;
+          << worldBsrPose.width << " " << worldBsrPose.height << " "
+          << worldBsrPose.rotationEuler.x << " " << worldBsrPose.rotationEuler.y << " "
+          << worldBsrPose.rotationEuler.z << std::endl;
       output.flush();
       if (output.good()) {
         chmod(temporaryPath.c_str(), S_IRUSR | S_IWUSR);
@@ -171,7 +312,7 @@ static float BsrPanelTextScale() {
 }
 
 static TMPro::TextMeshProUGUI* CreateBsrPanelText(
-    UnityEngine::Transform* parent, const std::string& name, const std::string& text,
+    UnityEngine::RectTransform* parent, const std::string& name, const std::string& text,
     float fontSize, UnityEngine::Vector2 position, UnityEngine::Vector2 size,
     TMPro::TextAlignmentOptions alignment = TMPro::TextAlignmentOptions::Left) {
   if (!parent) return nullptr;
@@ -208,6 +349,26 @@ static TMPro::TextMeshProUGUI* CreateBsrPanelText(
   return label;
 }
 
+static void SetBsrPanelButtonTint(
+    UnityEngine::UI::Button* button, UnityEngine::Color tint) {
+  if (!button) return;
+  // Set both the ordinary graphic tint and HMUI's vertex gradient endpoints.
+  // PracticeButton's ImageView uses color0/color1 when drawing its mesh.
+  auto* hmImage = button->GetComponent<HMUI::ImageView*>();
+  if (hmImage) {
+    hmImage->set_useScriptableObjectColors(false);
+    hmImage->set_gradient(false);
+    hmImage->set_color(tint);
+    hmImage->set_color0(tint);
+    hmImage->set_color1(tint);
+  }
+  auto* background = button->GetComponent<UnityEngine::UI::Image*>();
+  if (background) {
+    background->set_color(tint);
+    background->set_raycastTarget(true);
+  }
+}
+
 static UnityEngine::UI::Button* CreateBsrPanelButton(
     UnityEngine::Transform* parent, const std::string& text,
     UnityEngine::Vector2 position, UnityEngine::Vector2 size,
@@ -216,8 +377,34 @@ static UnityEngine::UI::Button* CreateBsrPanelButton(
   auto* button = BSML::Lite::CreateUIButton(parent, StringW(text), "PracticeButton",
       position, size, std::move(onClick));
   if (button) {
+    // BSML's prefab inherits its own anchor settings. Normalize the root so
+    // every queue row and action button is centered on the floating panel,
+    // rather than inheriting a corner-aligned transform from the menu canvas.
+    auto* rect = button->GetComponent<UnityEngine::RectTransform*>();
+    if (rect) {
+      const auto center = UnityEngine::Vector2(0.5f, 0.5f);
+      rect->set_anchorMin(center);
+      rect->set_anchorMax(center);
+      rect->set_pivot(center);
+      rect->set_anchoredPosition(position);
+      rect->set_sizeDelta(size);
+    }
+    button->set_transition(UnityEngine::UI::Selectable_Transition::None);
+    SetBsrPanelButtonTint(button, UnityEngine::Color(0.035f, 0.065f, 0.12f, 1.0f));
     BSML::Lite::ToggleButtonWordWrapping(button, false);
-    BSML::Lite::SetButtonTextSize(button, 2.7f * BsrPanelTextScale());
+    BSML::Lite::SetButtonTextSize(button, 3.2f * BsrPanelTextScale());
+    auto* label = button->GetComponentInChildren<HMUI::CurvedTextMeshPro*>();
+    if (label) {
+      label->set_alignment(TMPro::TextAlignmentOptions::Center);
+      auto* labelRect = label->GetComponent<UnityEngine::RectTransform*>();
+      if (labelRect) {
+        labelRect->set_anchorMin(UnityEngine::Vector2(0.0f, 0.0f));
+        labelRect->set_anchorMax(UnityEngine::Vector2(1.0f, 1.0f));
+        labelRect->set_pivot(UnityEngine::Vector2(0.5f, 0.5f));
+        labelRect->set_offsetMin(UnityEngine::Vector2(1.0f, 0.0f));
+        labelRect->set_offsetMax(UnityEngine::Vector2(-1.0f, 0.0f));
+      }
+    }
   }
   return button;
 }
@@ -240,12 +427,11 @@ static void ApplyBsrPanelHandleStyle() {
       handleTransform->set_localRotation(UnityEngine::Quaternion::get_identity());
       handleTransform->set_localScale(UnityEngine::Vector3(1.0f, 1.0f, 1.0f));
     }
+    // Hide the floating prefab's bright bar; the collider below remains
+    // active so controller grabbing still works without a white strip crossing
+    // the BSR content.
     auto* renderer = handle->GetComponent<UnityEngine::MeshRenderer*>();
-    if (renderer) {
-      renderer->set_enabled(true);
-      auto material = renderer->get_material();
-      if (material) material->set_color(UnityEngine::Color(1.0f, 1.0f, 1.0f, 1.0f));
-    }
+    if (renderer) renderer->set_enabled(false);
     auto* collider = handle->GetComponent<UnityEngine::BoxCollider*>();
     if (!collider) collider = handle->AddComponent<UnityEngine::BoxCollider*>();
     if (collider) {
@@ -276,6 +462,209 @@ static std::string BsrEscapeRichText(std::string value, size_t maxLength) {
   return safe;
 }
 
+static std::string BsrLower(std::string value) {
+  std::transform(value.begin(), value.end(), value.begin(),
+      [](unsigned char ch) { return static_cast<char>(std::tolower(ch)); });
+  return value;
+}
+
+static std::string BsrNormalizeSongName(const std::string& value) {
+  std::string normalized;
+  normalized.reserve(value.size());
+  bool previousSpace = true;
+  for (unsigned char ch : value) {
+    if (std::isalnum(ch)) {
+      normalized.push_back(static_cast<char>(std::tolower(ch)));
+      previousSpace = false;
+    } else if (!previousSpace && ch < 0x80) {
+      normalized.push_back(' ');
+      previousSpace = true;
+    }
+  }
+  while (!normalized.empty() && normalized.back() == ' ') normalized.pop_back();
+  return normalized;
+}
+
+static SongCore::SongLoader::CustomBeatmapLevel* FindInstalledBsrSong(const std::string& key, const std::string& songName) {
+  if (key.empty() && songName.empty()) return nullptr;
+  try {
+    if (!SongCore::API::Loading::AreSongsLoaded() ||
+        SongCore::API::Loading::AreSongsRefreshing())
+      return nullptr;
+
+    const std::string wantedKey = BsrLower(key);
+    const std::string wantedSong = BsrNormalizeSongName(songName);
+    SongCore::SongLoader::CustomBeatmapLevel* titleMatch = nullptr;
+    size_t titleMatchCount = 0;
+
+    // SongCore's loaded-level list is shared across the whole queue. Cache it
+    // briefly so a 50-request queue doesn't enumerate the entire installed
+    // library 50 times every refresh. A short TTL naturally picks up a recent
+    // SongCore refresh after a completed import.
+    const float now = UnityEngine::Time::get_realtimeSinceStartup();
+    if (!cachedBsrInstalledLevelsInitialized || now < cachedBsrInstalledLevelsAt ||
+        now - cachedBsrInstalledLevelsAt > 2.5f) {
+      cachedBsrInstalledLevels.clear();
+      auto loadedLevels = SongCore::API::Loading::GetAllLevels();
+      for (auto* loadedLevel : loadedLevels)
+        if (loadedLevel) cachedBsrInstalledLevels.push_back(loadedLevel);
+      cachedBsrInstalledLevelsAt = now;
+      cachedBsrInstalledLevelsInitialized = true;
+    }
+
+    // RiftPulse installs archives in "<BeatSaver key> (<song name>)" folders.
+    // The BeatSaver key is not SongCore's SHA-1 hash, so inspect loaded paths.
+    for (auto* level : cachedBsrInstalledLevels) {
+      if (!level) continue;
+      const std::string customPath(level->get_customLevelPath());
+      const auto slash = customPath.find_last_of("/\\");
+      const std::string folder = BsrLower(
+          slash == std::string::npos ? customPath : customPath.substr(slash + 1));
+      if (!wantedKey.empty()) {
+        size_t keyPosition = folder.find(wantedKey);
+        while (keyPosition != std::string::npos) {
+          const bool leftBound = keyPosition == 0 ||
+              !std::isalnum(static_cast<unsigned char>(folder[keyPosition - 1]));
+          const size_t afterKey = keyPosition + wantedKey.size();
+          const bool rightBound = afterKey == folder.size() ||
+              !std::isalnum(static_cast<unsigned char>(folder[afterKey]));
+          if (leftBound && rightBound) return level;
+          keyPosition = folder.find(wantedKey, keyPosition + 1);
+        }
+      }
+      if (!wantedSong.empty() &&
+          BsrNormalizeSongName(static_cast<std::string>(level->songName)) == wantedSong) {
+        titleMatch = level;
+        ++titleMatchCount;
+      }
+    }
+    return titleMatchCount == 1 ? titleMatch : nullptr;
+  } catch (...) {
+    return nullptr;
+  }
+}
+
+
+static bool EnsureBsrRequestsPack(bool recreate) {
+  if (!SongCore::API::Loading::AreSongsLoaded() ||
+      SongCore::API::Loading::AreSongsRefreshing())
+    return false;
+  auto* repository = SongCore::API::Loading::GetCustomBeatmapLevelsRepository();
+  if (!repository) return false;
+
+  if (recreate || !worldBsrPlaylistPackCreated || !worldBsrRequestsPack) {
+    std::vector<GlobalNamespace::BeatmapLevelPack*> oldPacks;
+    for (auto* pack : repository->GetBeatmapLevelPacks()) {
+      if (!pack) continue;
+      if (static_cast<std::string>(pack->packID) == "riftpulse_requests")
+        oldPacks.push_back(pack);
+    }
+    for (auto* pack : oldPacks) repository->RemoveLevelPack(pack);
+
+    worldBsrRequestsPack = SongCore::SongLoader::CustomLevelPack::New(
+        "riftpulse_requests", "RiftPulse Requests", nullptr);
+    if (!worldBsrRequestsPack) {
+      worldBsrPlaylistPackCreated = false;
+      return false;
+    }
+    worldBsrRequestsPack->SetLevels(
+        std::span<SongCore::SongLoader::CustomBeatmapLevel* const>(
+            worldBsrPlaylistLevels.data(), worldBsrPlaylistLevels.size()));
+    repository->AddLevelPack(worldBsrRequestsPack);
+    repository->FixBackingDictionaries();
+    // SongCore's repository dictionaries alone do not refresh the
+    // BeatmapLevelsModel used by the visible Solo/Custom Levels browser.
+    // Refresh the pack model after registering the runtime collection.
+    SongCore::API::Loading::RefreshLevelPacks();
+    worldBsrPlaylistPackCreated = true;
+  }
+  return true;
+}
+
+static void SetBsrRequestsPlaylistLevels(
+    const std::vector<SongCore::SongLoader::CustomBeatmapLevel*>& levels) {
+  if (!EnsureBsrRequestsPack(false)) return;
+  worldBsrPlaylistLevels = levels;
+  worldBsrRequestsPack->SetLevels(
+      std::span<SongCore::SongLoader::CustomBeatmapLevel* const>(
+          worldBsrPlaylistLevels.data(), worldBsrPlaylistLevels.size()));
+  if (auto* repository = SongCore::API::Loading::GetCustomBeatmapLevelsRepository())
+    repository->FixBackingDictionaries();
+  // Make the updated runtime pack visible immediately without requiring
+  // the player to manually refresh Beat Saber's song browser.
+  SongCore::API::Loading::RefreshLevelPacks();
+}
+
+// This collection exists only in memory for the current Beat Saber session.
+// Song files remain in the normal Custom Levels library; only this ordered
+// request list is cleared when the game process exits.
+static void RefreshBsrRequestsPlaylistLevels() {
+  if (!EnsureBsrRequestsPack(false)) return;
+  std::stable_sort(worldBsrPlaylistRequests.begin(), worldBsrPlaylistRequests.end(),
+      [](const BsrQueueRequest& left, const BsrQueueRequest& right) {
+        if (left.createdAt != right.createdAt) {
+          if (left.createdAt.empty()) return false;
+          if (right.createdAt.empty()) return true;
+          return left.createdAt < right.createdAt;
+        }
+        return left.id < right.id;
+      });
+
+  std::vector<SongCore::SongLoader::CustomBeatmapLevel*> levels;
+  std::vector<std::string> seenKeys;
+  for (const auto& item : worldBsrPlaylistRequests) {
+    const auto key = BsrLower(item.key);
+    if (key.empty() ||
+        std::find(seenKeys.begin(), seenKeys.end(), key) != seenKeys.end())
+      continue;
+    auto* level = FindInstalledBsrSong(item.key, item.song);
+    if (!level) continue;
+    seenKeys.push_back(key);
+    levels.push_back(level);
+  }
+  SetBsrRequestsPlaylistLevels(levels);
+}
+
+static bool AddBsrRequestToPlaylist(const BsrQueueRequest& item) {
+  if (item.id.empty() || item.key.empty()) return false;
+  // Retain the request in this session even when SongCore is still rebuilding
+  // its index. The panel driver retries resolution until the entry is present.
+  const auto existing = std::find_if(worldBsrPlaylistRequests.begin(),
+      worldBsrPlaylistRequests.end(), [&item](const BsrQueueRequest& saved) {
+        return saved.id == item.id;
+      });
+  if (existing == worldBsrPlaylistRequests.end())
+    worldBsrPlaylistRequests.push_back(item);
+  else
+    *existing = item;
+
+  auto* expectedLevel = FindInstalledBsrSong(item.key, item.song);
+  RefreshBsrRequestsPlaylistLevels();
+  return expectedLevel &&
+      std::find(worldBsrPlaylistLevels.begin(), worldBsrPlaylistLevels.end(), expectedLevel) !=
+          worldBsrPlaylistLevels.end();
+}
+
+static bool WasBsrRequestAutoHandled(const std::string& requestId) {
+  return std::find(worldBsrAutoHandledIds.begin(), worldBsrAutoHandledIds.end(), requestId) !=
+      worldBsrAutoHandledIds.end();
+}
+
+static bool BsrRequestListsEqual(const std::vector<BsrQueueRequest>& left,
+                                 const std::vector<BsrQueueRequest>& right) {
+  if (left.size() != right.size()) return false;
+  for (size_t i = 0; i < left.size(); ++i) {
+    const auto& a = left[i];
+    const auto& b = right[i];
+    if (a.id != b.id || a.key != b.key || a.song != b.song ||
+        a.requester != b.requester || a.provider != b.provider ||
+        a.status != b.status || a.createdAt != b.createdAt ||
+        a.alreadyInstalled != b.alreadyInstalled)
+      return false;
+  }
+  return true;
+}
+
 static void RenderBsrQueuePanel() {
   if (!worldBsrPanel) return;
   for (auto* button : worldBsrRows) {
@@ -283,132 +672,210 @@ static void RenderBsrQueuePanel() {
   }
   worldBsrRows.clear();
 
-  const int pageSize = std::clamp(static_cast<int>((worldBsrPose.height - 32.0f) / 12.0f), 2, 4);
-  const int maxPage = worldBsrRequests.empty() ? 0 :
-      static_cast<int>((worldBsrRequests.size() - 1) / pageSize);
+  auto& visibleRequests = worldBsrShowingHistory ? worldBsrHistoryRequests : worldBsrRequests;
+  const int pageSize = std::clamp(static_cast<int>((worldBsrPose.height - 44.0f) / 10.0f), 2, 4);
+  const int maxPage = visibleRequests.empty() ? 0 :
+      static_cast<int>((visibleRequests.size() - 1) / pageSize);
   worldBsrPage = std::clamp(worldBsrPage, 0, maxPage);
   const int start = worldBsrPage * pageSize;
-  const int end = std::min(static_cast<int>(worldBsrRequests.size()), start + pageSize);
+  const int end = std::min(static_cast<int>(visibleRequests.size()), start + pageSize);
   if (worldBsrHeader) {
-    worldBsrHeader->set_text(StringW("RIFTPULSE  /  SONG REQUESTS   •   " +
-        std::to_string(worldBsrRequests.size()) + " IN QUEUE"));
+    worldBsrHeader->set_text(StringW(worldBsrShowingHistory
+        ? "RIFTPULSE  /  RECENT SONGS   •   " + std::to_string(worldBsrHistoryRequests.size()) + " SAVED"
+        : "RIFTPULSE  /  SONG REQUESTS   •   " + std::to_string(worldBsrRequests.size()) + " IN QUEUE"));
   }
+  if (worldBsrQueueTab) SetBsrPanelButtonTint(worldBsrQueueTab, worldBsrShowingHistory
+      ? UnityEngine::Color(0.035f, 0.065f, 0.12f, 1.0f) : UnityEngine::Color(0.18f, 0.13f, 0.34f, 1.0f));
+  if (worldBsrHistoryTab) SetBsrPanelButtonTint(worldBsrHistoryTab, worldBsrShowingHistory
+      ? UnityEngine::Color(0.18f, 0.13f, 0.34f, 1.0f) : UnityEngine::Color(0.035f, 0.065f, 0.12f, 1.0f));
 
   for (int index = start; index < end; ++index) {
-    const auto& item = worldBsrRequests[static_cast<size_t>(index)];
+    const auto& item = visibleRequests[static_cast<size_t>(index)];
     std::string song = item.song.empty() ? "BeatSaver " + item.key : item.song;
     if (song.size() > 34) song = song.substr(0, 31) + "...";
     const bool selected = index == worldBsrSelectedIndex;
+    std::string stateLabel;
+    if (worldBsrShowingHistory)
+      stateLabel = item.status == "downloaded" ? "  /  DOWNLOADED"
+          : item.status == "played" ? "  /  PLAYED"
+          : item.status == "rejected" ? "  /  REMOVED" : "  /  FAILED";
+    else
+      stateLabel = item.alreadyInstalled ? "  /  INSTALLED"
+          : (item.status == "playing" ? "  /  READY" : "");
     const std::string rowText = std::string(selected ? "▶  " : "♫  ") +
-        std::to_string(index + 1) + "  " + song +
-        (item.status == "playing" ? "  /  READY" : "");
-    auto* button = CreateBsrPanelButton(worldBsrPanel->get_transform(), rowText,
-        UnityEngine::Vector2(-worldBsrPose.width * 0.246f, worldBsrPose.height * 0.267f - static_cast<float>(index - start) * worldBsrPose.height * 0.14f),
-        UnityEngine::Vector2(worldBsrPose.width * 0.493f, worldBsrPose.height * 0.122f),
+        std::to_string(index + 1) + "  " + song + stateLabel;
+    auto* button = CreateBsrPanelButton(worldBsrRoot, rowText,
+        UnityEngine::Vector2(0.0f, worldBsrPose.height * 0.235f - static_cast<float>(index - start) * worldBsrPose.height * 0.11f),
+        UnityEngine::Vector2(worldBsrPose.width * 0.90f, worldBsrPose.height * 0.09f),
         [index]() {
-          if (index < 0 || index >= static_cast<int>(worldBsrRequests.size())) return;
+          const auto& list = worldBsrShowingHistory ? worldBsrHistoryRequests : worldBsrRequests;
+          if (index < 0 || index >= static_cast<int>(list.size())) return;
           worldBsrSelectedIndex = index;
-          worldBsrPage = index / std::clamp(static_cast<int>((worldBsrPose.height - 32.0f) / 12.0f), 2, 4);
+          worldBsrPage = index / std::clamp(static_cast<int>((worldBsrPose.height - 44.0f) / 10.0f), 2, 4);
           RenderBsrQueuePanel();
         });
-    if (button) worldBsrRows.push_back(button);
+    if (button) {
+      SetBsrPanelButtonTint(button, selected
+          ? UnityEngine::Color(0.18f, 0.13f, 0.34f, 1.0f)
+          : UnityEngine::Color(0.035f, 0.065f, 0.12f, 1.0f));
+      worldBsrRows.push_back(button);
+    }
   }
 
-  if (worldBsrRequests.empty()) {
-    if (worldBsrDetail) worldBsrDetail->set_text(StringW(
-        "♫  NO REQUESTS YET\n\nRequests from Twitch, YouTube, and TikTok appear here as viewers use your BSR command."));
+  if (visibleRequests.empty()) {
+    if (worldBsrDetail) worldBsrDetail->set_text(StringW(worldBsrShowingHistory
+        ? "♫  NO SONG HISTORY YET\n\nApproved downloads and completed songs will appear here."
+        : "♫  NO REQUESTS YET\n\nRequests from Twitch, YouTube, and TikTok appear here as viewers use your BSR command."));
     SetBsrPanelActionsEnabled(false);
   } else {
-    if (worldBsrSelectedIndex < 0 || worldBsrSelectedIndex >= static_cast<int>(worldBsrRequests.size()))
+    if (worldBsrSelectedIndex < 0 || worldBsrSelectedIndex >= static_cast<int>(visibleRequests.size()))
       worldBsrSelectedIndex = start;
-    const auto& selected = worldBsrRequests[static_cast<size_t>(worldBsrSelectedIndex)];
+    const auto& selected = visibleRequests[static_cast<size_t>(worldBsrSelectedIndex)];
     if (worldBsrDetail) {
-      std::string detail = "♫  SELECTED REQUEST\n\n" +
-          BsrEscapeRichText(selected.song.empty() ? ("BeatSaver " + selected.key) : selected.song, 90) +
-          "\n\nREQUESTED BY\n" + BsrEscapeRichText(selected.requester, 40) +
-          "\n\nPLATFORM  /  " + BsrEscapeRichText(selected.provider, 18) +
-          "\nMAP KEY  /  " + BsrEscapeRichText(selected.key, 12);
-      if (selected.status == "playing")
-        detail += "\n\nDOWNLOADED  /  OPEN SOLO > CUSTOM LEVELS TO PLAY";
+      std::string detail = "<b>" + BsrEscapeRichText(
+          selected.song.empty() ? ("BeatSaver " + selected.key) : selected.song, 54) + "</b>";
+      detail += "\nREQUESTED BY  " + BsrEscapeRichText(selected.requester, 22);
+      detail += "\nPLATFORM  " + BsrEscapeRichText(selected.provider, 12) +
+          "   •   MAP KEY  " + BsrEscapeRichText(selected.key, 10);
+      if (worldBsrShowingHistory)
+        detail += "\nSTATUS  " + std::string(selected.status == "downloaded" ? "DOWNLOADED"
+            : selected.status == "played" ? "PLAYED"
+            : selected.status == "rejected" ? "REMOVED" : "FAILED");
+      else if (selected.alreadyInstalled)
+        detail += "\nALREADY IN YOUR LIBRARY\nNO DOWNLOAD NEEDED\nPRESS MARK READY TO CLEAR THIS REQUEST";
+      else if (selected.status == "playing")
+        detail += "\nSTATUS  DOWNLOADED";
       else
-        detail += "\n\nYES downloads and installs this map. NO removes the request.";
+        detail += "\nACTION  YES TO INSTALL  /  NO TO REMOVE";
       worldBsrDetail->set_text(StringW(detail));
     }
-    SetBsrPanelActionsEnabled(!worldBsrActionInFlight && selected.status != "playing");
+    if (worldBsrYes)
+      BSML::Lite::SetButtonText(worldBsrYes,
+          selected.alreadyInstalled ? "MARK READY" : "YES  /  DOWNLOAD");
+    SetBsrPanelActionsEnabled(!worldBsrShowingHistory && !worldBsrActionInFlight &&
+        selected.status != "playing");
   }
 
   if (worldBsrPrevious) worldBsrPrevious->set_interactable(worldBsrPage > 0);
-  if (worldBsrNext) worldBsrNext->set_interactable(end < static_cast<int>(worldBsrRequests.size()));
-  SetBsrPanelStatus(worldBsrRequests.empty()
-      ? "Queue empty  /  auto refresh every 5 seconds"
+  if (worldBsrNext) worldBsrNext->set_interactable(end < static_cast<int>(visibleRequests.size()));
+  SetBsrPanelStatus(visibleRequests.empty()
+      ? (worldBsrShowingHistory ? "No completed or downloaded songs yet." : "Queue empty  /  auto refresh every 8 seconds")
       : "Showing " + std::to_string(start + 1) + "–" + std::to_string(end) +
-        " of " + std::to_string(worldBsrRequests.size()) + "  /  select a song, then YES or NO");
+        " of " + std::to_string(visibleRequests.size()) + (worldBsrShowingHistory ? " saved songs" : " queued requests"));
+}
+
+static void ShowBsrQueueTab() {
+  worldBsrShowingHistory = false;
+  worldBsrPage = 0;
+  worldBsrSelectedIndex = worldBsrRequests.empty() ? -1 : 0;
+  RenderBsrQueuePanel();
+}
+
+static void ShowBsrHistoryTab() {
+  worldBsrShowingHistory = true;
+  worldBsrPage = 0;
+  worldBsrSelectedIndex = worldBsrHistoryRequests.empty() ? -1 : 0;
+  RenderBsrQueuePanel();
 }
 
 static void ChangeBsrPanelPage(int delta) {
-  const int pageSize = std::clamp(static_cast<int>((worldBsrPose.height - 32.0f) / 12.0f), 2, 4);
-  const int maxPage = worldBsrRequests.empty() ? 0 :
-      static_cast<int>((worldBsrRequests.size() - 1) / pageSize);
+  const auto& list = worldBsrShowingHistory ? worldBsrHistoryRequests : worldBsrRequests;
+  const int pageSize = std::clamp(static_cast<int>((worldBsrPose.height - 44.0f) / 10.0f), 2, 4);
+  const int maxPage = list.empty() ? 0 : static_cast<int>((list.size() - 1) / pageSize);
   worldBsrPage = std::clamp(worldBsrPage + delta, 0, maxPage);
-  worldBsrSelectedIndex = worldBsrRequests.empty() ? -1 : worldBsrPage * pageSize;
+  worldBsrSelectedIndex = list.empty() ? -1 : worldBsrPage * pageSize;
   RenderBsrQueuePanel();
 }
 
 static bool EnsureBsrQueuePanel() {
+  SwitchBsrPlacementProfileIfNeeded();
   if (worldBsrPanel) return true;
   auto camera = UnityEngine::Camera::get_main();
   if (!camera || !camera->get_transform()) return false;
   LoadBsrPanelPose();
   auto cameraTransform = camera->get_transform();
-  const auto cameraPosition = cameraTransform->get_position();
+  const auto cameraPosition = WorldChatAnchorPosition(cameraTransform);
   const auto right = WorldChatHorizontalRight(cameraTransform);
   const auto forward = WorldChatHorizontalForward(cameraTransform);
   const auto position = UnityEngine::Vector3(
       cameraPosition.x + right.x * worldBsrPose.x + forward.x * worldBsrPose.z,
       cameraPosition.y + worldBsrPose.y,
       cameraPosition.z + right.z * worldBsrPose.x + forward.z * worldBsrPose.z);
+  // Use the headset's level yaw for the new BSR panel. The v5 pose file
+  // starts without stale rotation data; after the user moves/turns it, retain
+  // its own saved rotation offset relative to this yaw frame.
+  const auto cameraRotation = WorldChatHorizontalCameraRotation(cameraTransform);
+  const auto configuredRotation = UnityEngine::Quaternion::Euler(worldBsrPose.rotationEuler);
+  const auto baseRotation = UnityEngine::Quaternion::op_Multiply(cameraRotation, configuredRotation);
   const auto rotation = worldBsrPose.hasRotationOffset
-      ? UnityEngine::Quaternion::op_Multiply(
-          WorldChatHorizontalCameraRotation(cameraTransform), worldBsrPose.rotationOffset)
-      : UnityEngine::Quaternion::LookRotation(
-          UnityEngine::Vector3(cameraPosition.x - position.x,
-              cameraPosition.y - position.y, cameraPosition.z - position.z),
-          UnityEngine::Vector3(0.0f, 1.0f, 0.0f));
+      ? UnityEngine::Quaternion::op_Multiply(baseRotation, worldBsrPose.rotationOffset)
+      : baseRotation;
   worldBsrPanel = BSML::FloatingScreen::CreateFloatingScreen(
-      UnityEngine::Vector2(worldBsrPose.width, worldBsrPose.height), true, position, rotation, 0.0f, true);
+      UnityEngine::Vector2(worldBsrPose.width, worldBsrPose.height), true, position, rotation, 0.0f, false);
   if (!worldBsrPanel) return false;
   worldBsrPanel->set_ShowHandle(true);
   worldBsrPanel->set_HighlightHandle(true);
+  if (worldBsrPanel->get_transform()->get_parent())
+    worldBsrPanel->get_transform()->SetParent(nullptr, true);
   UnityEngine::Object::DontDestroyOnLoad(worldBsrPanel->get_gameObject());
   ApplyQuestDarkBackground(worldBsrPanel->get_gameObject(),
-      UnityEngine::Color(0.018f, 0.028f, 0.060f, 0.97f));
+      UnityEngine::Color(0.018f, 0.028f, 0.060f, 0.75f));
   auto* bsrSurface = CreateWorldChatLockPart(worldBsrPanel->get_rectTransform(),
       "RiftPulse Quest BSR Glass Surface", UnityEngine::Vector2(worldBsrPose.width, worldBsrPose.height),
       UnityEngine::Vector2(0.0f, 0.0f));
   if (bsrSurface) {
-    bsrSurface->set_color(UnityEngine::Color(0.018f, 0.028f, 0.060f, 0.98f));
+    bsrSurface->set_color(UnityEngine::Color(0.018f, 0.028f, 0.060f, 0.75f));
     worldBsrSurfaceRect = bsrSurface->GetComponent<UnityEngine::RectTransform*>();
   }
-  auto root = worldBsrPanel->get_transform();
+  auto* root = worldBsrPanel->get_rectTransform();
+  worldBsrRoot = root;
+  if (!root) {
+    UnityEngine::Object::Destroy(worldBsrPanel->get_gameObject());
+    worldBsrPanel = nullptr;
+    return false;
+  }
+  // Match the known-good Quest chat panel: attach every graphic directly to
+  // FloatingScreen's RectTransform and draw only our own HMUI surface.
   worldBsrHeader = CreateBsrPanelText(root, "RiftPulse BSR Title", "RIFTPULSE  /  SONG REQUESTS",
       4.1f, {0.0f, worldBsrPose.height * 0.43f}, {worldBsrPose.width - 12.0f, 7.0f}, TMPro::TextAlignmentOptions::Center);
-  worldBsrDetail = CreateBsrPanelText(root, "RiftPulse BSR Details", "Select a request to review it.",
-      2.8f, {worldBsrPose.width * 0.246f, worldBsrPose.height * 0.035f}, {worldBsrPose.width * 0.423f, worldBsrPose.height * 0.547f});
+  worldBsrDetail = CreateBsrPanelText(root, "RiftPulse BSR Details", "Select a song to review its requester and map key.",
+      2.65f, {0.0f, -worldBsrPose.height * 0.235f}, {worldBsrPose.width * 0.90f, worldBsrPose.height * 0.15f},
+      TMPro::TextAlignmentOptions::Left);
   worldBsrStatus = CreateBsrPanelText(root, "RiftPulse BSR Status", "Connecting to your live queue...",
-      2.45f, {0.0f, -worldBsrPose.height * 0.5f + 4.5f}, {worldBsrPose.width - 12.0f, 4.5f}, TMPro::TextAlignmentOptions::Center);
+      2.0f, {0.0f, -worldBsrPose.height * 0.435f}, {worldBsrPose.width - 12.0f, 2.6f}, TMPro::TextAlignmentOptions::Center);
   worldBsrHandleLabel = CreateBsrPanelText(root, "RiftPulse BSR Grab Label", "DRAG TO MOVE",
       1.65f, {0.0f, -worldBsrPose.height * 0.5f + 2.2f}, {std::min(42.0f, worldBsrPose.width * 0.45f), 3.5f}, TMPro::TextAlignmentOptions::Center);
   if (worldBsrHandleLabel) worldBsrHandleLabel->set_color(UnityEngine::Color(0.80f, 0.90f, 1.0f, 1.0f));
-  worldBsrPrevious = CreateBsrPanelButton(root, "UP / PAGE",
-      {-worldBsrPose.width * 0.345f, -worldBsrPose.height * 0.384f}, {worldBsrPose.width * 0.19f, worldBsrPose.height * 0.081f}, []() { ChangeBsrPanelPage(-1); });
-  worldBsrNext = CreateBsrPanelButton(root, "DOWN / PAGE",
-      {-worldBsrPose.width * 0.141f, -worldBsrPose.height * 0.384f}, {worldBsrPose.width * 0.19f, worldBsrPose.height * 0.081f}, []() { ChangeBsrPanelPage(1); });
+  worldBsrQueueTab = CreateBsrPanelButton(root, "QUEUE",
+      {-worldBsrPose.width * 0.34f, worldBsrPose.height * 0.355f},
+      {worldBsrPose.width * 0.18f, worldBsrPose.height * 0.075f}, []() { ShowBsrQueueTab(); });
+  worldBsrHistoryTab = CreateBsrPanelButton(root, "RECENT SONGS",
+      {-worldBsrPose.width * 0.125f, worldBsrPose.height * 0.355f},
+      {worldBsrPose.width * 0.22f, worldBsrPose.height * 0.075f}, []() { ShowBsrHistoryTab(); });
+  worldBsrPrevious = CreateBsrPanelButton(root, "‹",
+      {worldBsrPose.width * 0.12f, worldBsrPose.height * 0.355f},
+      {worldBsrPose.width * 0.075f, worldBsrPose.height * 0.075f}, []() { ChangeBsrPanelPage(-1); });
   worldBsrRefresh = CreateBsrPanelButton(root, "REFRESH",
-      {worldBsrPose.width * 0.063f, -worldBsrPose.height * 0.384f}, {worldBsrPose.width * 0.17f, worldBsrPose.height * 0.081f}, []() { RefreshBsrQueuePanel(); });
+      {worldBsrPose.width * 0.30f, worldBsrPose.height * 0.355f},
+      {worldBsrPose.width * 0.16f, worldBsrPose.height * 0.075f}, []() { RefreshBsrQueuePanel(); });
+  worldBsrNext = CreateBsrPanelButton(root, "›",
+      {worldBsrPose.width * 0.435f, worldBsrPose.height * 0.355f},
+      {worldBsrPose.width * 0.075f, worldBsrPose.height * 0.075f}, []() { ChangeBsrPanelPage(1); });
   worldBsrYes = CreateBsrPanelButton(root, "YES  /  DOWNLOAD",
-      {worldBsrPose.width * 0.246f, -worldBsrPose.height * 0.267f}, {worldBsrPose.width * 0.338f, worldBsrPose.height * 0.099f}, []() { ApproveBsrPanelRequest(); });
+      {-worldBsrPose.width * 0.225f, -worldBsrPose.height * 0.37f},
+      {worldBsrPose.width * 0.42f, worldBsrPose.height * 0.085f}, []() { ApproveBsrPanelRequest(); });
   worldBsrNo = CreateBsrPanelButton(root, "NO  /  REMOVE",
-      {worldBsrPose.width * 0.246f, -worldBsrPose.height * 0.384f}, {worldBsrPose.width * 0.338f, worldBsrPose.height * 0.099f}, []() { RejectBsrPanelRequest(); });
+      {worldBsrPose.width * 0.225f, -worldBsrPose.height * 0.37f},
+      {worldBsrPose.width * 0.42f, worldBsrPose.height * 0.085f}, []() { RejectBsrPanelRequest(); });
+  SetBsrPanelButtonTint(worldBsrQueueTab, UnityEngine::Color(0.18f, 0.13f, 0.34f, 1.0f));
+  SetBsrPanelButtonTint(worldBsrHistoryTab, UnityEngine::Color(0.035f, 0.065f, 0.12f, 1.0f));
+  SetBsrPanelButtonTint(worldBsrPrevious, UnityEngine::Color(0.035f, 0.075f, 0.14f, 1.0f));
+  SetBsrPanelButtonTint(worldBsrNext, UnityEngine::Color(0.035f, 0.075f, 0.14f, 1.0f));
+  SetBsrPanelButtonTint(worldBsrRefresh, UnityEngine::Color(0.035f, 0.12f, 0.21f, 1.0f));
+  SetBsrPanelButtonTint(worldBsrYes, UnityEngine::Color(0.035f, 0.20f, 0.14f, 1.0f));
+  SetBsrPanelButtonTint(worldBsrNo, UnityEngine::Color(0.22f, 0.045f, 0.075f, 1.0f));
+  // Keep the native drag collider but hide the prefab's bright mesh.
+  // The readable DRAG TO MOVE label remains on the panel itself.
   ApplyBsrPanelHandleStyle();
   worldBsrLastSavedPosition = worldBsrPanel->get_ScreenPosition();
   worldBsrLastSavedRotation = worldBsrPanel->get_ScreenRotation();
@@ -418,6 +885,7 @@ static bool EnsureBsrQueuePanel() {
 }
 
 static float GetBsrPanelSetting(int field) {
+  SwitchBsrPlacementProfileIfNeeded();
   LoadBsrPanelPose();
   switch (field) {
     case 0: return worldBsrPose.x;
@@ -425,18 +893,25 @@ static float GetBsrPanelSetting(int field) {
     case 2: return worldBsrPose.z;
     case 3: return worldBsrPose.width;
     case 4: return worldBsrPose.height;
+    case 5: return worldBsrPose.rotationEuler.x;
+    case 6: return worldBsrPose.rotationEuler.y;
+    case 7: return worldBsrPose.rotationEuler.z;
     default: return 0.0f;
   }
 }
 
 static void SetBsrPanelSetting(int field, float value) {
+  SwitchBsrPlacementProfileIfNeeded();
   LoadBsrPanelPose();
   switch (field) {
-    case 0: worldBsrPose.x = std::clamp(value, -2.5f, 2.5f); break;
-    case 1: worldBsrPose.y = std::clamp(value, -2.0f, 2.0f); break;
-    case 2: worldBsrPose.z = std::clamp(value, 0.8f, 4.5f); break;
-    case 3: worldBsrPose.width = std::clamp(value, 104.0f, 180.0f); break;
-    case 4: worldBsrPose.height = std::clamp(value, 68.0f, 120.0f); break;
+    case 0: worldBsrPose.x = std::clamp(value, -5.0f, 5.0f); break;
+    case 1: worldBsrPose.y = std::clamp(value, -4.0f, 4.0f); break;
+    case 2: worldBsrPose.z = std::clamp(value, 0.3f, 8.0f); break;
+    case 3: worldBsrPose.width = std::clamp(value, 60.0f, 240.0f); break;
+    case 4: worldBsrPose.height = std::clamp(value, 40.0f, 180.0f); break;
+    case 5: worldBsrPose.rotationEuler.x = std::clamp(value, -180.0f, 180.0f); break;
+    case 6: worldBsrPose.rotationEuler.y = std::clamp(value, 0.0f, 360.0f); break;
+    case 7: worldBsrPose.rotationEuler.z = std::clamp(value, -180.0f, 180.0f); break;
     default: return;
   }
   WriteBsrPanelPoseToDisk();
@@ -449,6 +924,7 @@ static void SetBsrPanelSetting(int field, float value) {
   worldBsrStatus = nullptr;
   worldBsrHandleLabel = nullptr;
   worldBsrSurfaceRect = nullptr;
+  worldBsrRoot = nullptr;
   worldBsrPrevious = nullptr;
   worldBsrNext = nullptr;
   worldBsrRefresh = nullptr;
@@ -459,7 +935,7 @@ static void SetBsrPanelSetting(int field, float value) {
   worldBsrHasSavedPose = false;
   if (EnsureBsrQueuePanel()) {
     if (worldBsrPanel && worldBsrPanel->get_gameObject())
-      worldBsrPanel->get_gameObject()->SetActive(true);
+      worldBsrPanel->get_gameObject()->SetActive(bsrEnabled);
     worldBsrNextPoll = 0.0f;
   }
 }
@@ -475,6 +951,20 @@ static void RefreshBsrQueuePanel() {
         "Open the BSR panel to connect to the queue.");
     return;
   }
+  if (requestInFlight && !HasPendingHttpRequest()) {
+    // The main-menu and floating BSR panels share one HTTP client. Clear only
+    // a stale UI lock; never overlap a request that still owns the callback slot.
+    requestInFlight = false;
+  }
+  // Check the real shared callback slot independently of the UI flag. Other
+  // modules can clear requestInFlight before their HTTP callback is retired.
+  // Defer the BSR poll quietly instead of repeatedly attempting a request that
+  // SendAsync is guaranteed to reject.
+  if (HasPendingHttpRequest()) {
+    worldBsrNextPoll = UnityEngine::Time::get_realtimeSinceStartup() + 0.75f;
+    SetBsrPanelStatus("Another RiftPulse request is finishing. BSR will retry automatically...");
+    return;
+  }
   if (requestInFlight || worldBsrPollInFlight || worldBsrActionInFlight) return;
   requestInFlight = true;
   worldBsrPollInFlight = true;
@@ -487,6 +977,12 @@ static void RefreshBsrQueuePanel() {
           SetBsrPanelStatus("Song queue unavailable. Refresh to retry.");
           return;
         }
+        const std::regex moduleEnabledRegex("\\\"enabled\\\"\\s*:\\s*(true|false)");
+        std::smatch moduleEnabledMatch;
+        if (std::regex_search(body, moduleEnabledMatch, moduleEnabledRegex))
+          bsrEnabled = moduleEnabledMatch[1].str() == "true";
+        if (worldBsrPanel && worldBsrPanel->get_gameObject())
+          worldBsrPanel->get_gameObject()->SetActive(bsrEnabled);
         const auto requestsMarker = body.find("\"requests\"");
         const auto arrayStart = requestsMarker == std::string::npos
             ? std::string::npos : body.find('[', requestsMarker);
@@ -496,9 +992,10 @@ static void RefreshBsrQueuePanel() {
           SetBsrPanelStatus("RiftPulse returned an invalid queue response.");
           return;
         }
+        const auto& previousList = worldBsrShowingHistory ? worldBsrHistoryRequests : worldBsrRequests;
         const std::string previousSelection =
-            worldBsrSelectedIndex >= 0 && worldBsrSelectedIndex < static_cast<int>(worldBsrRequests.size())
-                ? worldBsrRequests[static_cast<size_t>(worldBsrSelectedIndex)].id : std::string{};
+            worldBsrSelectedIndex >= 0 && worldBsrSelectedIndex < static_cast<int>(previousList.size())
+                ? previousList[static_cast<size_t>(worldBsrSelectedIndex)].id : std::string{};
         std::vector<BsrQueueRequest> next;
         size_t cursor = arrayStart + 1;
         while (cursor < arrayEnd && next.size() < 50) {
@@ -516,27 +1013,85 @@ static void RefreshBsrQueuePanel() {
           item.requester = ReadJsonStringField(object, "requesterName");
           item.provider = ReadJsonStringField(object, "provider");
           item.status = ReadJsonStringField(object, "status");
+          item.createdAt = ReadJsonStringField(object, "createdAt");
+          item.alreadyInstalled = item.status == "queued" &&
+              FindInstalledBsrSong(item.key, item.song) != nullptr;
           if (!item.id.empty()) next.push_back(std::move(item));
         }
+        std::vector<BsrQueueRequest> history;
+        const auto historyMarker = body.find("\"history\"");
+        const auto historyStart = historyMarker == std::string::npos
+            ? std::string::npos : body.find('[', historyMarker);
+        const auto historyEnd = historyStart == std::string::npos
+            ? std::string::npos : BsrFindJsonArrayEnd(body, historyStart);
+        if (historyEnd != std::string::npos) {
+          size_t historyCursor = historyStart + 1;
+          while (historyCursor < historyEnd && history.size() < 50) {
+            while (historyCursor < historyEnd &&
+                (std::isspace(static_cast<unsigned char>(body[historyCursor])) || body[historyCursor] == ',')) ++historyCursor;
+            if (historyCursor >= historyEnd || body[historyCursor] == ']') break;
+            if (body[historyCursor] != '{') { ++historyCursor; continue; }
+            const auto objectEnd = FindMatchingJsonObjectEnd(body, historyCursor);
+            if (objectEnd == std::string::npos || objectEnd > historyEnd) break;
+            const auto object = body.substr(historyCursor, objectEnd - historyCursor + 1);
+            historyCursor = objectEnd + 1;
+            BsrQueueRequest item;
+            item.id = ReadJsonStringField(object, "id");
+            item.key = ReadJsonStringField(object, "beatsaverKey");
+            item.song = ReadJsonStringField(object, "songName");
+            item.requester = ReadJsonStringField(object, "requesterName");
+            item.provider = ReadJsonStringField(object, "provider");
+            item.status = ReadJsonStringField(object, "status");
+            item.createdAt = ReadJsonStringField(object, "createdAt");
+            if (!item.id.empty()) history.push_back(std::move(item));
+          }
+        }
+        const bool requestListChanged = !BsrRequestListsEqual(worldBsrRequests, next);
+        const bool historyListChanged = !BsrRequestListsEqual(worldBsrHistoryRequests, history);
+        const bool queueUiChanged = requestListChanged || historyListChanged;
         worldBsrRequests = std::move(next);
+        worldBsrHistoryRequests = std::move(history);
+        const auto& visible = worldBsrShowingHistory ? worldBsrHistoryRequests : worldBsrRequests;
         worldBsrSelectedIndex = -1;
         if (!previousSelection.empty()) {
-          for (size_t i = 0; i < worldBsrRequests.size(); ++i) {
-            if (worldBsrRequests[i].id == previousSelection) {
+          for (size_t i = 0; i < visible.size(); ++i) {
+            if (visible[i].id == previousSelection) {
               worldBsrSelectedIndex = static_cast<int>(i);
               break;
             }
           }
         }
-        if (worldBsrSelectedIndex < 0 && !worldBsrRequests.empty())
-          worldBsrSelectedIndex = worldBsrPage * 4;
+        const int pageSize = std::clamp(static_cast<int>((worldBsrPose.height - 44.0f) / 10.0f), 2, 4);
+        if (worldBsrSelectedIndex < 0 && !visible.empty())
+          worldBsrSelectedIndex = std::min(worldBsrPage * pageSize, static_cast<int>(visible.size()) - 1);
         worldBsrPage = std::clamp(worldBsrPage, 0,
-            worldBsrRequests.empty() ? 0 : static_cast<int>((worldBsrRequests.size() - 1) / 4));
-        RenderBsrQueuePanel();
+            visible.empty() ? 0 : static_cast<int>((visible.size() - 1) / pageSize));
+        // Existing maps are added to this session's RiftPulse Requests pack
+        // without downloading again or navigating Beat Saber's flow screens.
+        if (bsrEnabled && !worldBsrShowingHistory && !worldBsrActionInFlight) {
+          const auto queuedRequests = worldBsrRequests;
+          for (const auto& item : queuedRequests) {
+            if (item.alreadyInstalled) {
+              HandleAlreadyInstalledBsrRequest(item);
+              if (worldBsrActionInFlight) break;
+            }
+          }
+        }
+        if (queueUiChanged && !worldBsrActionInFlight)
+          RenderBsrQueuePanel();
       })) {
     requestInFlight = false;
     worldBsrPollInFlight = false;
-    SetBsrPanelStatus("Could not start the queue refresh.");
+    const float retryAt = UnityEngine::Time::get_realtimeSinceStartup() + 1.5f;
+    worldBsrNextPoll = retryAt;
+    const std::string diagnostic = requestDiagnostic;
+    if (diagnostic.find("Another HTTPS request is still being processed") != std::string::npos) {
+      SetBsrPanelStatus("Waiting for another RiftPulse request to finish. Retrying shortly...");
+    } else {
+      SetBsrPanelStatus(diagnostic.empty()
+          ? "Queue refresh could not be started. Retrying shortly..."
+          : "Queue refresh retry: " + diagnostic);
+    }
   }
 }
 
@@ -631,6 +1186,22 @@ struct BsrZipFile {
   uint32_t localOffset = 0;
 };
 
+static bool BsrRemoveTree(const std::string& path) {
+  struct stat info {};
+  if (lstat(path.c_str(), &info) != 0) return errno == ENOENT;
+  if (!S_ISDIR(info.st_mode)) return unlink(path.c_str()) == 0;
+  DIR* directory = opendir(path.c_str());
+  if (!directory) return false;
+  bool success = true;
+  while (auto* entry = readdir(directory)) {
+    const std::string name(entry->d_name);
+    if (name == "." || name == "..") continue;
+    if (!BsrRemoveTree(path + "/" + name)) success = false;
+  }
+  closedir(directory);
+  return success && rmdir(path.c_str()) == 0;
+}
+
 static bool BsrExtractQuestArchive(const std::vector<uint8_t>& archive,
                                    const BsrQueueRequest& item,
                                    std::string& installedPath,
@@ -712,8 +1283,12 @@ static bool BsrExtractQuestArchive(const std::vector<uint8_t>& archive,
   if (safeName.size() > 42) safeName.resize(42);
   const std::string folderName = item.key + " (" + safeName + ")";
   installedPath = levelsRoot + "/" + folderName;
-  if (!BsrEnsureDirectories(installedPath)) {
-    error = "Could not create this map's CustomLevels folder.";
+  // Extract into a private staging folder. SongCore must never see a half-written
+  // CustomLevels directory if extraction is interrupted or validation fails.
+  const std::string stagingPath = installedPath + ".riftpulse-installing";
+  if (!BsrRemoveTree(stagingPath) || !BsrRemoveTree(installedPath) ||
+      !BsrEnsureDirectories(stagingPath)) {
+    error = "Could not prepare a clean CustomLevels staging folder.";
     return false;
   }
 
@@ -765,7 +1340,7 @@ static bool BsrExtractQuestArchive(const std::vector<uint8_t>& archive,
     std::string relative = file.name;
     if (!commonRoot.empty() && relative.rfind(commonRoot, 0) == 0) relative.erase(0, commonRoot.size());
     if (relative.empty() || !BsrSafeArchivePath(relative)) continue;
-    const std::string target = installedPath + "/" + relative;
+    const std::string target = stagingPath + "/" + relative;
     const auto slash = target.find_last_of('/');
     if (slash == std::string::npos || !BsrEnsureDirectories(target.substr(0, slash))) {
       error = "Could not create a song file folder.";
@@ -778,7 +1353,15 @@ static bool BsrExtractQuestArchive(const std::vector<uint8_t>& archive,
     if (relative == "Info.dat" || relative == "info.dat") infoFound = true;
   }
   if (!infoFound) {
+    BsrRemoveTree(stagingPath);
     error = "The BeatSaver archive did not contain Info.dat at its song root.";
+    return false;
+  }
+  // Publish the completed folder atomically only after every ZIP entry passed
+  // decompression/CRC checks and root Info.dat was found.
+  if (rename(stagingPath.c_str(), installedPath.c_str()) != 0) {
+    BsrRemoveTree(stagingPath);
+    error = "Could not finalize the installed song folder.";
     return false;
   }
   return true;
@@ -800,6 +1383,134 @@ static void PatchBsrRequestStatus(const std::string& requestId, const std::strin
       })) {
     completion(false, "Could not start the queue update request.");
   }
+}
+
+static bool RequestBsrSongCoreRefresh() {
+  try {
+    if (SongCore::API::Loading::AreSongsRefreshing()) return true;
+    pendingBsrSongRefresh = SongCore::API::Loading::RefreshSongs(false);
+    return pendingBsrSongRefresh.valid() || SongCore::API::Loading::AreSongsRefreshing();
+  } catch (...) {
+    pendingBsrSongRefresh = {};
+    return false;
+  }
+}
+
+static void BeginBsrLibraryRefresh(const BsrQueueRequest& item) {
+  pendingBsrLibraryRequest = item;
+  pendingBsrLibraryRefresh = true;
+  pendingBsrLibraryRefreshStartedAt = UnityEngine::Time::get_realtimeSinceStartup();
+  pendingBsrLibraryWarningShown = false;
+  pendingBsrSongRefresh = {};
+  if (!RequestBsrSongCoreRefresh() && !SongCore::API::Loading::AreSongsRefreshing()) {
+    // Keep the pending request alive. The driver retries the SongCore refresh
+    // once its loader is ready instead of losing the playlist entry.
+    SetBsrPanelStatus("Song installed in Custom Levels. Waiting to refresh the RiftPulse Requests playlist...");
+  }
+  SetBsrPanelStatus("Song installed. Refreshing your Quest song library...");
+}
+
+static void PollBsrLibraryRefresh() {
+  if (!pendingBsrLibraryRefresh) return;
+  const float now = UnityEngine::Time::get_realtimeSinceStartup();
+  try {
+    if (pendingBsrSongRefresh.valid() &&
+        pendingBsrSongRefresh.wait_for(std::chrono::seconds(0)) != std::future_status::ready)
+      return;
+    pendingBsrSongRefresh = {};
+    if (!SongCore::API::Loading::AreSongsLoaded() ||
+        SongCore::API::Loading::AreSongsRefreshing()) {
+      if (now - pendingBsrLibraryRefreshStartedAt > 45.0f &&
+          !pendingBsrLibraryWarningShown) {
+        pendingBsrLibraryWarningShown = true;
+        SetBsrPanelStatus("Song files are installed in Custom Levels. Waiting for SongCore to finish indexing before adding them to RiftPulse Requests.");
+      }
+      return;
+    }
+    SongCore::API::Loading::RefreshLevelPacks();
+    cachedBsrInstalledLevels.clear();
+    cachedBsrInstalledLevelsAt = -1000.0f;
+    cachedBsrInstalledLevelsInitialized = false;
+    pendingBsrLibraryRefresh = false;
+    // SongCore refresh may replace its repository and level objects. Recreate
+    // the session pack, then resolve every session request against fresh levels.
+    worldBsrRequestsPack = nullptr;
+    worldBsrPlaylistPackCreated = false;
+    worldBsrPlaylistLevels.clear();
+    if (EnsureBsrRequestsPack(true) &&
+        AddBsrRequestToPlaylist(pendingBsrLibraryRequest)) {
+      SetBsrPanelStatus("Added to your RiftPulse Requests playlist: " + pendingBsrLibraryRequest.song + ".");
+    } else {
+      // Keep the in-memory request for the panel driver's next SongCore lookup.
+      SetBsrPanelStatus("Song installed. Waiting for SongCore to index it before adding it to RiftPulse Requests.");
+    }
+    pendingBsrLibraryRequest = BsrQueueRequest{};
+    pendingBsrLibraryWarningShown = false;
+  } catch (...) {
+    pendingBsrLibraryRefresh = false;
+    SetBsrPanelStatus("Song files are installed. RiftPulse could not refresh the session playlist yet; the song remains in Custom Levels.");
+  }
+}
+
+static void HandleAlreadyInstalledBsrRequest(const BsrQueueRequest& item) {
+  if (item.id.empty() || item.key.empty() || worldBsrActionInFlight ||
+      WasBsrRequestAutoHandled(item.id))
+    return;
+
+  worldBsrAutoHandlingId = item.id;
+  worldBsrAutoHandledIds.push_back(item.id);
+  if (worldBsrAutoHandledIds.size() > 128)
+    worldBsrAutoHandledIds.erase(worldBsrAutoHandledIds.begin(),
+        worldBsrAutoHandledIds.begin() + 32);
+
+  const auto found = std::find_if(worldBsrRequests.begin(), worldBsrRequests.end(),
+      [&item](const BsrQueueRequest& request) { return request.id == item.id; });
+  if (found != worldBsrRequests.end()) {
+    worldBsrSelectedIndex = static_cast<int>(std::distance(worldBsrRequests.begin(), found));
+    const int pageSize = std::clamp(static_cast<int>((worldBsrPose.height - 44.0f) / 10.0f), 2, 4);
+    worldBsrPage = worldBsrSelectedIndex / pageSize;
+  }
+
+  // Do not clear the live queue until we can prove the already-installed
+  // map is actually present in the session collection. Previously the queue
+  // row was marked downloaded first, so a SongCore lookup miss made the item
+  // disappear without ever adding a song to RiftPulse Requests.
+  if (!AddBsrRequestToPlaylist(item)) {
+    worldBsrAutoHandledIds.erase(std::remove(worldBsrAutoHandledIds.begin(),
+        worldBsrAutoHandledIds.end(), item.id), worldBsrAutoHandledIds.end());
+    worldBsrAutoHandlingId.clear();
+    worldBsrNextPoll = UnityEngine::Time::get_realtimeSinceStartup() + 2.0f;
+    SetBsrPanelStatus("Already installed, but SongCore has not resolved it yet. Keeping the request in the queue...");
+    RenderBsrQueuePanel();
+    return;
+  }
+
+  worldBsrActionInFlight = true;
+  requestInFlight = true;
+  SetBsrPanelStatus("Already in your library. Added to RiftPulse Requests; updating the queue...");
+  RenderBsrQueuePanel();
+
+  PatchBsrRequestStatus(item.id, "downloaded", [item](bool success, const std::string& message) {
+    requestInFlight = false;
+    worldBsrActionInFlight = false;
+    worldBsrAutoHandlingId.clear();
+    if (!success) {
+      worldBsrAutoHandledIds.erase(std::remove(worldBsrAutoHandledIds.begin(),
+          worldBsrAutoHandledIds.end(), item.id), worldBsrAutoHandledIds.end());
+      worldBsrNextPoll = UnityEngine::Time::get_realtimeSinceStartup() + 2.0f;
+      SetBsrPanelStatus("Added to RiftPulse Requests, but the queue update failed: " + message);
+      RenderBsrQueuePanel();
+      return;
+    }
+    worldBsrRequests.erase(std::remove_if(worldBsrRequests.begin(), worldBsrRequests.end(),
+        [&item](const BsrQueueRequest& request) { return request.id == item.id; }),
+        worldBsrRequests.end());
+    if (worldBsrSelectedIndex >= static_cast<int>(worldBsrRequests.size()))
+      worldBsrSelectedIndex = static_cast<int>(worldBsrRequests.size()) - 1;
+    SetBsrPanelStatus("Already in your library: " + item.song + ". Added to RiftPulse Requests.");
+    RenderBsrQueuePanel();
+    worldBsrNextPoll = 0.0f;
+  });
 }
 
 static void RejectBsrPanelRequest() {
@@ -834,12 +1545,19 @@ static void ApproveBsrPanelRequest() {
       worldBsrSelectedIndex >= static_cast<int>(worldBsrRequests.size())) return;
   const auto item = worldBsrRequests[static_cast<size_t>(worldBsrSelectedIndex)];
   if (item.status == "playing") return;
+  if (FindInstalledBsrSong(item.key, item.song)) {
+    auto installedItem = item;
+    installedItem.alreadyInstalled = true;
+    HandleAlreadyInstalledBsrRequest(installedItem);
+    return;
+  }
   if (item.key.size() < 5 || item.key.size() > 8 ||
       !std::all_of(item.key.begin(), item.key.end(), [](unsigned char ch) { return std::isxdigit(ch) != 0; })) {
     SetBsrPanelStatus("This request has an invalid BeatSaver map key.");
     return;
   }
   worldBsrActionInFlight = true;
+  worldBsrActionStartedAt = UnityEngine::Time::get_realtimeSinceStartup();
   requestInFlight = true;
   SetBsrPanelActionsEnabled(false);
   SetBsrPanelStatus("Downloading " + item.song + "...");
@@ -848,6 +1566,7 @@ static void ApproveBsrPanelRequest() {
       deviceCredential);
   if (!request || !SendAsync(request, [item](int64_t code, const std::string& response) {
         requestInFlight = false;
+        worldBsrActionStartedAt = 0.0f;
         if (code < 200 || code >= 300) {
           worldBsrActionInFlight = false;
           auto message = ReadJsonStringField(response, "message");
@@ -857,45 +1576,85 @@ static void ApproveBsrPanelRequest() {
           return;
         }
         const auto archiveText = ReadJsonStringField(response, "archiveBase64");
-        std::vector<uint8_t> archive;
-        if (archiveText.empty() || !BsrDecodeBase64(archiveText, archive)) {
+        if (archiveText.empty()) {
           worldBsrActionInFlight = false;
-          SetBsrPanelStatus("The Quest download response did not contain a valid ZIP archive.");
+          SetBsrPanelStatus("The Quest download response did not contain an archive.");
           RenderBsrQueuePanel();
           return;
         }
-        std::string installedPath;
-        std::string error;
-        if (!BsrExtractQuestArchive(archive, item, installedPath, error)) {
+        // Base64 decoding and ZIP extraction can take several seconds on Quest.
+        // Run file work off the Unity thread so the panel remains responsive and
+        // reports a real install stage instead of appearing frozen on Downloading.
+        try {
+          pendingBsrInstallRequest = item;
+          pendingBsrInstallTask = std::async(std::launch::async, [archiveText, item]() {
+            BsrInstallResult result;
+            std::vector<uint8_t> archive;
+            if (!BsrDecodeBase64(archiveText, archive)) {
+              result.error = "The Quest download response did not contain a valid ZIP archive.";
+              return result;
+            }
+            result.success = BsrExtractQuestArchive(archive, item, result.installedPath, result.error);
+            return result;
+          });
+          pendingBsrInstallTaskActive = true;
+          SetBsrPanelStatus("Download received. Installing song files...");
+        } catch (const std::exception& exception) {
+          pendingBsrInstallTaskActive = false;
           worldBsrActionInFlight = false;
-          SetBsrPanelStatus(error.empty() ? "Could not install the song on this headset." : error);
+          SetBsrPanelStatus(std::string("Could not start song installation: ") + exception.what());
           RenderBsrQueuePanel();
-          return;
         }
-        requestInFlight = true;
-        PatchBsrRequestStatus(item.id, "downloaded", [item, installedPath](bool success, const std::string& message) {
-          requestInFlight = false;
-          worldBsrActionInFlight = false;
-          if (!success) {
-            SetBsrPanelStatus("Song installed, but the queue could not be updated: " + message);
-            RenderBsrQueuePanel();
-            return;
-          }
-          SetBsrPanelStatus("Installed to SongCore CustomLevels. Open Solo > Custom Levels to select it.");
-          worldBsrRequests.erase(std::remove_if(worldBsrRequests.begin(), worldBsrRequests.end(),
-              [&item](const BsrQueueRequest& request) { return request.id == item.id; }),
-              worldBsrRequests.end());
-          if (worldBsrSelectedIndex >= static_cast<int>(worldBsrRequests.size()))
-            worldBsrSelectedIndex = static_cast<int>(worldBsrRequests.size()) - 1;
-          RenderBsrQueuePanel();
-          worldBsrNextPoll = 0.0f;
-        });
       })) {
     requestInFlight = false;
     worldBsrActionInFlight = false;
+    worldBsrActionStartedAt = 0.0f;
     SetBsrPanelStatus("Could not start the Quest map download.");
     RenderBsrQueuePanel();
   }
+}
+
+static void PollBsrInstallTask() {
+  if (!pendingBsrInstallTaskActive) return;
+  if (pendingBsrInstallTask.wait_for(std::chrono::seconds(0)) != std::future_status::ready) return;
+  BsrInstallResult result;
+  try { result = pendingBsrInstallTask.get(); }
+  catch (const std::exception& exception) { result.error = exception.what(); }
+  catch (...) { result.error = "Unknown error while installing the downloaded map."; }
+  pendingBsrInstallTaskActive = false;
+  const auto item = pendingBsrInstallRequest;
+  if (!result.success) {
+    worldBsrActionInFlight = false;
+    worldBsrActionStartedAt = 0.0f;
+    SetBsrPanelStatus(result.error.empty() ? "Could not install the song on this headset." : result.error);
+    RenderBsrQueuePanel();
+    return;
+  }
+
+  // Refresh the SongCore library but do not drive Beat Saber's flow coordinators.
+  // That direct scene transition is unstable on Quest and can crash the game
+  // after the archive has already been written successfully.
+  BeginBsrLibraryRefresh(item);
+  worldBsrActionStartedAt = UnityEngine::Time::get_realtimeSinceStartup();
+  requestInFlight = true;
+  PatchBsrRequestStatus(item.id, "downloaded", [item](bool success, const std::string& message) {
+    requestInFlight = false;
+    worldBsrActionInFlight = false;
+    worldBsrActionStartedAt = 0.0f;
+    if (!success) {
+      SetBsrPanelStatus("Song installed; library refresh continues, but queue update failed: " + message);
+      RenderBsrQueuePanel();
+      return;
+    }
+    SetBsrPanelStatus("Installed. Refreshing your Quest song library...");
+    worldBsrRequests.erase(std::remove_if(worldBsrRequests.begin(), worldBsrRequests.end(),
+        [&item](const BsrQueueRequest& request) { return request.id == item.id; }),
+        worldBsrRequests.end());
+    if (worldBsrSelectedIndex >= static_cast<int>(worldBsrRequests.size()))
+      worldBsrSelectedIndex = static_cast<int>(worldBsrRequests.size()) - 1;
+    RenderBsrQueuePanel();
+    worldBsrNextPoll = 0.0f;
+  });
 }
 
 static void EnsureBsrPanelDriver() {
@@ -914,13 +1673,14 @@ static void EnsureBsrPanelDriver() {
 static void ShowBsrQueuePanel() {
   try {
     custom_types::Register::AutoRegister();
+    worldBsrShowingHistory = false;
     worldBsrPanelRequested = true;
     EnsureBsrPanelDriver();
     if (!worldBsrDriverObject) {
       SetStatus("Could not start the 3D song queue on this headset.");
       return;
     }
-    if (worldBsrPanel) worldBsrPanel->get_gameObject()->SetActive(true);
+    if (worldBsrPanel) worldBsrPanel->get_gameObject()->SetActive(bsrEnabled);
     SetStatus("Song request queue opened. Grab the top handle to move it.");
     if (isPaired) worldBsrNextPoll = 0.0f;
   } catch (...) {
@@ -929,6 +1689,7 @@ static void ShowBsrQueuePanel() {
 }
 
 static void RecenterBsrQueuePanel() {
+  SwitchBsrPlacementProfileIfNeeded();
   const float savedWidth = worldBsrPose.width;
   const float savedHeight = worldBsrPose.height;
   const auto posePath = BsrPanelPosePath();
@@ -946,11 +1707,14 @@ static void RecenterBsrQueuePanel() {
   worldBsrStatus = nullptr;
   worldBsrHandleLabel = nullptr;
   worldBsrSurfaceRect = nullptr;
+  worldBsrRoot = nullptr;
   worldBsrRefresh = nullptr;
   worldBsrPrevious = nullptr;
   worldBsrNext = nullptr;
   worldBsrYes = nullptr;
   worldBsrNo = nullptr;
+  worldBsrQueueTab = nullptr;
+  worldBsrHistoryTab = nullptr;
   worldBsrRows.clear();
   worldBsrPanelRequested = true;
   worldBsrNextPoll = 0.0f;
@@ -965,18 +1729,51 @@ void RiftPulse::ShowBsrQueuePanel() {
 }
 
 void RiftPulse::BsrPanelDriver::Update() {
+  SwitchBsrPlacementProfileIfNeeded();
+  // Chat and BSR share the device HTTP client; always drain completed callbacks
+  // before either module checks its own in-flight state.
+  DispatchPendingHttpResponse(nullptr);
+
+  const float now = UnityEngine::Time::get_realtimeSinceStartup();
+  PollBsrInstallTask();
+  PollBsrLibraryRefresh();
+  if (SongCore::API::Loading::AreSongsLoaded() &&
+      !SongCore::API::Loading::AreSongsRefreshing()) {
+    // This is a session-only collection: start empty at every game launch.
+    // The normal Custom Levels files are never deleted or moved.
+    if (!worldBsrPlaylistPackCreated)
+      EnsureBsrRequestsPack(true);
+  }
+  // Retry any session collection entries that were not resolvable during the
+  // first SongCore index pass (some existing maps appear a little later).
+  static float nextPlaylistResolveAt = 0.0f;
+  if (!worldBsrPlaylistRequests.empty() && now >= nextPlaylistResolveAt) {
+    nextPlaylistResolveAt = now + 2.0f;
+    RefreshBsrRequestsPlaylistLevels();
+  }
+
   if (!worldBsrPanelRequested) return;
   if (!worldBsrPanel && !EnsureBsrQueuePanel()) return;
-  if (worldBsrPanel) worldBsrPanel->get_gameObject()->SetActive(true);
+  if (worldBsrPanel) worldBsrPanel->get_gameObject()->SetActive(bsrEnabled);
   SaveBsrPanelPose();
-  const float now = UnityEngine::Time::get_realtimeSinceStartup();
+  if (worldBsrActionInFlight && !pendingBsrInstallTaskActive &&
+      worldBsrActionStartedAt > 0.0f && now - worldBsrActionStartedAt > 70.0f) {
+    RecoverStaleHttpRequest();
+    requestInFlight = false;
+    worldBsrActionInFlight = false;
+    worldBsrActionStartedAt = 0.0f;
+    SetBsrPanelStatus("Download timed out. Check the connection, then press YES to retry.");
+    RenderBsrQueuePanel();
+  }
   if (!isPaired) {
     SetBsrPanelStatus("Pair this headset at app.riftpulse.me to receive live song requests.");
     SetBsrPanelActionsEnabled(false);
     return;
   }
   if (now >= worldBsrNextPoll && !requestInFlight && !worldBsrActionInFlight) {
-    worldBsrNextPoll = now + 5.0f;
+    // Quest is resource constrained; the visible queue is refreshed less
+    // aggressively and is only re-rendered when its data actually changes.
+    worldBsrNextPoll = now + 8.0f;
     RefreshBsrQueuePanel();
   }
 }

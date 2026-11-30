@@ -12,6 +12,7 @@ namespace RiftPulse.Pcvr
         private MenuButton? _menuButton;
         private Logger? _logger;
         private bool _enabled;
+        private UnityEngine.GameObject? _menuWatcherHost;
 
         [Init]
         public void Initialize(Logger logger)
@@ -26,6 +27,19 @@ namespace RiftPulse.Pcvr
             if (_enabled) return;
             _enabled = true;
 
+            // Keep a tiny scene watcher alive across BS soft restarts. BSML's menu
+            // registry can be rebuilt after the plugin's one-time OnEnable callback.
+            try
+            {
+                _menuWatcherHost = new UnityEngine.GameObject("RiftPulse Menu Button Watcher");
+                UnityEngine.Object.DontDestroyOnLoad(_menuWatcherHost);
+                _menuWatcherHost.AddComponent<RiftPulseMenuButtonWatcher>().Initialize(this);
+            }
+            catch (Exception exception)
+            {
+                _logger?.Warn("Could not start the menu-button recovery watcher: " + exception.Message);
+            }
+
             // BSML creates its menu singletons during main-menu initialization.
             // Subscribe while the plugin is enabled and register only when BSML
             // signals that those instances are ready.
@@ -33,13 +47,16 @@ namespace RiftPulse.Pcvr
             RiftPulseChatPanel.Shutdown();
             RiftPulseSongRequestPanel.Shutdown();
             MainMenuAwaiter.MainMenuInitializing += OnMainMenuInitializing;
-            _logger?.Info("Waiting for BSML main-menu initialization.");
+            // A soft restart may re-enable the plugin after BSML's menu-ready
+            // event already fired. Register against the live registry immediately.
+            if (MenuButtons.Instance != null)
+                OnMainMenuInitializing();
+            else
+                _logger?.Info("Waiting for BSML main-menu initialization.");
         }
 
         private void OnMainMenuInitializing()
         {
-            if (_menuButton != null) return;
-
             try
             {
                 var menuButtons = MenuButtons.Instance;
@@ -47,6 +64,19 @@ namespace RiftPulse.Pcvr
                 {
                     _logger?.Error("BSML raised MainMenuInitializing but MenuButtons.Instance was null; RiftPulse menu button was not registered.");
                     return;
+                }
+
+                // A soft restart can rebuild BSML's menu registry while the plugin
+                // instance survives. The old MenuButton reference is then stale;
+                // discard it and register against the current registry every time.
+                if (_menuButton != null)
+                {
+                    try { menuButtons.UnregisterButton(_menuButton); }
+                    catch (Exception exception)
+                    {
+                        _logger?.Warn("Previous RiftPulse menu button was already detached: " + exception.Message);
+                    }
+                    _menuButton = null;
                 }
 
                 var button = new MenuButton("RiftPulse", ShowRiftPulse);
@@ -59,6 +89,12 @@ namespace RiftPulse.Pcvr
             {
                 _logger?.Error("Failed to register the RiftPulse main-menu button: " + exception);
             }
+        }
+
+        internal void RecoverMenuButtonAfterSoftRestart()
+        {
+            if (!_enabled) return;
+            OnMainMenuInitializing();
         }
 
         private void ShowRiftPulse()
@@ -78,6 +114,11 @@ namespace RiftPulse.Pcvr
         {
             if (!_enabled) return;
             _enabled = false;
+            if (_menuWatcherHost != null)
+            {
+                UnityEngine.Object.Destroy(_menuWatcherHost);
+                _menuWatcherHost = null;
+            }
             MainMenuAwaiter.MainMenuInitializing -= OnMainMenuInitializing;
             RiftPulseChatPanel.Shutdown();
             RiftPulseSongRequestPanel.Shutdown();
@@ -105,6 +146,51 @@ namespace RiftPulse.Pcvr
         {
             OnDisable();
             _logger?.Info("RiftPulse PCVR shut down.");
+        }
+    }
+
+    /// <summary>
+    /// Recovers the BSML Mods-panel button after Beat Saber rebuilds its menu
+    /// scene without re-enabling IPA plugins.
+    /// </summary>
+    internal sealed class RiftPulseMenuButtonWatcher : UnityEngine.MonoBehaviour
+    {
+        private Plugin? _plugin;
+        private bool _wasInMenu;
+        private float _recoverAt;
+        private string _lastScene = string.Empty;
+
+        internal void Initialize(Plugin plugin)
+        {
+            _plugin = plugin;
+            _wasInMenu = false;
+            _recoverAt = 0f;
+        }
+
+        private void Update()
+        {
+            if (_plugin == null) return;
+            var sceneName = UnityEngine.SceneManagement.SceneManager.GetActiveScene().name ?? string.Empty;
+            var isMenuScene = sceneName.IndexOf("Menu", StringComparison.OrdinalIgnoreCase) >= 0;
+            var sceneChanged = !string.Equals(sceneName, _lastScene, StringComparison.Ordinal);
+            _lastScene = sceneName;
+
+            if (!isMenuScene)
+            {
+                _wasInMenu = false;
+                return;
+            }
+
+            if (!_wasInMenu || sceneChanged)
+            {
+                _wasInMenu = true;
+                _recoverAt = UnityEngine.Time.unscaledTime + 1.25f;
+                return;
+            }
+
+            if (_recoverAt <= 0f || UnityEngine.Time.unscaledTime < _recoverAt) return;
+            _recoverAt = 0f;
+            _plugin.RecoverMenuButtonAfterSoftRestart();
         }
     }
 }

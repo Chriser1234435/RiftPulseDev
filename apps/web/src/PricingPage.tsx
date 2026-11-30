@@ -96,8 +96,8 @@ export default function PricingPage() {
     const initialize = () => {
       if (!window.Paddle || initializedToken.current === token) return;
       try {
-        if (catalog.environment === "sandbox") window.Paddle.Environment.set("sandbox");
-        else window.Paddle.Environment.set("production");
+        if (catalog.environment === "live") window.Paddle.Environment.set("production");
+        else window.Paddle.Environment.set("sandbox");
         window.Paddle.Initialize({
           token,
           successUrl: `${window.location.origin}/pricing?payment=complete`,

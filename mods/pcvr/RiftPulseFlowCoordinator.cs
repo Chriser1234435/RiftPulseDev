@@ -20,12 +20,13 @@ namespace RiftPulse.Pcvr
     {
         private const string ApiBase = "https://app.riftpulse.me/api/v1";
         private const string GameVersion = "1.40.8_7379";
-        private const string ModVersion = "0.3.8";
+        private const string ModVersion = "0.3.48";
         private static readonly HttpClient Http = new HttpClient { Timeout = TimeSpan.FromSeconds(12) };
         private bool _connecting;
 
         public string PairingCode { get; private set; } = "-----";
         public string StatusText { get; private set; } = "Connect your Beat Saber installation to your RiftPulse account.";
+        public string AccountPlanStatus { get; private set; } = "ACCOUNT PLAN: CHECKING";
         public string ChatToggleLabel { get; private set; } = "CHAT MODULE: OFF (UI PREVIEW)";
         public string BsrToggleLabel { get; private set; } = "BSR MODULE: OFF (UI PREVIEW)";
         public string ModulePreviewStatus { get; private set; } = "";
@@ -38,6 +39,9 @@ namespace RiftPulse.Pcvr
         [UIComponent("statusText")]
         private TextMeshProUGUI _statusText = null!;
 
+        [UIComponent("accountPlanStatusText")]
+        private TextMeshProUGUI _accountPlanStatusText = null!;
+
         [UIComponent("connectButton")]
         private Button _connectButton = null!;
 
@@ -49,9 +53,6 @@ namespace RiftPulse.Pcvr
 
         [UIComponent("bsrToggleButton")]
         private Button _bsrToggleButton = null!;
-
-        [UIComponent("bsrQueueText")]
-        private TextMeshProUGUI _bsrQueueText = null!;
 
         private TextMeshProUGUI? _connectButtonText;
         private TextMeshProUGUI? _customizeChatPanelButtonText;
@@ -89,7 +90,7 @@ namespace RiftPulse.Pcvr
                 : null;
 
             if (_connectButton == null || _pairingCodeText == null || _statusText == null ||
-                _connectButtonText == null || _customizeChatPanelButtonText == null ||
+                _accountPlanStatusText == null || _connectButtonText == null || _customizeChatPanelButtonText == null ||
                 _chatToggleButtonText == null || _bsrToggleButtonText == null)
             {
                 StatusText = "A RiftPulse menu control could not initialize. Reinstall the PCVR package and check the BSML dependency.";
@@ -149,8 +150,15 @@ namespace RiftPulse.Pcvr
             var visibleStatus = string.IsNullOrWhiteSpace(ModulePreviewStatus)
                 ? StatusText : ModulePreviewStatus;
             if (_statusText != null) _statusText.text = CompactStatus(visibleStatus, 38);
+            if (_accountPlanStatusText != null) _accountPlanStatusText.text = AccountPlanStatus;
             if (_chatToggleButtonText != null) _chatToggleButtonText.text = ChatToggleLabel;
             if (_bsrToggleButtonText != null) _bsrToggleButtonText.text = BsrToggleLabel;
+        }
+
+        internal void SetAccountPlanStatus(string status)
+        {
+            AccountPlanStatus = CompactStatus(status, 40);
+            if (_accountPlanStatusText != null) _accountPlanStatusText.text = AccountPlanStatus;
         }
 
         private bool _hasPairedThisSession;
@@ -168,9 +176,7 @@ namespace RiftPulse.Pcvr
         {
             get
             {
-                var folder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "RiftPulse");
-                Directory.CreateDirectory(folder);
-                return Path.Combine(folder, "pcvr-module-preview-settings.txt");
+                return RiftPulsePcvrPaths.GetPath("pcvr-module-preview-settings.txt");
             }
         }
 
@@ -192,17 +198,15 @@ namespace RiftPulse.Pcvr
             try
             {
                 File.WriteAllLines(SettingsPath, new[] { _chatPreviewEnabled ? "1" : "0", _bsrPreviewEnabled ? "1" : "0" });
-                ModulePreviewStatus = "Module switches are saved locally. They are still UI previews and do not activate services or sync to the website.";
-                RefreshUi();
             }
             catch (IOException)
             {
-                ModulePreviewStatus = "Could not save preview switches locally. Check RiftPulse folder permissions.";
+                ModulePreviewStatus = "Could not save module settings in UserData/RiftPulse. Check folder permissions.";
                 RefreshUi();
             }
             catch (UnauthorizedAccessException)
             {
-                ModulePreviewStatus = "Could not save preview switches locally. Check RiftPulse folder permissions.";
+                ModulePreviewStatus = "Could not save module settings in UserData/RiftPulse. Check folder permissions.";
                 RefreshUi();
             }
         }
@@ -217,6 +221,7 @@ namespace RiftPulse.Pcvr
                 return;
             }
             _chatPreviewEnabled = !_chatPreviewEnabled;
+            SaveModulePreviewSettings();
             ChatToggleLabel = _chatPreviewEnabled ? "CHAT MODULE: ON (SYNCING)" : "CHAT MODULE: OFF (SYNCING)";
             RefreshUi();
             await SaveModuleSetting("chat", _chatPreviewEnabled);
@@ -232,53 +237,10 @@ namespace RiftPulse.Pcvr
                 return;
             }
             _bsrPreviewEnabled = !_bsrPreviewEnabled;
+            SaveModulePreviewSettings();
             BsrToggleLabel = _bsrPreviewEnabled ? "BSR MODULE: ON (SYNCING)" : "BSR MODULE: OFF (SYNCING)";
             RefreshUi();
             await SaveModuleSetting("bsr-song-request", _bsrPreviewEnabled);
-        }
-
-        [UIAction("refresh-bsr-queue")]
-        public async void RefreshBsrQueueClicked() { await RefreshSongRequestQueue(); }
-
-        private static string ReadSongRequestJsonString(string json, string key)
-        {
-            var match = Regex.Match(json, "\\\"" + Regex.Escape(key) + "\\\"\\s*:\\s*\\\"([^\\\"]*)\\\"");
-            return match.Success ? match.Groups[1].Value.Replace("\\\\n", " ") : string.Empty;
-        }
-
-        private async Task RefreshSongRequestQueue()
-        {
-            if (_bsrQueueText != null) _bsrQueueText.text = "Loading song queue...";
-            if (!_hasPairedThisSession) { if (_bsrQueueText != null) _bsrQueueText.text = "Pair this device to view your song queue."; return; }
-            try
-            {
-                using (var request = new HttpRequestMessage(HttpMethod.Get, ApiBase + "/device/song-requests"))
-                {
-                    request.Headers.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", LoadOrCreateDeviceCredential());
-                    using (var response = await Http.SendAsync(request))
-                    {
-                        if (!response.IsSuccessStatusCode) { if (_bsrQueueText != null) _bsrQueueText.text = "Queue unavailable (HTTP " + (int)response.StatusCode + ")."; return; }
-                        var payload = await response.Content.ReadAsStringAsync();
-                        var requestsMatch = Regex.Match(payload, "\\\"requests\\\"\\s*:\\s*\\[(.*?)\\]", RegexOptions.Singleline);
-                        if (!requestsMatch.Success) { if (_bsrQueueText != null) _bsrQueueText.text = "Could not read the song queue."; return; }
-                        var items = Regex.Matches(requestsMatch.Groups[1].Value, "\\{[^{}]*\\}");
-                        if (items.Count == 0) { if (_bsrQueueText != null) _bsrQueueText.text = "No songs waiting. Viewers: !bsr [BeatSaver key]"; return; }
-                        var lines = new System.Collections.Generic.List<string>();
-                        for (var index = 0; index < items.Count && index < 3; index++)
-                        {
-                            var item = items[index].Value;
-                            var song = ReadSongRequestJsonString(item, "songName");
-                            var requester = ReadSongRequestJsonString(item, "requesterName");
-                            var status = ReadSongRequestJsonString(item, "status");
-                            if (string.IsNullOrWhiteSpace(song)) song = "BeatSaver map " + ReadSongRequestJsonString(item, "beatsaverKey");
-                            lines.Add((status == "playing" ? "PLAYING: " : "NEXT: ") + song + " - " + requester);
-                        }
-                        if (items.Count > 3) lines.Add("+" + (items.Count - 3) + " more in queue");
-                        if (_bsrQueueText != null) _bsrQueueText.text = string.Join("\n", lines.ToArray());
-                    }
-                }
-            }
-            catch (Exception) { if (_bsrQueueText != null) _bsrQueueText.text = "Could not reach the RiftPulse song queue."; }
         }
         internal static string BsrCommand = "!bsr";
         internal static float BsrRequesterCooldownSeconds = 30f;
@@ -329,9 +291,10 @@ namespace RiftPulse.Pcvr
                         }
                     }
                 }
+                SaveModulePreviewSettings();
                 ChatToggleLabel = _chatPreviewEnabled ? "CHAT MODULE: ON (ACCOUNT SYNCED)" : "CHAT MODULE: OFF (ACCOUNT SYNCED)";
                 BsrToggleLabel = _bsrPreviewEnabled ? "BSR MODULE: ON (ACCOUNT SYNCED)" : "BSR MODULE: OFF (ACCOUNT SYNCED)";
-                ModulePreviewStatus = "Module settings saved to your RiftPulse account. Service activation and configuration are separate steps.";
+                ModulePreviewStatus = "Module settings saved to your RiftPulse account.";
                 RefreshUi();
             }
             catch (Exception)
@@ -366,17 +329,19 @@ namespace RiftPulse.Pcvr
                         var chatMatch = Regex.Match(payload, "\\\"chat\\\"\\s*:\\s*\\{[^}]*\\\"enabled\\\"\\s*:\\s*(true|false)", RegexOptions.Singleline);
                         var bsrMatch = Regex.Match(payload, "\\\"bsr-song-request\\\"\\s*:\\s*\\{[^}]*\\\"enabled\\\"\\s*:\\s*(true|false)", RegexOptions.Singleline);
                         if (chatMatch.Success) _chatPreviewEnabled = chatMatch.Groups[1].Value == "true";
-                        if (bsrMatch.Success) _bsrPreviewEnabled = bsrMatch.Groups[1].Value == "true";                        var commandMatch = Regex.Match(payload, "\"bsr-song-request\"\\s*:\\s*\\{.*?\"settings\"\\s*:\\s*\\{.*?\"command\"\\s*:\\s*\"([^\\\"]+)\"", RegexOptions.Singleline);
+                        if (bsrMatch.Success) _bsrPreviewEnabled = bsrMatch.Groups[1].Value == "true";
+                        var commandMatch = Regex.Match(payload, "\"bsr-song-request\"\\s*:\\s*\\{.*?\"settings\"\\s*:\\s*\\{.*?\"command\"\\s*:\\s*\"([^\\\"]+)\"", RegexOptions.Singleline);
                         var cooldownMatch = Regex.Match(payload, "\"requesterCooldownSeconds\"\\s*:\\s*(\\d+)");
                         var limitMatch = Regex.Match(payload, "\"queueLimit\"\\s*:\\s*(\\d+)");
                         if (commandMatch.Success) BsrCommand = commandMatch.Groups[1].Value;
                         if (cooldownMatch.Success) BsrRequesterCooldownSeconds = Math.Max(0, Math.Min(3600, int.Parse(cooldownMatch.Groups[1].Value)));
                         if (limitMatch.Success) BsrQueueLimit = Math.Max(1, Math.Min(50, int.Parse(limitMatch.Groups[1].Value)));
+                        SaveModulePreviewSettings();
                         ChatToggleLabel = _chatPreviewEnabled ? "CHAT MODULE: ON (ACCOUNT SYNCED)" : "CHAT MODULE: OFF (ACCOUNT SYNCED)";
                         BsrToggleLabel = _bsrPreviewEnabled ? "BSR MODULE: ON (ACCOUNT SYNCED)" : "BSR MODULE: OFF (ACCOUNT SYNCED)";
                         ModulePreviewStatus = "Module settings synced. Song requests are ready when BSR is enabled.";
                         RefreshUi();
-                        await RefreshSongRequestQueue();
+
                     }
                 }
             }
@@ -519,11 +484,15 @@ namespace RiftPulse.Pcvr
             RiftPulseFlowCoordinator.ShowChatPanelSettings();
         }
 
+        [UIAction("open-chat-module-settings")]
+        public void OpenChatModuleSettings()
+        {
+            RiftPulseFlowCoordinator.ShowChatModuleSettings();
+        }
+
         private static string LoadOrCreateDeviceId()
         {
-            var folder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "RiftPulse");
-            Directory.CreateDirectory(folder);
-            var path = Path.Combine(folder, "pcvr-device-id.txt");
+            var path = RiftPulsePcvrPaths.GetPath("pcvr-device-id.txt");
             if (File.Exists(path))
             {
                 var existing = File.ReadAllText(path).Trim();
@@ -536,9 +505,7 @@ namespace RiftPulse.Pcvr
 
         private static string LoadOrCreateDeviceCredential()
         {
-            var folder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "RiftPulse");
-            Directory.CreateDirectory(folder);
-            var path = Path.Combine(folder, "pcvr-device-credential.bin");
+            var path = RiftPulsePcvrPaths.GetPath("pcvr-device-credential.bin");
             if (File.Exists(path))
             {
                 var protectedBytes = File.ReadAllBytes(path);
@@ -603,6 +570,26 @@ namespace RiftPulse.Pcvr
             set => RiftPulseChatPanelPreferences.SetHeight(value);
         }
 
+        [UIValue("panel-text-size")]
+        public float PanelTextSize
+        {
+            get => RiftPulseChatPanelPreferences.TextSize;
+            set => RiftPulseChatPanelPreferences.SetTextSize(value);
+        }
+
+        [UIValue("panel-padding")]
+        public float PanelPadding
+        {
+            get => RiftPulseChatPanelPreferences.Padding;
+            set => RiftPulseChatPanelPreferences.SetPadding(value);
+        }
+
+        [UIAction("toggle-name-color-mode")]
+        public void ToggleNameColorMode()
+        {
+            RiftPulseChatPanelPreferences.ToggleNameColorMode();
+        }
+
     }
 
     public sealed class RiftPulseChatSettingsFlowCoordinator : FlowCoordinator
@@ -633,6 +620,52 @@ namespace RiftPulse.Pcvr
         {
             RiftPulseChatPanelPreferences.EndSettingsEdit();
             RiftPulseFlowCoordinator.CloseChatPanelSettings(this);
+        }
+    }
+
+    [ViewDefinition("RiftPulse.Pcvr.chatmodulesettings.bsml")]
+    public sealed class RiftPulseChatModuleSettingsViewController : BSMLAutomaticViewController
+    {
+        [UIValue("chat-module-rotation-x")]
+        public float RotationX
+        {
+            get => RiftPulseChatPanelPreferences.RotationX;
+            set => RiftPulseChatPanelPreferences.SetRotationX(value);
+        }
+
+        [UIValue("chat-module-rotation-y")]
+        public float RotationY
+        {
+            get => RiftPulseChatPanelPreferences.RotationY;
+            set => RiftPulseChatPanelPreferences.SetRotationY(value);
+        }
+
+        [UIValue("chat-module-rotation-z")]
+        public float RotationZ
+        {
+            get => RiftPulseChatPanelPreferences.RotationZ;
+            set => RiftPulseChatPanelPreferences.SetRotationZ(value);
+        }
+    }
+
+    public sealed class RiftPulseChatModuleSettingsFlowCoordinator : FlowCoordinator
+    {
+        private readonly RiftPulseChatModuleSettingsViewController _settingsView =
+            BeatSaberUI.CreateViewController<RiftPulseChatModuleSettingsViewController>();
+
+        protected override void DidActivate(bool firstActivation, bool addedToHierarchy, bool screenSystemEnabling)
+        {
+            if (firstActivation)
+            {
+                SetTitle("Chat Module Settings");
+                showBackButton = true;
+            }
+            if (addedToHierarchy) ProvideInitialViewControllers(_settingsView);
+        }
+
+        protected override void BackButtonWasPressed(ViewController topViewController)
+        {
+            RiftPulseFlowCoordinator.CloseChatModuleSettings(this);
         }
     }
 
@@ -675,11 +708,26 @@ namespace RiftPulse.Pcvr
         [UIValue("bsr-panel-height")]
         public float PanelHeight { get => RiftPulseSongRequestPanel.PanelHeight; set => RiftPulseSongRequestPanel.PanelHeight = value; }
 
+        [UIValue("bsr-panel-rotation-x")]
+        public float PanelRotationX { get => RiftPulseSongRequestPanel.PanelRotationX; set => RiftPulseSongRequestPanel.PanelRotationX = value; }
+
+        [UIValue("bsr-panel-rotation-y")]
+        public float PanelRotationY { get => RiftPulseSongRequestPanel.PanelRotationY; set => RiftPulseSongRequestPanel.PanelRotationY = value; }
+
+        [UIValue("bsr-panel-rotation-z")]
+        public float PanelRotationZ { get => RiftPulseSongRequestPanel.PanelRotationZ; set => RiftPulseSongRequestPanel.PanelRotationZ = value; }
+
         [UIAction("save-bsr-settings")]
         public async void SaveClicked()
         {
             var active = RiftPulseFlowCoordinator.ActivePairingView;
             if (active != null) await active.SaveBsrConfiguration();
+        }
+
+        [UIAction("recenter-bsr-panel")]
+        public void RecenterPanel()
+        {
+            RiftPulseSongRequestPanel.Recenter();
         }
 
     }
@@ -705,12 +753,19 @@ namespace RiftPulse.Pcvr
         private static RiftPulseFlowCoordinator? _activeInstance;
 
         internal static RiftPulsePairingViewController? ActivePairingView => _activeInstance?._pairingView;
+
+        internal static void UpdateAccountPlanStatus(string status)
+        {
+            _activeInstance?._pairingView.SetAccountPlanStatus(status);
+        }
         private readonly RiftPulsePairingViewController _pairingView =
             BeatSaberUI.CreateViewController<RiftPulsePairingViewController>();
         private readonly RiftPulseChatSettingsFlowCoordinator _chatSettingsCoordinator =
             BeatSaberUI.CreateFlowCoordinator<RiftPulseChatSettingsFlowCoordinator>();
         private readonly RiftPulseBsrSettingsFlowCoordinator _bsrSettingsCoordinator =
             BeatSaberUI.CreateFlowCoordinator<RiftPulseBsrSettingsFlowCoordinator>();
+        private readonly RiftPulseChatModuleSettingsFlowCoordinator _chatModuleSettingsCoordinator =
+            BeatSaberUI.CreateFlowCoordinator<RiftPulseChatModuleSettingsFlowCoordinator>();
 
         internal static void ShowChatPanelSettings()
         {
@@ -719,6 +774,18 @@ namespace RiftPulse.Pcvr
         }
 
         internal static void CloseChatPanelSettings(RiftPulseChatSettingsFlowCoordinator settings)
+        {
+            if (_activeInstance == null) return;
+            _activeInstance.DismissFlowCoordinator(settings);
+        }
+
+        internal static void ShowChatModuleSettings()
+        {
+            if (_activeInstance == null) return;
+            _activeInstance.PresentFlowCoordinator(_activeInstance._chatModuleSettingsCoordinator);
+        }
+
+        internal static void CloseChatModuleSettings(RiftPulseChatModuleSettingsFlowCoordinator settings)
         {
             if (_activeInstance == null) return;
             _activeInstance.DismissFlowCoordinator(settings);

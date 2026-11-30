@@ -1,0 +1,18 @@
+<bg>
+  <vertical child-expand-height="false" spacing="3" pad-left="7" pad-right="7" pad-top="5" pad-bottom="5">
+    <horizontal bg="round-rect-panel" child-expand-height="false" spacing="3" pad-left="6" pad-right="6" pad-top="4" pad-bottom="4">
+      <vertical child-expand-height="false" spacing="0">
+        <text text="RIFTPULSE" font-size="5.5" align="Left"/>
+        <text text="LIVE CHAT  /  MODULE SETTINGS" font-size="2.8" align="Left"/>
+      </vertical>
+      <text text="PANEL ORIENTATION" font-size="3.2" align="Right"/>
+    </horizontal>
+    <text text="Adjust the chat panel's orientation independently of its position and size." font-size="2.8" align="Center"/>
+    <vertical bg="round-rect-panel" child-expand-height="false" spacing="3" pad-left="6" pad-right="6" pad-top="4" pad-bottom="4">
+      <text text="CHAT PANEL ROTATION" font-size="3.5" align="Left"/>
+      <slider-setting text="PITCH  /  X" value="chat-module-rotation-x" bind-value="true" min="-180" max="180" increment="1" show-buttons="true" apply-on-change="true"/>
+      <slider-setting text="YAW  /  Y" value="chat-module-rotation-y" bind-value="true" min="0" max="360" increment="1" show-buttons="true" apply-on-change="true"/>
+      <slider-setting text="ROLL  /  Z" value="chat-module-rotation-z" bind-value="true" min="-180" max="180" increment="1" show-buttons="true" apply-on-change="true"/>
+    </vertical>
+  </vertical>
+</bg>

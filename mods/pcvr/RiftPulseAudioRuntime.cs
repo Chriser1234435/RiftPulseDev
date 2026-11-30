@@ -52,6 +52,7 @@ namespace RiftPulse.Pcvr
             public AudioConfig? config;
             public AudioAsset[]? assets;
             public string? tier;
+            public bool hasTtsPass;
         }
         [Serializable] private sealed class AudioConfig
         {
@@ -216,6 +217,11 @@ namespace RiftPulse.Pcvr
             catch { _config = null; }
             _configRequestInFlight = false;
             _nextConfigRefreshAt = Time.realtimeSinceStartup + 60f;
+
+            var plan = _config?.tier == "premium" ? "ACCOUNT PLAN: RIFTPULSE PREMIUM"
+                : _config?.hasTtsPass == true ? "ACCOUNT PLAN: 24H TTS PASS"
+                : _config?.tier == "free" ? "ACCOUNT PLAN: FREE" : "ACCOUNT PLAN: CHECKING";
+            RiftPulseFlowCoordinator.UpdateAccountPlanStatus(plan);
 
             if (_config?.config?.defaults != null)
             {

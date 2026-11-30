@@ -9,7 +9,8 @@
     "APP_BASE_URL": "https://app.riftpulse.me",
     "RAILWAY_API_URL": "https://riftpulse-api-development.up.railway.app",
     "TRUSTED_ORIGINS": "https://app.riftpulse.me,https://riftpulse.me",
-    "ALLOW_REMOTE_DEV_AUTH": "false"
+    "ALLOW_REMOTE_DEV_AUTH": "false",
+    "PADDLE_ENV": "sandbox"
   },
   "durable_objects": { "bindings": [{ "name": "CHAT_ROOM", "class_name": "ChatRoom" }] },
   "migrations": [{ "tag": "v1-chat-room", "new_sqlite_classes": ["ChatRoom"] }],

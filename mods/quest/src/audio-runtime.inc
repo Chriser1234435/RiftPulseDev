@@ -42,6 +42,7 @@ static System::Object* BoxWorldAudioValue(int32_t value) {
 }
 #endif
 static std::string worldAudioConfigJson;
+static std::string worldAudioEntitlementLabel;
 static bool worldAudioConfigRequestInFlight = false;
 static bool worldAudioFeedBaseline = false;
 static float worldAudioNextConfigRefresh = 0.0f;
@@ -473,6 +474,14 @@ static void RefreshWorldAudioConfig() {
             (status >= 200 && status < 300 ? 60.0f : 20.0f);
         if (status < 200 || status >= 300 || body.find("\"config\"") == std::string::npos) return;
         worldAudioConfigJson = body;
+        const auto tier = ReadJsonStringField(body, "tier");
+        const bool hasTtsPass = AudioJsonBool(body, "hasTtsPass", false);
+        const std::string planLabel = tier == "premium" ? "ACCOUNT PLAN: PREMIUM"
+            : hasTtsPass ? "ACCOUNT PLAN: 24H TTS PASS" : "ACCOUNT PLAN: FREE";
+        if (planLabel != worldAudioEntitlementLabel) {
+          worldAudioEntitlementLabel = planLabel;
+          SetStatus(planLabel);
+        }
         for (const auto& message : worldAudioPendingMessages)
           ProcessWorldAudioMessage(message);
         worldAudioPendingMessages.clear();
