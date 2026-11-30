@@ -12,6 +12,11 @@ import {
 type User = { id: string; name: string; email: string };
 type ReleaseUpdate = { id: string; title: string; category: "website" | "mod" | "both"; version: string | null; summary: string; changes: string[]; publishedAt: string; isRead: boolean };
 type Device = { id: string; platform: "pcvr" | "quest"; gameVersion: string; modVersion: string; label: string | null; createdAt: string; lastSeenAt: string | null };
+
+function formatDeviceLabel(device: Device): string {
+  // Ignore legacy labels persisted by older builds; derive a safe platform name.
+  return device.platform === "pcvr" ? "Beat Saber - PCVR" : "Beat Saber - Quest";
+}
 type DailyWheelSpin = { segmentIndex: number; prizeLabel: string; spunAt: number; nextSpinAt: number };
 const dailyWheelSegments = Array.from({ length: 8 }, (_, index) => index);
 function getDailyWheelCountdown(milliseconds: number) {
@@ -1685,11 +1690,11 @@ function App() {
           <section className="bottom-grid" id="devices">
             <div className="panel-card devices-card" data-tour-target="devices">
               <div className="panel-title"><div><div className="section-overline">YOUR HARDWARE</div><h3>Connected devices</h3></div><button className="icon-button" onClick={() => { startPairing(); setModal("pair"); }} aria-label="Add device"><Plus size={17} /></button></div>
-              {devices.length === 0 ? <div className="empty-device"><div className="empty-device-icon"><Monitor size={22} /></div><div><b>No devices paired yet</b><p>Connect Beat Saber to bring RiftPulse into your game.</p><button className="inline-action" onClick={() => { startPairing(); setModal("pair"); }}>Pair your first device <ArrowUpRight size={14} /></button></div></div> : <div className="device-list">{devices.map(device => <div className="device-row" key={device.id}><div className="empty-device-icon"><Gamepad2 size={20}/></div><div><b>{device.label || (device.platform === "pcvr" ? "Beat Saber · PCVR" : "Beat Saber · Quest")}</b><p>Game {device.gameVersion} · Mod {device.modVersion}</p></div><button className="disconnect-button" onClick={() => void revokeDevice(device.id)}>Disconnect</button></div>)}</div>}
+              {devices.length === 0 ? <div className="empty-device"><div className="empty-device-icon"><Monitor size={22} /></div><div><b>No devices paired yet</b><p>Connect Beat Saber to bring RiftPulse into your game.</p><button className="inline-action" onClick={() => { startPairing(); setModal("pair"); }}>Pair your first device <ArrowUpRight size={14} /></button></div></div> : <div className="device-list">{devices.map(device => <div className="device-row" key={device.id}><div className="empty-device-icon"><Gamepad2 size={20}/></div><div><b>{formatDeviceLabel(device)}</b><p>Game {device.gameVersion} / Mod {device.modVersion}</p></div><button className="disconnect-button" onClick={() => void revokeDevice(device.id)}>Disconnect</button></div>)}</div>}
             </div>
           </section>
 
-          <footer className="page-footer"><div><span className="footer-pulse" /> RIFTPULSE <span className="footer-version">V0.1.0 · DEVELOPMENT PREVIEW</span></div><div><span>Built for the beat.</span><span className="footer-separator">·</span><a href="/privacy">Privacy</a><span className="footer-separator">·</span><a href="/terms">Terms</a><span className="footer-separator">·</span><button onClick={startTour}>Support</button><span className="footer-separator">·</span><button onClick={() => setModal("settings")}>Preferences</button></div></footer>
+          <footer className="page-footer"><div><span className="footer-pulse" /> RIFTPULSE <span className="footer-version">V0.1.0 | DEVELOPMENT PREVIEW</span></div><div><span>Built for the beat.</span><span className="footer-separator"> | </span><a href="/privacy">Privacy</a><span className="footer-separator"> | </span><a href="/terms">Terms</a><span className="footer-separator"> | </span><button onClick={startTour}>Support</button><span className="footer-separator"> | </span><button onClick={() => setModal("settings")}>Preferences</button></div></footer>
         </div>
       </main>
 

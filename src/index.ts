@@ -2186,7 +2186,24 @@ export default {
     }
 
     if (url.pathname.startsWith("/api/")) return jsonError(404, "not_found", "API route was not found.", requestId);
-    if (env.ASSETS) return env.ASSETS.fetch(request);
+    if (env.ASSETS) {
+      const assetResponse = await env.ASSETS.fetch(request);
+      const contentType = assetResponse.headers.get("content-type") ?? "";
+      if (contentType.toLowerCase().includes("text/html")) {
+        // Revalidate the SPA entry document so mobile webviews pick up new bundles.
+        const headers = new Headers(assetResponse.headers);
+        headers.set("content-type", "text/html; charset=utf-8");
+        headers.set("cache-control", "no-store, max-age=0");
+        headers.set("cdn-cache-control", "no-store");
+        headers.set("pragma", "no-cache");
+        return new Response(assetResponse.body, {
+          status: assetResponse.status,
+          statusText: assetResponse.statusText,
+          headers,
+        });
+      }
+      return assetResponse;
+    }
     return new Response("Not found", { status: 404 });
   },
 } satisfies { fetch(request: Request, env: Env): Promise<Response> };
