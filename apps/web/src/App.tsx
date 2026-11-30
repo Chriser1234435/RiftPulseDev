@@ -3,7 +3,7 @@ import { useRef } from "react";
 import type { FormEvent, ReactNode } from "react";
 import {
   ArrowDown, ArrowDownRight, ArrowRight, ArrowUpRight, AudioLines, Bell, Check, ChevronDown,
-  CircleHelp, Command, Download, ExternalLink, Gamepad2, Headphones, LayoutDashboard,
+  CircleHelp, Command, Download, ExternalLink, Gamepad2, Gift, Headphones, LayoutDashboard,
   Link2, LockKeyhole, LogOut, MessageCircle, Monitor, MoreHorizontal, Music2,
   Plus, Radio, RefreshCw, Settings2, ShieldCheck, SlidersHorizontal, Sparkles,
   Unplug, Users, WandSparkles, X, Zap,
@@ -12,6 +12,16 @@ import {
 type User = { id: string; name: string; email: string };
 type ReleaseUpdate = { id: string; title: string; category: "website" | "mod" | "both"; version: string | null; summary: string; changes: string[]; publishedAt: string; isRead: boolean };
 type Device = { id: string; platform: "pcvr" | "quest"; gameVersion: string; modVersion: string; label: string | null; createdAt: string; lastSeenAt: string | null };
+type DailyWheelSpin = { segmentIndex: number; prizeLabel: string; spunAt: number; nextSpinAt: number };
+const dailyWheelSegments = Array.from({ length: 8 }, (_, index) => index);
+function getDailyWheelCountdown(milliseconds: number) {
+  const totalSeconds = Math.max(0, Math.ceil(milliseconds / 1000));
+  return {
+    hours: String(Math.floor(totalSeconds / 3600)).padStart(2, "0"),
+    minutes: String(Math.floor((totalSeconds % 3600) / 60)).padStart(2, "0"),
+    seconds: String(totalSeconds % 60).padStart(2, "0"),
+  };
+}
 type ChatMessage = { id: string; provider: ProviderKey; senderName: string; text: string; receivedAt: string; recordType?: "chat" | "event"; eventKind?: string | null; badges: { moderator: boolean; subscriber: boolean; verified: boolean } };
 type SongRequestItem = { id: string; provider: ProviderKey; requesterName: string; beatsaverKey: string; songName: string | null; status: "queued" | "playing" | "downloaded" | "played" | "rejected" | "failed"; resultCode: string | null; createdAt: string };
 type ProviderState = "connected" | "disconnected" | "degraded" | "error" | "unsupported";
@@ -145,6 +155,13 @@ function App() {
   const [authError, setAuthError] = useState("");
   const [authSuccessMessage, setAuthSuccessMessage] = useState("");
   const [devices, setDevices] = useState<Device[]>([]);
+  const [dailyWheelSpin, setDailyWheelSpin] = useState<DailyWheelSpin | null>(null);
+  const [dailyWheelServerOffset, setDailyWheelServerOffset] = useState(0);
+  const [dailyWheelLoading, setDailyWheelLoading] = useState(true);
+  const [dailyWheelRequesting, setDailyWheelRequesting] = useState(false);
+  const [dailyWheelSpinning, setDailyWheelSpinning] = useState(false);
+  const [dailyWheelRotation, setDailyWheelRotation] = useState(0);
+  const [dailyWheelMessage, setDailyWheelMessage] = useState("");
   const [chatMessages, setChatMessages] = useState<ChatMessage[]>([]);
   const [songRequests, setSongRequests] = useState<SongRequestItem[]>([]);
   const [songQueueLoading, setSongQueueLoading] = useState(true);
@@ -472,6 +489,25 @@ function App() {
     }
   }, []);
 
+  const refreshDailyWheel = useCallback(async () => {
+    setDailyWheelLoading(true);
+    try {
+      const response = await fetch("/api/v1/daily-wheel", { credentials: "include" });
+      if (!response.ok) throw new Error("Could not load your daily wheel status.");
+      const data = await response.json();
+      if (typeof data.serverNow === "number") setDailyWheelServerOffset(data.serverNow - Date.now());
+      const savedSpin = data.spin && typeof data.spin.nextSpinAt === "number" ? data.spin as DailyWheelSpin : null;
+      setDailyWheelSpin(savedSpin);
+      if (savedSpin) {
+        const savedAngle = (360 - savedSpin.segmentIndex * 45 + 360) % 360;
+        setDailyWheelRotation(savedAngle);
+      }
+    } catch {
+      setDailyWheelMessage("Your wheel status could not be loaded. Refresh to try again.");
+    } finally {
+      setDailyWheelLoading(false);
+    }
+  }, []);
   const markUpdatesRead = async () => {
     if (!updates.some(update => !update.isRead)) return;
     try {
@@ -653,8 +689,9 @@ function App() {
     void refreshProviderHealth();
     void refreshProviderConnections();
     void refreshUpdates();
+    void refreshDailyWheel();
     void refreshSongRequests();
-  }, [user?.id, refreshDevices, refreshProviderHealth, refreshProviderConnections, refreshUpdates, refreshSongRequests]);
+  }, [user?.id, refreshDevices, refreshProviderHealth, refreshProviderConnections, refreshUpdates, refreshSongRequests, refreshDailyWheel]);
 
   // Keep YouTube chat and stream events flowing while the Chat module is enabled.
   // Respect the pollingIntervalMillis-derived delay from YouTube and pause while hidden.
@@ -1280,12 +1317,58 @@ function App() {
     flash("Signed out.");
   };
 
+  const dailyWheelRemainingMs = dailyWheelSpin
+    ? Math.max(0, dailyWheelSpin.nextSpinAt - (clockNow + dailyWheelServerOffset))
+    : 0;
+  const dailyWheelCountdown = getDailyWheelCountdown(dailyWheelRemainingMs);
+  const dailyWheelReady = !dailyWheelLoading && (!dailyWheelSpin || dailyWheelRemainingMs <= 0);
+  const spinDailyWheel = async () => {
+    if (!dailyWheelReady || dailyWheelRequesting || dailyWheelSpinning) return;
+    setDailyWheelRequesting(true);
+    setDailyWheelMessage("");
+    try {
+      const response = await fetch("/api/v1/daily-wheel", {
+        method: "POST",
+        credentials: "include",
+        headers: { "content-type": "application/json" },
+        body: "{}",
+      });
+      const data = await response.json().catch(() => ({}));
+      if (typeof data.serverNow === "number") setDailyWheelServerOffset(data.serverNow - Date.now());
+      if (data.spin && typeof data.spin.nextSpinAt === "number") {
+        setDailyWheelSpin(data.spin as DailyWheelSpin);
+      }
+      if (response.status === 429) {
+        setDailyWheelMessage("You have already used today's spin. Your next spin is shown below.");
+        return;
+      }
+      if (!response.ok || !data.spin || typeof data.spin.segmentIndex !== "number") {
+        throw new Error(data.error?.message ?? "The wheel could not spin. Please try again.");
+      }
+
+      const selectedIndex = Math.max(0, Math.min(7, Math.floor(data.spin.segmentIndex)));
+      const targetAngle = (360 - selectedIndex * 45 + 360) % 360;
+      setDailyWheelRotation(current => {
+        const currentAngle = ((current % 360) + 360) % 360;
+        const extraAngle = (targetAngle - currentAngle + 360) % 360;
+        return current + 6 * 360 + extraAngle;
+      });
+      setDailyWheelSpinning(true);
+      setDailyWheelMessage("The wheel landed on a mystery reward. Prize details are coming soon.");
+      window.setTimeout(() => setDailyWheelSpinning(false), 5650);
+    } catch (error) {
+      setDailyWheelMessage(error instanceof Error ? error.message : "The wheel could not spin. Please try again.");
+    } finally {
+      setDailyWheelRequesting(false);
+    }
+  };
   const navItems = [
     { label: "Overview", icon: LayoutDashboard },
     { label: "Modules", icon: WandSparkles },
     { label: "Downloads", icon: Download },
     { label: "Integrations", icon: Link2 },
     { label: "Devices", icon: Gamepad2 },
+    { label: "Wheel", icon: Gift },
     { label: "Settings", icon: SlidersHorizontal },
   ];
 
@@ -1345,6 +1428,7 @@ function App() {
               else if (item.label === "Integrations") document.getElementById("integrations")?.scrollIntoView({ behavior: "smooth", block: "start" });
               else if (item.label === "Modules") document.getElementById("modules")?.scrollIntoView({ behavior: "smooth", block: "start" });
               else if (item.label === "Downloads") document.getElementById("downloads")?.scrollIntoView({ behavior: "smooth", block: "start" });
+              else if (item.label === "Wheel") document.getElementById("daily-wheel")?.scrollIntoView({ behavior: "smooth", block: "start" });
               else window.scrollTo({ top: 0, behavior: "smooth" });
             }}><Icon size={17} /><span>{item.label}</span>{item.label === "Integrations" && <span className="nav-count">4</span>}</button>;
           })}
@@ -1397,6 +1481,60 @@ function App() {
             <MetricCard icon={<Users size={17} />} label="LIVE VIEWERS" value={viewerAggregate?.total == null ? "—" : String(viewerAggregate.total)} detail={viewerAggregate?.total == null ? (healthLoading ? "Checking provider counts" : "No fresh counts available") : viewerAggregate.partial ? "Partial · some providers unavailable" : "Fresh counts across providers"} muted={viewerAggregate?.total == null} />
           </section>
 
+          <section className="section-block daily-wheel-section" id="daily-wheel">
+            <div className="section-heading">
+              <div>
+                <div className="section-overline">A LITTLE DAILY LUCK</div>
+                <h3>Daily Lucky Wheel</h3>
+                <p>One spin every 24 hours. Your spin and next unlock are saved to your account.</p>
+              </div>
+              <span className="settings-badge">DAILY REWARD</span>
+            </div>
+            <div className="daily-wheel-card">
+              <div className="daily-wheel-layout">
+                <div className="daily-wheel-visual">
+                  <div className="daily-wheel-pointer" aria-hidden="true" />
+                  <div
+                    className={"daily-wheel-disc" + (dailyWheelSpinning ? " is-spinning" : "")}
+                    style={{ transform: "rotate(" + dailyWheelRotation + "deg)" }}
+                    role="img"
+                    aria-label="Eight segment mystery reward wheel"
+                  >
+                    {dailyWheelSegments.map(index => {
+                      const angle = index * 45;
+                      return <span key={index} className="daily-wheel-question" style={{ transform: "translate(-50%, -50%) rotate(" + angle + "deg) translateY(-108px) rotate(" + (-angle) + "deg)" }}>?</span>;
+                    })}
+                    <div className="daily-wheel-hub"><Gift size={26} /><small>RP</small></div>
+                  </div>
+                </div>
+                <div className="daily-wheel-info">
+                  <div className="daily-wheel-kicker"><Sparkles size={15} /> YOUR DAILY CHANCE</div>
+                  <h4>{dailyWheelSpin ? "Your spin is saved" : "Take your daily spin"}</h4>
+                  <p className="daily-wheel-description">Give the wheel a spin and see where it lands. Reward details are being prepared and will be added here later.</p>
+                  <div className="daily-wheel-countdown">
+                    <div className="daily-wheel-countdown-label">
+                      <span>{dailyWheelLoading ? "CHECKING YOUR SPIN" : dailyWheelRemainingMs > 0 ? "NEXT SPIN IN" : "YOUR WHEEL IS READY"}</span>
+                      <small>{dailyWheelRemainingMs > 0 ? "Unlocks 24 hours after your last spin" : "A new daily spin is available"}</small>
+                    </div>
+                    <div className="daily-wheel-time" aria-live="off" aria-label={dailyWheelRemainingMs > 0 ? dailyWheelCountdown.hours + " hours " + dailyWheelCountdown.minutes + " minutes " + dailyWheelCountdown.seconds + " seconds" : "Ready to spin"}>
+                      <div><b>{dailyWheelCountdown.hours}</b><span>HOURS</span></div>
+                      <i>:</i>
+                      <div><b>{dailyWheelCountdown.minutes}</b><span>MINUTES</span></div>
+                      <i>:</i>
+                      <div><b>{dailyWheelCountdown.seconds}</b><span>SECONDS</span></div>
+                    </div>
+                  </div>
+                  <button className="daily-wheel-spin-button" onClick={() => void spinDailyWheel()} disabled={!dailyWheelReady || dailyWheelRequesting || dailyWheelSpinning}>
+                    {dailyWheelLoading ? "Loading wheel..." : dailyWheelRequesting ? "Preparing your spin..." : dailyWheelSpinning ? "Spinning..." : dailyWheelRemainingMs > 0 ? "Come back when it unlocks" : "Spin today's wheel"}
+                    {!dailyWheelLoading && !dailyWheelRequesting && !dailyWheelSpinning && dailyWheelRemainingMs <= 0 && <Sparkles size={17} />}
+                  </button>
+                  {dailyWheelMessage && <p className="daily-wheel-message" role="status">{dailyWheelMessage}</p>}
+                  {dailyWheelSpin && <p className="daily-wheel-last-spin">Last result: <b>{dailyWheelSpin.prizeLabel}</b></p>}
+                  <p className="daily-wheel-preview-note">Wheel preview: prize details and redemption will be added in a future update.</p>
+                </div>
+              </div>
+            </div>
+          </section>
           <section className="section-block" id="modules" data-tour-target="modules">
             <div className="section-heading"><div><div className="section-overline">YOUR TOOLKIT</div><h3>Modules <span className="subtle-count">02</span></h3><p>Small tools. Big stream energy.</p></div><button className="text-button" onClick={() => setActiveTab("Modules")}>Manage modules <ArrowUpRight size={15} /></button></div>
             <div className="module-grid">

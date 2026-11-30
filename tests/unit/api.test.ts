@@ -773,3 +773,16 @@ test("browser BSR queue routes fail closed when account authentication is not co
   assert.equal(update.status, 503);
   assert.equal((await update.json()).error.code, "auth_not_configured");
 });
+test("daily wheel state and spin routes require an authenticated account", async () => {
+  const listing = await call("/api/v1/daily-wheel");
+  assert.equal(listing.status, 503);
+  assert.equal((await listing.json()).error.code, "auth_not_configured");
+
+  const spin = await call("/api/v1/daily-wheel", {
+    method: "POST",
+    headers: { origin: "https://riftpulse.test", "content-type": "application/json" },
+    body: "{}",
+  });
+  assert.equal(spin.status, 503);
+  assert.equal((await spin.json()).error.code, "auth_not_configured");
+});

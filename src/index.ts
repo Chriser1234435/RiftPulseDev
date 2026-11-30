@@ -517,6 +517,61 @@ export default {
       return Response.json({ completed: (body as Record<string, boolean>).completed, updatedAt: now }, { headers: JSON_HEADERS });
     }
 
+    if (url.pathname === "/api/v1/daily-wheel" && (request.method === "GET" || request.method === "POST")) {
+      const authContext = await getAuthContext(request, env);
+      if (!authContext.ok) return jsonError(authContext.status, authContext.code, authContext.message, requestId);
+      if (!env.DB) return jsonError(503, "database_unavailable", "Daily wheel storage is unavailable.", requestId);
+
+      const readSpin = () => env.DB!.prepare(
+        "SELECT segment_index AS segmentIndex, prize_label AS prizeLabel, spun_at_ms AS spunAt, next_spin_at_ms AS nextSpinAt FROM daily_wheel_spins WHERE account_id = ? LIMIT 1",
+      ).bind(authContext.userId).first<{
+        segmentIndex: number; prizeLabel: string; spunAt: number; nextSpinAt: number;
+      }>();
+
+      if (request.method === "GET") {
+        const spin = await readSpin();
+        if (!spin) return Response.json({ spin: null, canSpin: true, serverNow: Date.now() }, { headers: JSON_HEADERS });
+        return Response.json({
+          spin,
+          canSpin: spin.nextSpinAt <= Date.now(),
+          serverNow: Date.now(),
+        }, { headers: JSON_HEADERS });
+      }
+
+      if (!isTrustedMutationOrigin(request, env)) {
+        return jsonError(403, "untrusted_origin", "This origin is not allowed to spin the daily wheel.", requestId);
+      }
+
+      const spunAt = Date.now();
+      const nextSpinAt = spunAt + 24 * 60 * 60 * 1000;
+      // One byte gives eight equally likely sectors. The account-keyed UPSERT
+      // is the single atomic gate, so parallel requests cannot claim twice.
+      const randomByte = crypto.getRandomValues(new Uint8Array(1))[0];
+      const segmentIndex = randomByte % 8;
+      const spin = await env.DB.prepare(
+        "INSERT INTO daily_wheel_spins (account_id, segment_index, prize_key, prize_label, spun_at_ms, next_spin_at_ms) VALUES (?, ?, 'mystery_preview', 'Mystery reward', ?, ?) ON CONFLICT(account_id) DO UPDATE SET segment_index = excluded.segment_index, prize_key = excluded.prize_key, prize_label = excluded.prize_label, spun_at_ms = excluded.spun_at_ms, next_spin_at_ms = excluded.next_spin_at_ms WHERE daily_wheel_spins.next_spin_at_ms <= excluded.spun_at_ms RETURNING segment_index AS segmentIndex, prize_label AS prizeLabel, spun_at_ms AS spunAt, next_spin_at_ms AS nextSpinAt",
+      ).bind(authContext.userId, segmentIndex, spunAt, nextSpinAt).first<{
+        segmentIndex: number; prizeLabel: string; spunAt: number; nextSpinAt: number;
+      }>();
+
+      if (!spin) {
+        const current = await readSpin();
+        if (!current) return jsonError(503, "daily_wheel_store_unavailable", "Could not save your daily spin.", requestId);
+        return Response.json({
+          canSpin: false,
+          spin: current,
+          message: "Your daily spin has already been used.",
+          serverNow: Date.now(),
+        }, { status: 429, headers: JSON_HEADERS });
+      }
+
+      return Response.json({
+        canSpin: false,
+        spin,
+        message: "Mystery reward selected. Reward details are coming soon.",
+        serverNow: Date.now(),
+      }, { status: 201, headers: JSON_HEADERS });
+    }
     if (url.pathname === "/api/v1/updates" && request.method === "GET") {
       const authContext = await getAuthContext(request, env);
       if (!authContext.ok) return jsonError(authContext.status, authContext.code, authContext.message, requestId);
