@@ -1,7 +1,7 @@
 param([switch]$SkipBuild)
 $ErrorActionPreference = 'Stop'
 $root = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
-$version = '0.4.3'
+$version = '0.4.4'
 $project = Join-Path $root 'mods\pcvr\RiftPulse.Pcvr.csproj'
 $manifestPath = Join-Path $root 'mods\pcvr\manifest.json'
 $built = Join-Path $root 'mods\pcvr\bin\Release\net472\RiftPulse.Pcvr.dll'
@@ -32,6 +32,16 @@ if ($SkipBuild) {
 
 $manifest = Get-Content $manifestPath -Raw | ConvertFrom-Json
 if ($manifest.version -ne $version) { throw "Manifest version $($manifest.version) does not match $version." }
+
+# Reject malformed XML before packaging any embedded BSML. In particular, a raw
+# ampersand in visible text (for example "AUDIO & EVENTS") breaks EntityName parsing.
+foreach ($viewFile in Get-ChildItem (Join-Path $root 'mods\pcvr') -File -Filter '*.bsml') {
+    try {
+        [xml](Get-Content $viewFile.FullName -Raw) | Out-Null
+    } catch {
+        throw "Invalid BSML XML in $($viewFile.Name): $($_.Exception.Message)"
+    }
+}
 
 # Validate the current multi-view BSML surface against its controller.
 $bsmlPath = Join-Path $root 'mods\pcvr\pairing.bsml'

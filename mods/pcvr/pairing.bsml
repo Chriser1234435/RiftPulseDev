@@ -30,7 +30,7 @@
           <button id="bsrToggleButton" text="CONFIGURE" on-click="open-bsr-settings"/>
         </vertical>
         <vertical id="audioModuleCard" bg="round-rect-panel" child-expand-height="false" spacing="2" pad-left="2" pad-right="2" pad-top="3" pad-bottom="3">
-          <text text="03  /  AUDIO & EVENTS" font-size="3.0" align="Center"/>
+          <text text="03  /  AUDIO &amp; EVENTS" font-size="3.0" align="Center"/>
           <text text="Read live chat aloud and play sounds for stream events." font-size="2.1" align="Center"/>
           <text text="TEXT-TO-SPEECH  /  SOUND ALERTS" font-size="1.8" align="Center"/>
           <button id="audioOpenButton" text="CONFIGURE" on-click="open-audio-settings"/>
