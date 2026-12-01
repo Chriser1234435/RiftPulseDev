@@ -20,7 +20,7 @@ namespace RiftPulse.Pcvr
     {
         private const string ApiBase = "https://app.riftpulse.me/api/v1";
         private const string GameVersion = "1.40.8_7379";
-        private const string ModVersion = "0.4.1";
+        private const string ModVersion = "0.4.2";
         private static readonly HttpClient Http = new HttpClient { Timeout = TimeSpan.FromSeconds(12) };
         private bool _connecting;
 
@@ -180,18 +180,19 @@ namespace RiftPulse.Pcvr
             if (_mainTitleText != null)
                 _mainTitleText.text = AccountPlanStatus.IndexOf("PREMIUM", StringComparison.OrdinalIgnoreCase) >= 0
                     ? "RIFTPULSE  /  PREMIUM" : "RIFTPULSE";
-            if (_audioOpenButtonText != null) _audioOpenButtonText.text = "TTS / SOUND ALERTS";
-            if (_chatToggleButtonText != null) _chatToggleButtonText.text = "CHAT";
-            if (_bsrToggleButtonText != null) _bsrToggleButtonText.text = "SONG REQUEST";
+            if (_audioOpenButtonText != null) _audioOpenButtonText.text = "CONFIGURE";
+            if (_chatToggleButtonText != null) _chatToggleButtonText.text = "CONFIGURE";
+            if (_bsrToggleButtonText != null) _bsrToggleButtonText.text = "CONFIGURE";
             var visibleStatus = string.IsNullOrWhiteSpace(ModulePreviewStatus)
                 ? StatusText : ModulePreviewStatus;
             if (_statusText != null) _statusText.text = CompactStatus(visibleStatus, 38);
             if (_accountPlanStatusText != null) _accountPlanStatusText.text = AccountPlanStatus;
-            if (_chatToggleButtonText != null) _chatToggleButtonText.text = "CHAT";
-            if (_bsrToggleButtonText != null) _bsrToggleButtonText.text = "SONG REQUEST";
-            if (_chatToggleButton != null) _chatToggleButton.interactable = _hasPairedThisSession && _chatPreviewEnabled;
-            if (_bsrToggleButton != null) _bsrToggleButton.interactable = _hasPairedThisSession && _bsrPreviewEnabled;
-            if (_audioOpenButton != null) _audioOpenButton.interactable = _hasPairedThisSession && _audioPreviewEnabled;
+            if (_chatToggleButtonText != null) _chatToggleButtonText.text = "CONFIGURE";
+            if (_bsrToggleButtonText != null) _bsrToggleButtonText.text = "CONFIGURE";
+            if (_audioOpenButtonText != null) _audioOpenButtonText.text = "CONFIGURE";
+            if (_chatToggleButton != null) _chatToggleButton.interactable = _hasPairedThisSession;
+            if (_bsrToggleButton != null) _bsrToggleButton.interactable = _hasPairedThisSession;
+            if (_audioOpenButton != null) _audioOpenButton.interactable = _hasPairedThisSession;
             if (_connectButton != null) _connectButton.interactable = !_connecting;
         }
 

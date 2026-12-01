@@ -126,6 +126,9 @@ static UnityEngine::UI::Button* checkButton = nullptr;
 static UnityEngine::UI::Button* chatButton = nullptr;
 static UnityEngine::UI::Button* bsrButton = nullptr;
 static UnityEngine::UI::Button* audioButton = nullptr;
+static HMUI::CurvedTextMeshPro* chatCardStatusLabel = nullptr;
+static HMUI::CurvedTextMeshPro* bsrCardStatusLabel = nullptr;
+static HMUI::CurvedTextMeshPro* audioCardStatusLabel = nullptr;
 static UnityEngine::UI::Button* premiumRefreshButton = nullptr;
 static UnityEngine::UI::Button* chatSettingsSwitchButton = nullptr;
 static UnityEngine::UI::Button* bsrSettingsSwitchButton = nullptr;
@@ -942,20 +945,26 @@ static void TintQuestModuleButton(UnityEngine::UI::Button* button, bool enabled)
 }
 static void RefreshModuleButtons() {
   if (chatButton) {
-    BSML::Lite::SetButtonText(chatButton, "CHAT");
-    chatButton->set_interactable(chatEnabled && isPaired);
+    BSML::Lite::SetButtonText(chatButton, "CONFIGURE");
+    chatButton->set_interactable(isPaired);
     TintQuestModuleButton(chatButton, chatEnabled && isPaired);
   }
   if (bsrButton) {
-    BSML::Lite::SetButtonText(bsrButton, "SONG REQUEST");
-    bsrButton->set_interactable(bsrEnabled && isPaired);
+    BSML::Lite::SetButtonText(bsrButton, "CONFIGURE");
+    bsrButton->set_interactable(isPaired);
     TintQuestModuleButton(bsrButton, bsrEnabled && isPaired);
   }
   if (audioButton) {
-    BSML::Lite::SetButtonText(audioButton, "TTS / SOUND ALERTS");
-    audioButton->set_interactable(audioEnabled && isPaired);
+    BSML::Lite::SetButtonText(audioButton, "CONFIGURE");
+    audioButton->set_interactable(isPaired);
     TintQuestModuleButton(audioButton, audioEnabled && isPaired);
   }
+  if (chatCardStatusLabel)
+    chatCardStatusLabel->set_text(StringW(chatEnabled ? "ACTIVE" : "DISABLED"));
+  if (bsrCardStatusLabel)
+    bsrCardStatusLabel->set_text(StringW(bsrEnabled ? "ACTIVE" : "DISABLED"));
+  if (audioCardStatusLabel)
+    audioCardStatusLabel->set_text(StringW(audioEnabled ? "ACTIVE" : "DISABLED"));
 }
 static void LoadModuleSettings() {
   RecoverStaleHttpRequest();

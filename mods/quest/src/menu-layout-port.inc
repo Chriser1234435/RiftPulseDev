@@ -178,6 +178,9 @@ static void BuildRiftPulseMenuQuestLayout(UnityEngine::Transform* root) {
   const auto redButton = UnityEngine::Color(0.94f, 0.30f, 0.36f, 0.98f);
   const auto blueButton = UnityEngine::Color(0.22f, 0.48f, 0.92f, 0.98f);
   const auto neutralButton = UnityEngine::Color(0.35f, 0.39f, 0.47f, 0.98f);
+  chatCardStatusLabel = nullptr;
+  bsrCardStatusLabel = nullptr;
+  audioCardStatusLabel = nullptr;
 
   auto* page = CreateQuestVerticalLayout(
       root, "RiftPulse Main Menu", 86.0f, 58.0f,
@@ -218,7 +221,8 @@ static void BuildRiftPulseMenuQuestLayout(UnityEngine::Transform* root) {
     checkButton = nullptr;
   }
 
-  // One large black translucent card contains every module shortcut.
+  // Keep account linking in its own rail; give each live module a distinct,
+  // equally sized card with a short purpose statement and a direct settings action.
   auto* mainCard = CreateQuestVerticalLayout(
       body, "RiftPulse Module Hub", 64.0f, 53.0f,
       1.0f, blackGlass, true, 2);
@@ -241,23 +245,55 @@ static void BuildRiftPulseMenuQuestLayout(UnityEngine::Transform* root) {
       }
       if (settingsColumn) {
         CreateQuestLayoutButton(
-            settingsColumn, "⚙", 8.6f, 5.0f,
+            settingsColumn, "SETTINGS", 9.0f, 5.0f,
             []() { ShowModuleSettingsModal(); }, neutralButton);
       }
     }
     CreateQuestLayoutText(
-        mainCard, "------------------------------------------------",
-        1.7f, 60.0f, 1.6f, TMPro::TextAlignmentOptions::Center);
+        mainCard, "MODULES  /  SELECT A CARD TO CONFIGURE",
+        1.8f, 60.0f, 2.0f, TMPro::TextAlignmentOptions::Center);
 
-    chatButton = CreateQuestLayoutButton(
-        mainCard, "CHAT", 50.0f, 6.0f,
-        []() { ShowChatPanelSettingsModal(); }, redButton);
-    bsrButton = CreateQuestLayoutButton(
-        mainCard, "SONG REQUEST", 50.0f, 6.0f,
-        []() { ShowBsrSettingsModal(); }, redButton);
-    audioButton = CreateQuestLayoutButton(
-        mainCard, "TTS / SOUND ALERTS", 50.0f, 6.0f,
-        []() { ShowAudioSettingsModal(); }, redButton);
+    auto* cardsRow = CreateQuestHorizontalLayout(
+        mainCard, "RiftPulse Three Module Cards", 61.0f, 39.0f,
+        0.8f, clear, false, 0);
+    if (cardsRow) {
+      auto createModuleCard = [&](const std::string& cardName,
+          const std::string& title, const std::string& description,
+          bool enabled, HMUI::CurvedTextMeshPro*& statusLabel,
+          UnityEngine::UI::Button*& actionButton,
+          std::function<void()> onConfigure) {
+        auto* card = CreateQuestVerticalLayout(
+            cardsRow, cardName, 19.5f, 37.0f, 0.8f,
+            blackGlass, true, 1);
+        if (!card) return;
+        CreateQuestLayoutText(card, StringW(title), 2.35f, 17.5f, 4.5f,
+            TMPro::TextAlignmentOptions::Center);
+        CreateQuestLayoutText(card, StringW(description), 1.85f, 17.4f, 13.0f,
+            TMPro::TextAlignmentOptions::Center);
+        statusLabel = CreateQuestLayoutText(
+            card, enabled ? StringW("ACTIVE") : StringW("DISABLED"),
+            1.8f, 17.4f, 3.0f, TMPro::TextAlignmentOptions::Center);
+        actionButton = CreateQuestLayoutButton(
+            card, "CONFIGURE", 17.2f, 4.8f,
+            onConfigure, redButton);
+      };
+
+      createModuleCard(
+          "RiftPulse Live Chat Card", "LIVE CHAT",
+          "Combined chat, platform events, viewer count, and a movable display.",
+          chatEnabled, chatCardStatusLabel, chatButton,
+          []() { ShowChatPanelSettingsModal(); });
+      createModuleCard(
+          "RiftPulse Song Requests Card", "SONG REQUESTS",
+          "Custom chat command, viewer queue, map details, and downloads.",
+          bsrEnabled, bsrCardStatusLabel, bsrButton,
+          []() { ShowBsrSettingsModal(); });
+      createModuleCard(
+          "RiftPulse Audio Card", "AUDIO & EVENTS",
+          "Text-to-speech and sound alerts for live-stream events.",
+          audioEnabled, audioCardStatusLabel, audioButton,
+          []() { ShowAudioSettingsModal(); });
+    }
   }
 
   modulePreviewStatusLabel = nullptr;

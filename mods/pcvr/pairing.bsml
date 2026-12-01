@@ -10,16 +10,32 @@
       <button id="premiumRefreshButton" text="REFRESH" on-click="refresh-premium"/>
       <button id="connectButton" text="GENERATE PAIRING CODE" on-click="connect-click"/>
     </vertical>
-    <vertical id="moduleHub" bg="round-rect-panel" child-expand-height="false" spacing="2" pad-left="5" pad-right="5" pad-top="3" pad-bottom="3">
+    <vertical id="moduleHub" bg="round-rect-panel" child-expand-height="false" spacing="2" pad-left="4" pad-right="4" pad-top="3" pad-bottom="3">
       <horizontal child-expand-height="false" spacing="2">
-        <text id="mainTitleText" text="RIFTPULSE" font-size="6.6" align="Left"/>
-        <button id="settingsButton" text="⚙" on-click="open-module-settings"/>
+        <text id="mainTitleText" text="RIFTPULSE" font-size="6.0" align="Left"/>
+        <button id="settingsButton" text="SETTINGS" on-click="open-module-settings"/>
       </horizontal>
-      <text text="--------------------------------------------------------------" font-size="2.1" align="Center"/>
-      <button id="chatToggleButton" text="CHAT" on-click="open-chat-settings"/>
-      <button id="bsrToggleButton" text="SONG REQUEST" on-click="open-bsr-settings"/>
-      <button id="audioOpenButton" text="TTS / SOUND ALERTS" on-click="open-audio-settings"/>
-
+      <text text="YOUR STREAM. THREE CONTROL CARDS." font-size="2.2" align="Center"/>
+      <horizontal child-expand-height="false" spacing="2">
+        <vertical id="chatModuleCard" bg="round-rect-panel" child-expand-height="false" spacing="2" pad-left="2" pad-right="2" pad-top="3" pad-bottom="3">
+          <text text="01  /  LIVE CHAT" font-size="3.0" align="Center"/>
+          <text text="Combined Twitch, TikTok, and YouTube messages, events, and viewer count." font-size="2.1" align="Center"/>
+          <text text="CHAT DISPLAY  /  COLORS  /  FILTERS" font-size="1.8" align="Center"/>
+          <button id="chatToggleButton" text="CONFIGURE" on-click="open-chat-settings"/>
+        </vertical>
+        <vertical id="bsrModuleCard" bg="round-rect-panel" child-expand-height="false" spacing="2" pad-left="2" pad-right="2" pad-top="3" pad-bottom="3">
+          <text text="02  /  SONG REQUESTS" font-size="3.0" align="Center"/>
+          <text text="Custom viewer command, request queue, song details, and downloads." font-size="2.1" align="Center"/>
+          <text text="COMMAND  /  QUEUE  /  DOWNLOADS" font-size="1.8" align="Center"/>
+          <button id="bsrToggleButton" text="CONFIGURE" on-click="open-bsr-settings"/>
+        </vertical>
+        <vertical id="audioModuleCard" bg="round-rect-panel" child-expand-height="false" spacing="2" pad-left="2" pad-right="2" pad-top="3" pad-bottom="3">
+          <text text="03  /  AUDIO & EVENTS" font-size="3.0" align="Center"/>
+          <text text="Read live chat aloud and play sounds for stream events." font-size="2.1" align="Center"/>
+          <text text="TEXT-TO-SPEECH  /  SOUND ALERTS" font-size="1.8" align="Center"/>
+          <button id="audioOpenButton" text="CONFIGURE" on-click="open-audio-settings"/>
+        </vertical>
+      </horizontal>
     </vertical>
   </horizontal>
 </bg>
