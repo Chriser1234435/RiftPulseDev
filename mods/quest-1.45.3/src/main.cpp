@@ -37,6 +37,9 @@
 #include "TMPro/TMP_Text.hpp"
 #include "TMPro/FontStyles.hpp"
 #include "TMPro/TMP_FontAsset.hpp"
+#include "TMPro/TMP_TextInfo.hpp"
+#include "TMPro/TMP_CharacterInfo.hpp"
+#include "TMPro/TMP_LineInfo.hpp"
 #include "provider-icons-data.inc.hpp"
 #include <regex>
 #include <vector>
@@ -112,7 +115,7 @@ using RequestCompletion = std::function<void(int64_t, const std::string&)>;
 static modloader::ModInfo modInfo{MOD_ID, VERSION, 0};
 static constexpr const char* API_BASE = "https://app.riftpulse.me/api/v1";
 static constexpr const char* GAME_VERSION = "1.45.3_30054";
-static constexpr const char* MOD_VERSION = "0.4.5";
+static constexpr const char* MOD_VERSION = "0.4.6";
 
 static HMUI::CurvedTextMeshPro* heading = nullptr;
 static HMUI::CurvedTextMeshPro* instructions = nullptr;
@@ -2303,6 +2306,32 @@ static UnityEngine::Sprite* GetWorldChatProviderSprite(const std::string& provid
   return *cached;
 }
 
+static int32_t WorldChatUtf16Length(const std::string& value) {
+  int32_t length = 0;
+  for (size_t index = 0; index < value.size();) {
+    const auto lead = static_cast<unsigned char>(value[index]);
+    size_t byteCount = 1;
+    int32_t utf16Units = 1;
+    if ((lead & 0xF8u) == 0xF0u) {
+      byteCount = 4;
+      utf16Units = 2;
+    } else if ((lead & 0xF0u) == 0xE0u) {
+      byteCount = 3;
+    } else if ((lead & 0xE0u) == 0xC0u) {
+      byteCount = 2;
+    }
+    length += utf16Units;
+    index += std::min(byteCount, value.size() - index);
+  }
+  return length;
+}
+
+struct WorldChatMessageIconRange {
+  std::string provider;
+  int32_t startCharacter;
+  int32_t endCharacter;
+};
+
 static void ClearWorldChatMessageProviderIcons() {
   for (auto* image : worldChatMessageProviderIcons)
     if (image) UnityEngine::Object::Destroy(image->get_gameObject());
@@ -3056,6 +3085,7 @@ static void RenderWorldChatFeed(const std::string& response) {
   }
 
   std::string output;
+  std::vector<WorldChatMessageIconRange> messageIconRanges;
 
   ClearWorldChatMessageProviderIcons();
   const auto messagesStart = response.find("\"messages\"");
@@ -3113,21 +3143,44 @@ static void RenderWorldChatFeed(const std::string& response) {
       chatEntries.erase(chatEntries.begin());
     }
     // Keep chronological order so the newest message remains at the bottom.
-    for (const auto& entry : chatEntries) output += entry.text;
+    int32_t sourceCharacterOffset = 0;
+    for (const auto& entry : chatEntries) {
+      const int32_t startCharacter = sourceCharacterOffset;
+      sourceCharacterOffset += WorldChatUtf16Length(entry.text);
+      messageIconRanges.push_back({entry.provider, startCharacter, sourceCharacterOffset});
+      output += entry.text;
+    }
     if (chatEntries.empty()) {
       output += "No messages yet. Your chat will appear here.\n";
-    } else if (worldChatPanel) {
-      const float bottomY = -worldChatSettings.padding - innerHeight * 0.5f;
-      auto* root = worldChatPanel->get_rectTransform();
-      linesBelow = 0;
-      for (const auto& entry : chatEntries) {
-        const float iconY = bottomY + (static_cast<float>(linesBelow + entry.lines) - 0.5f) * lineHeight;
-        CreateWorldChatMessageProviderIcon(root, entry.provider, iconY);
-        linesBelow += entry.lines;
-      }
     }
   }
   SetWorldChatText(output);
+
+  // Measure the completed feed before positioning logos. TMP supplies the exact
+  // source-character-to-line mapping and the rendered line bounds.
+  if (worldChatText && worldChatPanel && !messageIconRanges.empty()) {
+    worldChatText->ForceMeshUpdate(true, false);
+    auto* textInfo = worldChatText->get_textInfo();
+    auto* feedRect = worldChatText->GetComponent<UnityEngine::RectTransform*>();
+    auto* root = worldChatPanel->get_rectTransform();
+    if (textInfo && feedRect && root && textInfo->characterCount > 0 && textInfo->lineCount > 0) {
+      const float feedOffsetY = feedRect->get_anchoredPosition().y;
+      for (const auto& range : messageIconRanges) {
+        int32_t lineIndex = -1;
+        for (int32_t characterIndex = 0; characterIndex < textInfo->characterCount; ++characterIndex) {
+          const auto character = textInfo->characterInfo[characterIndex];
+          if (character.index < range.startCharacter) continue;
+          if (character.index >= range.endCharacter) break;
+          lineIndex = character.lineNumber;
+          break;
+        }
+        if (lineIndex < 0 || lineIndex >= textInfo->lineCount) continue;
+        const auto line = textInfo->lineInfo[lineIndex];
+        const float iconCenterY = feedOffsetY + (line.ascender + line.descender) * 0.5f;
+        CreateWorldChatMessageProviderIcon(root, range.provider, iconCenterY);
+      }
+    }
+  }
 }
 
 #include "audio-runtime.inc"

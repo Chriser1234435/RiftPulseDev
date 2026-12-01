@@ -1317,6 +1317,7 @@ namespace RiftPulse.Pcvr
             if (_headerText != null) _headerText.text = "RiftPulse";
 
             var output = new StringBuilder();
+            var messageIconRows = new List<Tuple<string, int, int>>();
 
             var messagesStart = json.IndexOf("\"messages\"", StringComparison.Ordinal);
             var arrayStart = messagesStart < 0 ? -1 : json.IndexOf('[', messagesStart);
@@ -1380,25 +1381,17 @@ namespace RiftPulse.Pcvr
                 if (firstVisible > 0) chatEntries.RemoveRange(0, firstVisible);
                 // Bottom-anchored feed: keep chronological order so newest entries sit at the bottom.
                 // Capacity trimming above removes the oldest messages from the top.
+                var sourceCharacterOffset = 0;
                 foreach (var entry in chatEntries)
+                {
+                    var start = sourceCharacterOffset;
+                    sourceCharacterOffset += entry.Item3.Length;
+                    messageIconRows.Add(Tuple.Create(entry.Item2, start, sourceCharacterOffset));
                     output.Append(entry.Item3);
+                }
                 if (chatEntries.Count == 0)
                 {
                     output.AppendLine("Waiting for live messages...");
-                }
-                else if (_panel != null)
-                {
-                    var feedRect = _text.GetComponent<RectTransform>();
-                    var bottomY = feedRect.anchoredPosition.y - feedRect.sizeDelta.y * 0.5f;
-                    var lineHeight = Mathf.Max(1.25f, RiftPulseChatPanelPreferences.TextSize * 1.2f);
-                    var linesBelow = 0;
-                    var root = _panel.GetComponent<RectTransform>();
-                    foreach (var entry in chatEntries)
-                    {
-                        var iconY = bottomY + (linesBelow + entry.Item4 - 0.5f) * lineHeight;
-                        CreateMessageLogo(root, entry.Item2, iconY);
-                        linesBelow += entry.Item4;
-                    }
                 }
             }
             else
@@ -1407,6 +1400,37 @@ namespace RiftPulse.Pcvr
             }
 
             _text.text = output.ToString();
+
+            // Place each provider mark from TextMeshPro's measured line metrics.
+            // This keeps logos centered against the rendered sender line across fonts,
+            // wrapping, custom text sizes, and the different Beat Saber UI scales.
+            if (_panel != null && messageIconRows.Count > 0)
+            {
+                _text.ForceMeshUpdate(true, false);
+                var textInfo = _text.textInfo;
+                var feedRect = _text.GetComponent<RectTransform>();
+                var root = _panel.GetComponent<RectTransform>();
+                if (textInfo != null && feedRect != null && root != null)
+                {
+                    foreach (var row in messageIconRows)
+                    {
+                        var lineIndex = -1;
+                        for (var characterIndex = 0; characterIndex < textInfo.characterCount; characterIndex++)
+                        {
+                            var character = textInfo.characterInfo[characterIndex];
+                            if (character.index < row.Item2) continue;
+                            if (character.index >= row.Item3) break;
+                            lineIndex = character.lineNumber;
+                            break;
+                        }
+
+                        if (lineIndex < 0 || lineIndex >= textInfo.lineCount) continue;
+                        var line = textInfo.lineInfo[lineIndex];
+                        var iconCenterY = feedRect.anchoredPosition.y + (line.ascender + line.descender) * 0.5f;
+                        CreateMessageLogo(root, row.Item1, iconCenterY);
+                    }
+                }
+            }
         }
 
         private static string ReadString(string json, string key)
