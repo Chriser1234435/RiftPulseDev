@@ -41,10 +41,10 @@ declare global {
 const comparison = [
   { feature: "Chat + BSR Song Request", free: "Included", premium: "Included", kind: "both" },
   { feature: "One RiftPulse account across PCVR + Quest", free: true, premium: true, kind: "both" },
-  { feature: "Shared TTS profile", free: true, premium: true, kind: "both" },
+  { feature: "Shared TTS settings and voice selection", free: true, premium: true, kind: "both" },
   { feature: "Twitch / YouTube / TikTok-specific audio profiles", free: false, premium: true, kind: "premium" },
   { feature: "Custom event sound assignments", free: "3 mappings", premium: "All 11 events", kind: "premium" },
-  { feature: "TTS message length", free: "120 characters", premium: "Up to 240 characters", kind: "premium" },
+  { feature: "TTS message length limit", free: "120 characters", premium: "Up to 240 characters", kind: "premium" },
   { feature: "TTS speech-rate and pitch range", free: "Basic range", premium: "Expanded range", kind: "premium" },
   { feature: "TTS cooldown", free: "2.5 seconds minimum", premium: "0.5 seconds minimum", kind: "premium" },
   { feature: "Blocked-word list", free: "10 words", premium: "100 words", kind: "premium" },
@@ -62,7 +62,7 @@ function fmtDate(value: string) {
   });
 }
 
-export default function PricingPage() {
+export default function PricingPage({ onPlanChange }: { onPlanChange?: (tier: "free" | "premium") => void }) {
   const [catalog, setCatalog] = useState<Catalog | null>(null);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState<"premium_monthly" | "tts_24h" | "portal" | null>(null);
@@ -81,6 +81,7 @@ export default function PricingPage() {
       const result = await response.json().catch(() => ({}));
       if (!response.ok) throw new Error(result?.error?.message || "Could not load RiftPulse pricing.");
       setCatalog(result as Catalog);
+      onPlanChange?.(result.tier === "premium" ? "premium" : "free");
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "Could not load RiftPulse pricing.");
     } finally {
@@ -188,7 +189,7 @@ export default function PricingPage() {
       <header className="pricing-hero">
         <div className="pricing-overline"><Sparkles size={14} /> RIFTPULSE PLANS</div>
         <h1>Make more of your <span>stream.</span></h1>
-        <p>Start free, unlock the full audio toolkit with Premium, or grab a 24-hour TTS pass for a special stream. Your access follows your RiftPulse account on every paired device.</p>
+        <p>Start free, configure your shared TTS settings right away, and choose Premium or a 24-hour pass only when you need higher limits or expanded audio features. Your access follows your RiftPulse account on every paired device.</p>
         <div className="pricing-trust-points">
           <span><ShieldCheck size={15} /> Account-wide access</span>
           <span><CreditCard size={15} /> Secure hosted checkout</span>
@@ -233,10 +234,10 @@ export default function PricingPage() {
           <ul className="pricing-benefits">
             <li><Check size={16} /> Chat + BSR Song Request</li>
             <li><Check size={16} /> One account for PCVR and Quest</li>
-            <li><Check size={16} /> Shared TTS profile</li>
             <li><Check size={16} /> 3 custom event sound mappings</li>
             <li><Check size={16} /> 5 sounds · 20 MB storage</li>
-            <li><Check size={16} /> Basic TTS limits and controls</li>
+            <li><Check size={16} /> All shared TTS settings and voice selection</li>
+            <li><Check size={16} /> Free TTS limits: 120 characters, basic rate range, 2.5-second cooldown, and 10 blocked words</li>
           </ul>
           <button className="pricing-free-button" disabled>Included with every account</button>
         </article>
@@ -257,7 +258,7 @@ export default function PricingPage() {
             <li><Check size={16} /> Everything in Free</li>
             <li><Check size={16} /> Separate Twitch, YouTube + TikTok profiles</li>
             <li><Check size={16} /> Custom sounds for all 11 supported events</li>
-            <li><Check size={16} /> Expanded TTS controls and limits</li>
+            <li><Check size={16} /> Higher TTS limits: up to 240 characters, expanded rate range, 0.5-second cooldown, and 100 blocked words</li>
             <li><Check size={16} /> 25 sounds · 250 MB storage</li>
             <li><Check size={16} /> 10 MB uploads · up to 15-second sounds</li>
             <li><Check size={16} /> 100 uploads each month</li>
@@ -280,11 +281,11 @@ export default function PricingPage() {
             <span className="pricing-plan-status">One-time purchase</span>
           </div>
           <h2>Need TTS for one stream?</h2>
-          <p className="pricing-offer-copy">Unlock Premium TTS settings for 24 hours without starting a monthly subscription.</p>
+          <p className="pricing-offer-copy">Temporarily raise your TTS limits for 24 hours without starting a monthly subscription. All shared TTS settings are already available on Free.</p>
           <div className="pricing-price"><b>{loading ? "…" : ttsPrice?.formatted ?? "Price pending"}</b><span>one-time · {offerCurrency}</span></div>
           <ul className="pricing-benefits">
-            <li><Check size={16} /> Expanded TTS length and speech controls</li>
-            <li><Check size={16} /> Premium TTS settings on all paired devices</li>
+            <li><Check size={16} /> Expanded TTS length, rate, pitch, cooldown, and blocked-word limits</li>
+            <li><Check size={16} /> All shared TTS settings stay available on every plan</li>
             <li><Check size={16} /> Starts as soon as payment is confirmed</li>
             <li><Check size={16} /> No recurring subscription</li>
             <li><X size={16} className="not-included" /> Does not unlock Premium sound storage or platform-specific profiles</li>
@@ -313,8 +314,8 @@ export default function PricingPage() {
             <tbody>
               {comparison.map(row => <tr key={row.feature}>
                 <th scope="row">{row.feature}</th>
-                <td>{typeof row.free === "boolean" ? row.free ? <Check className="included" size={17} /> : <X className="excluded" size={16} /> : row.free}</td>
-                <td>{typeof row.premium === "boolean" ? row.premium ? <Check className="included" size={17} /> : <X className="excluded" size={16} /> : row.premium}</td>
+                <td data-label="Free">{typeof row.free === "boolean" ? row.free ? <Check className="included" size={17} /> : <X className="excluded" size={16} /> : row.free}</td>
+                <td data-label="Premium">{typeof row.premium === "boolean" ? row.premium ? <Check className="included" size={17} /> : <X className="excluded" size={16} /> : row.premium}</td>
               </tr>)}
             </tbody>
           </table>

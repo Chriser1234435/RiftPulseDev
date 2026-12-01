@@ -13,7 +13,7 @@
     "PADDLE_ENV": "sandbox"
   },
   "durable_objects": { "bindings": [{ "name": "CHAT_ROOM", "class_name": "ChatRoom" }] },
-  "migrations": [{ "tag": "v1-chat-room", "new_sqlite_classes": ["ChatRoom"] }],
+  "exports": { "ChatRoom": { "type": "durable-object", "storage": "sqlite" } },
   "assets": {
     "directory": "./dist/client",
     "binding": "ASSETS",

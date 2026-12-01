@@ -154,7 +154,7 @@ class FakeD1 implements D1Database {
   lastPanelQuery = "";
   lastPanelBindings: unknown[] = [];
   readonly panelFeed: Array<{
-    id: string; provider: string; channelName: string; senderName: string; text: string; receivedAt: string; eventKind?: string | null;
+    id: string; provider: string; channelName: string; senderName: string; text: string; receivedAt: string; eventKind?: string | null; badgesJson?: string;
   }> = [];
   rootOAuthProvider = "twitch";
   deviceCredentialDigest: string | null = null;
@@ -181,12 +181,12 @@ async function call(path: string, init: RequestInit = {}, bindings: Env = env())
   return worker.fetch(new Request(`https://riftpulse.test${path}`, init), bindings);
 }
 
-test("health and version routes identify the V1 API and only the two V1 modules", async () => {
+test("health and version routes identify the V1 API and supported modules", async () => {
   const health = await call("/api/v1/health");
   assert.equal(health.status, 200);
   assert.equal((await health.json()).apiVersion, "v1");
   const version = await call("/api/v1/version");
-  assert.deepEqual((await version.json()).modules, ["chat", "bsr-song-request"]);
+  assert.deepEqual((await version.json()).modules, ["chat", "bsr-song-request", "tts-sound-alerts"]);
 });
 
 test("onboarding preferences are account-authenticated", async () => {
@@ -401,11 +401,11 @@ test("native chat panel feed matches the newest Events/Chat records", async () =
   bindings.DB.panelFeed.push(
     {
       id: "twitch:chat-1", provider: "twitch", channelName: "Streamer",
-      senderName: "ViewerOne", text: "Hello from Twitch chat", receivedAt: "2026-11-14T20:00:00.000Z",
+      senderName: "ViewerOne", text: "Hello from Twitch chat", receivedAt: "2026-11-14T20:00:00.000Z", badgesJson: JSON.stringify({ moderator: true }),
     },
     {
       id: "youtube:event-1", provider: "youtube", channelName: "Streamer",
-      senderName: "ViewerTwo", text: "sent a Super Chat", receivedAt: "2026-11-14T20:00:01.000Z", eventKind: "super_chat",
+      senderName: "ViewerTwo", text: "sent a Super Chat", receivedAt: "2026-11-14T20:00:01.000Z", eventKind: "super_chat", badgesJson: "{}",
     },
   );
   const response = await call("/api/v1/device/chat/panel", {
@@ -419,6 +419,9 @@ test("native chat panel feed matches the newest Events/Chat records", async () =
   assert.equal(payload.messages[0].displayName, "ViewerOne");
   assert.equal(payload.messages[1].displayName, "ViewerTwo");
   assert.equal(payload.messages[0].eventKind ?? null, null);
+  assert.equal(payload.messages[0].moderator, true);
+  assert.deepEqual(payload.messages[0].badges, { moderator: true, subscriber: false, verified: false });
+  assert.equal(payload.messages[1].moderator, false);
   assert.equal(payload.messages[1].eventKind, "super_chat");
   assert.ok(payload.messages.some((message: { text: string }) => message.text === "Hello from Twitch chat"));
   assert.ok(payload.messages.some((message: { text: string }) => message.text === "sent a Super Chat"));
@@ -448,6 +451,44 @@ test("Quest managed HTTP JSON PATCH saves a module preference with device author
   assert.equal(payload.moduleKey, "chat");
   assert.equal(payload.enabled, false);
   assert.equal(bindings.DB.moduleSettings.get("chat")?.enabled, 0);
+});
+
+test("saving BSR command settings preserves the queue open/closed state", async () => {
+  const bindings = env();
+  const credential = "f".repeat(64);
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(credential));
+  bindings.DB.deviceCredentialDigest = Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, "0")).join("");
+  bindings.DB.moduleSettings.set("bsr-song-request", {
+    enabled: 1,
+    settings_json: JSON.stringify({
+      command: "!BSR",
+      requesterCooldownSeconds: 30,
+      queueLimit: 10,
+      queueOpen: false,
+    }),
+  });
+
+  const response = await call("/api/v1/device/settings/modules/bsr-song-request", {
+    method: "PATCH",
+    headers: {
+      authorization: "Bearer " + credential,
+      "content-type": "application/json",
+    },
+    body: JSON.stringify({
+      settings: {
+        command: "!DANCE",
+        requesterCooldownSeconds: 12,
+        queueLimit: 4,
+      },
+    }),
+  }, bindings);
+
+  assert.equal(response.status, 200, await response.clone().text());
+  const payload = await response.json();
+  assert.equal(payload.settings.command, "!DANCE");
+  assert.equal(payload.settings.requesterCooldownSeconds, 12);
+  assert.equal(payload.settings.queueLimit, 4);
+  assert.equal(payload.settings.queueOpen, false);
 });
 
 test("Quest module toggle header route rejects unauthenticated or malformed input", async () => {
@@ -702,9 +743,9 @@ test("paired devices can read the active BSR queue only with a valid device cred
   assert.equal(payload.requests.length, 1);
   assert.equal(payload.requests[0].beatsaverKey, "abc123");
   assert.equal(payload.requests[0].songName, "Example Song");
-  assert.equal(payload.settings.command, "!bsr");
+  assert.equal(payload.settings.command, "!BSR");
   assert.equal(payload.settings.requesterCooldownSeconds, 30);
-  assert.equal(payload.settings.queueLimit, 25);
+  assert.equal(payload.settings.queueLimit, 10);
 
   const update = await call("/api/v1/device/song-requests/550e8400-e29b-41d4-a716-446655440000", {
     method: "PATCH",

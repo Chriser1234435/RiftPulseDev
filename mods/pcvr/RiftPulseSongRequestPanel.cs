@@ -28,6 +28,7 @@ namespace RiftPulse.Pcvr
         private static RiftPulseSongRequestPanel? _instance;
         private static bool _activeGameplayProfile;
         private static bool _profileInitialized;
+        private static bool? _settingsProfileOverride;
         private static string _pendingSongHash = "";
         private static string _pendingSongName = "";
         private static bool _pendingSongAutoOpen;
@@ -50,6 +51,11 @@ namespace RiftPulse.Pcvr
         private FloatingScreen? _panel;
         private TextMeshProUGUI? _header;
         private TextMeshProUGUI? _detail;
+        private Image? _detailArtwork;
+        private Texture2D? _detailArtworkTexture;
+        private Sprite? _detailArtworkSprite;
+        private string _lastArtworkKey = "";
+        private int _artworkRequestId;
         private TextMeshProUGUI? _status;
         private RectTransform? _queueContent;
         private RectTransform? _queueViewport;
@@ -57,16 +63,25 @@ namespace RiftPulse.Pcvr
         private readonly List<Button> _rowButtons = new List<Button>();
         private readonly List<SongRequest> _requests = new List<SongRequest>();
         private readonly List<SongRequest> _historyRequests = new List<SongRequest>();
+        private readonly List<SongRequest> _blocklistRequests = new List<SongRequest>();
         private Button? _yesButton;
         private Button? _noButton;
         private Button? _refreshButton;
         private Button? _queueTabButton;
         private Button? _historyTabButton;
+        private Button? _clearQueueButton;
+        private Button? _queueToggleButton;
+        private Button? _blocklistButton;
+        private Button? _blockSelectedButton;
         private Button? _previousPageButton;
         private Button? _nextPageButton;
         private int _selectedIndex = -1;
         private int _currentPage;
         private bool _showingHistory;
+        private bool _showingBlocklist;
+        private bool _queueOpen = true;
+        private bool _clearConfirmation;
+        private bool _blockConfirmation;
         private float _nextPollAt;
         private bool _polling;
         private bool _moduleEnabled = true;
@@ -99,6 +114,53 @@ namespace RiftPulse.Pcvr
             DontDestroyOnLoad(host);
             _instance = host.AddComponent<RiftPulseSongRequestPanel>();
             _instance.LoadPanelPose();
+        }
+
+        public static bool EditingGameplayProfile => _activeGameplayProfile;
+
+        public static void BeginPlacementProfileEdit()
+        {
+            Initialize();
+            _settingsProfileOverride = _activeGameplayProfile;
+        }
+
+        private static void SwitchPlacementProfile(bool gameplay)
+        {
+            var panel = _instance;
+            if (panel != null)
+            {
+                panel.PersistDraggedPose();
+                panel.SavePanelPose();
+            }
+            _activeGameplayProfile = gameplay;
+            _profileInitialized = true;
+            if (panel == null) return;
+            panel._panelOffset = new Vector3(0f, 1.1f, 2.25f);
+            panel._panelEulerRotation = new Vector3(0f, 180f, 0f);
+            panel._panelRotationOffset = Quaternion.identity;
+            panel._panelWidth = 142f;
+            panel._panelHeight = 88f;
+            panel.LoadPanelPose();
+            panel.SavePanelPose();
+            panel.DestroyPanel();
+            if (panel._moduleEnabled)
+            {
+                panel.EnsurePanel();
+                panel.RenderQueue();
+            }
+        }
+
+        public static void SelectPlacementProfile(bool gameplay)
+        {
+            BeginPlacementProfileEdit();
+            _settingsProfileOverride = gameplay;
+            if (gameplay != _activeGameplayProfile)
+                SwitchPlacementProfile(gameplay);
+        }
+
+        public static void EndPlacementProfileEdit()
+        {
+            _settingsProfileOverride = null;
         }
 
         public static float PanelX { get { Initialize(); return _instance != null ? _instance._panelOffset.x : 0f; } set { UpdatePanelPreference(panel => panel._panelOffset.x = Mathf.Clamp(value, -5f, 5f)); } }
@@ -151,6 +213,8 @@ namespace RiftPulse.Pcvr
             _instance.EnsurePanel();
             if (_instance._panel != null) _instance._panel.gameObject.SetActive(_instance._moduleEnabled);
             _instance._showingHistory = false;
+            _instance._showingBlocklist = false;
+            _instance._clearConfirmation = false;
             _instance._currentPage = 0;
             _instance._selectedIndex = _instance._requests.Count > 0 ? 0 : -1;
             _instance.RenderQueue();
@@ -172,7 +236,7 @@ namespace RiftPulse.Pcvr
 
         private void Update()
         {
-            var gameplayProfile = RiftPulseChatPanelPreferences.CurrentIsGameplayScene;
+            var gameplayProfile = _settingsProfileOverride ?? RiftPulseChatPanelPreferences.CurrentIsGameplayScene;
             if (!_profileInitialized)
             {
                 _activeGameplayProfile = gameplayProfile;
@@ -321,26 +385,67 @@ namespace RiftPulse.Pcvr
                 _panel.transform.SetParent(null, true);
             DontDestroyOnLoad(_panel.gameObject);
             var root = _panel.GetComponent<RectTransform>();
+            // Cover the FloatingScreen prefab surface with an explicit dark layer.
+            // Its inherited HMUI/world-space surface can remain white even when its
+            // root Image color is changed, so every BSR control renders over this layer.
+            var panelSurfaceObject = new GameObject("RiftPulse BSR Panel Surface", typeof(RectTransform), typeof(Image));
+            var panelSurfaceRect = panelSurfaceObject.GetComponent<RectTransform>();
+            panelSurfaceRect.SetParent(root, false);
+            panelSurfaceRect.anchorMin = Vector2.zero;
+            panelSurfaceRect.anchorMax = Vector2.one;
+            panelSurfaceRect.offsetMin = Vector2.zero;
+            panelSurfaceRect.offsetMax = Vector2.zero;
+            panelSurfaceRect.SetAsFirstSibling();
+            var panelSurfaceImage = panelSurfaceObject.GetComponent<Image>();
+            panelSurfaceImage.sprite = GetButtonBackgroundSprite();
+            panelSurfaceImage.type = Image.Type.Simple;
+            panelSurfaceImage.color = new Color(0.008f, 0.012f, 0.028f, 0.98f);
+            panelSurfaceImage.material = null;
+            panelSurfaceImage.raycastTarget = false;
+            panelSurfaceImage.SetAllDirty();
             var background = root.gameObject.GetComponent<Image>();
             if (background != null) background.color = new Color(0.018f, 0.028f, 0.060f, 0.75f);
 
-            _header = CreateText(root, "RIFTPULSE  /  SONG REQUESTS", new Vector2(0f, _panelHeight * 0.5f - 5f), new Vector2(_panelWidth - 14f, 7f), 4.2f, TextAlignmentOptions.Center);
+            _header = CreateText(root, "RiftPulse", new Vector2(0f, _panelHeight * 0.5f - 5f), new Vector2(_panelWidth - 14f, 7f), 4.2f, TextAlignmentOptions.Center);
             _status = CreateText(root, "Connecting to the live queue...", new Vector2(0f, -_panelHeight * 0.5f + 4f), new Vector2(_panelWidth - 14f, 4f), 2.0f, TextAlignmentOptions.Center);
-            _detail = CreateText(root, "♫  SELECT A REQUEST\n\nChoose a song to review it.", new Vector2(_panelWidth * 0.246f, _panelHeight * 0.20f), new Vector2(_panelWidth * 0.42f, _panelHeight * 0.38f), 3.1f, TextAlignmentOptions.TopLeft);
+            // The right-hand half is the selected-song detail pane. Cover art
+            // sits above the metadata; approval/removal controls remain below it.
+            var artworkObject = new GameObject("RiftPulse BSR Song Cover", typeof(RectTransform), typeof(Image));
+            var artworkRect = artworkObject.GetComponent<RectTransform>();
+            artworkRect.SetParent(root, false);
+            artworkRect.anchorMin = new Vector2(0.5f, 0.5f);
+            artworkRect.anchorMax = new Vector2(0.5f, 0.5f);
+            artworkRect.pivot = new Vector2(0.5f, 0.5f);
+            artworkRect.anchoredPosition = new Vector2(_panelWidth * 0.246f, _panelHeight * 0.235f);
+            artworkRect.sizeDelta = new Vector2(17f, 17f);
+            _lastArtworkKey = "";
+            _detailArtwork = artworkObject.GetComponent<Image>();
+            _detailArtwork.color = Color.white;
+            _detailArtwork.preserveAspect = true;
+            _detailArtwork.raycastTarget = false;
+            _detailArtwork.enabled = false;
+            _detail = CreateText(root, "♫  SELECT A REQUEST\n\nChoose a song to review it.", new Vector2(_panelWidth * 0.246f, _panelHeight * 0.03f), new Vector2(_panelWidth * 0.42f, _panelHeight * 0.16f), 2.55f, TextAlignmentOptions.TopLeft);
 
-            _queueTabButton = CreateButton(root, "BSR Queue Tab", "QUEUE", new Vector2(-_panelWidth * 0.36f, _panelHeight * 0.34f), new Vector2(_panelWidth * 0.20f, _panelHeight * 0.075f), ShowQueueTab);
-            _historyTabButton = CreateButton(root, "BSR History Tab", "RECENT SONGS", new Vector2(-_panelWidth * 0.145f, _panelHeight * 0.34f), new Vector2(_panelWidth * 0.20f, _panelHeight * 0.075f), ShowHistoryTab);
+            _queueTabButton = null;
+            _clearQueueButton = CreateButton(root, "BSR Clear Queue", "CLEAR QUEUE", new Vector2(-_panelWidth * 0.36f, _panelHeight * 0.34f), new Vector2(_panelWidth * 0.205f, _panelHeight * 0.075f), RequestClearQueueConfirmation);
+            _historyTabButton = CreateButton(root, "BSR Recent Songs", "RECENT SONGS", new Vector2(-_panelWidth * 0.12f, _panelHeight * 0.34f), new Vector2(_panelWidth * 0.205f, _panelHeight * 0.075f), ShowHistoryTab);
+            _queueToggleButton = CreateButton(root, "BSR Queue Toggle", "CLOSE QUEUE", new Vector2(_panelWidth * 0.12f, _panelHeight * 0.34f), new Vector2(_panelWidth * 0.205f, _panelHeight * 0.075f), () => { _ = ToggleQueueOpen(); });
+            _blocklistButton = CreateButton(root, "BSR Blocklist", "BLOCKLIST", new Vector2(_panelWidth * 0.36f, _panelHeight * 0.34f), new Vector2(_panelWidth * 0.205f, _panelHeight * 0.075f), ShowBlocklistTab);
             _previousPageButton = CreateButton(root, "BSR Previous Page", "‹  PREVIOUS", new Vector2(-_panelWidth * 0.36f, -_panelHeight * 0.34f), new Vector2(_panelWidth * 0.20f, _panelHeight * 0.075f), () => ChangePage(-1));
             _nextPageButton = CreateButton(root, "BSR Next Page", "NEXT  ›", new Vector2(-_panelWidth * 0.145f, -_panelHeight * 0.34f), new Vector2(_panelWidth * 0.20f, _panelHeight * 0.075f), () => ChangePage(1));
             CreateQueueScrollView(root);
-            _yesButton = CreateButton(root, "BSR Approve", "YES  /  DOWNLOAD", new Vector2(_panelWidth * 0.246f, -_panelHeight * 0.125f), new Vector2(_panelWidth * 0.338f, _panelHeight * 0.092f), () => { _ = ApproveSelected(); });
-            _noButton = CreateButton(root, "BSR Reject", "NO  /  REMOVE", new Vector2(_panelWidth * 0.246f, -_panelHeight * 0.244f), new Vector2(_panelWidth * 0.338f, _panelHeight * 0.092f), () => { _ = RejectSelected(); });
-            _refreshButton = CreateButton(root, "BSR Refresh", "REFRESH QUEUE", new Vector2(_panelWidth * 0.246f, -_panelHeight * 0.369f), new Vector2(_panelWidth * 0.338f, _panelHeight * 0.092f), () => { _ = RefreshQueue(); });
+            _yesButton = CreateButton(root, "BSR Approve", "YES  /  DOWNLOAD", new Vector2(_panelWidth * 0.246f, -_panelHeight * 0.125f), new Vector2(_panelWidth * 0.338f, _panelHeight * 0.075f), () => { _ = ApproveSelected(); });
+            _noButton = CreateButton(root, "BSR Reject", "NO  /  REMOVE", new Vector2(_panelWidth * 0.246f, -_panelHeight * 0.225f), new Vector2(_panelWidth * 0.338f, _panelHeight * 0.075f), () => { _ = RejectSelected(); });
+            _blockSelectedButton = CreateButton(root, "BSR Block Selected", "BLOCK", new Vector2(_panelWidth * 0.246f, -_panelHeight * 0.325f), new Vector2(_panelWidth * 0.338f, _panelHeight * 0.075f), RequestBlockConfirmation);
+            _refreshButton = CreateButton(root, "BSR Refresh", "REFRESH QUEUE", new Vector2(-_panelWidth * 0.255f, -_panelHeight * 0.34f), new Vector2(_panelWidth * 0.18f, _panelHeight * 0.075f), () => { _ = RefreshQueue(); });
             SetButtonTint(_yesButton, new Color(0.055f, 0.25f, 0.19f, 1f));
             SetButtonTint(_noButton, new Color(0.28f, 0.075f, 0.12f, 1f));
+            SetButtonTint(_blockSelectedButton, new Color(0.55f, 0.10f, 0.14f, 1f));
             SetButtonTint(_refreshButton, new Color(0.075f, 0.16f, 0.29f, 1f));
-            SetButtonTint(_queueTabButton, new Color(0.25f, 0.15f, 0.43f, 1f));
-            SetButtonTint(_historyTabButton, new Color(0.035f, 0.065f, 0.12f, 1f));
+            SetButtonTint(_clearQueueButton, new Color(0.42f, 0.08f, 0.10f, 1f));
+            SetButtonTint(_historyTabButton, new Color(0.30f, 0.15f, 0.08f, 1f));
+            SetButtonTint(_queueToggleButton, new Color(0.30f, 0.30f, 0.34f, 1f));
+            SetButtonTint(_blocklistButton, new Color(0.30f, 0.09f, 0.12f, 1f));
             SetButtonTint(_previousPageButton, new Color(0.035f, 0.075f, 0.14f, 1f));
             SetButtonTint(_nextPageButton, new Color(0.035f, 0.075f, 0.14f, 1f));
             var hint = CreateText(root, "DRAG TO MOVE", new Vector2(0f, -_panelHeight * 0.5f + 2.2f), new Vector2(70f, 3.5f), 1.65f, TextAlignmentOptions.Center);
@@ -361,6 +466,7 @@ namespace RiftPulse.Pcvr
             foreach (var image in _panel.GetComponentsInChildren<Image>(true))
             {
                 if (image == null) continue;
+                if (image.gameObject.name == "RiftPulse BSR Panel Surface") continue;
                 // Preserve our button backgrounds; darken only inherited surfaces.
                 if (image.gameObject.name.StartsWith("BSR ", StringComparison.Ordinal) &&
                     image.gameObject.name.EndsWith(" Background", StringComparison.Ordinal))
@@ -411,7 +517,7 @@ namespace RiftPulse.Pcvr
             _queueScroll.horizontal = false;
             // PCVR uses fixed-size pages (four rows maximum) rather than a
             // long scrolling list, matching the Quest queue navigation.
-            _queueScroll.vertical = false;
+            _queueScroll.vertical = true;
             _queueScroll.movementType = ScrollRect.MovementType.Clamped;
             _queueScroll.scrollSensitivity = 12f;
             _queueContent = contentRect;
@@ -494,12 +600,18 @@ namespace RiftPulse.Pcvr
                 rect.sizeDelta = new Vector2(_panelWidth - 14f, 4f);
                 _status.fontSize = 2.0f * TextScale;
             }
+            if (_detailArtwork != null)
+            {
+                var artworkRect = _detailArtwork.GetComponent<RectTransform>();
+                artworkRect.anchoredPosition = new Vector2(_panelWidth * 0.246f, _panelHeight * 0.235f);
+                artworkRect.sizeDelta = new Vector2(17f, 17f);
+            }
             if (_detail != null)
             {
                 var rect = _detail.GetComponent<RectTransform>();
-                rect.anchoredPosition = new Vector2(_panelWidth * 0.246f, _panelHeight * 0.20f);
-                rect.sizeDelta = new Vector2(_panelWidth * 0.42f, _panelHeight * 0.38f);
-                _detail.fontSize = 3.1f * TextScale;
+                rect.anchoredPosition = new Vector2(_panelWidth * 0.246f, _panelHeight * 0.03f);
+                rect.sizeDelta = new Vector2(_panelWidth * 0.42f, _panelHeight * 0.16f);
+                _detail.fontSize = 2.55f * TextScale;
             }
             if (_queueViewport != null)
             {
@@ -613,20 +725,24 @@ namespace RiftPulse.Pcvr
             image.SetAllDirty();
         }
 
-        private List<SongRequest> VisibleRequests => _showingHistory ? _historyRequests : _requests;
+        private List<SongRequest> VisibleRequests => _showingBlocklist ? _blocklistRequests
+            : _showingHistory ? _historyRequests : _requests;
 
         private void SelectRequest(int index)
         {
             var visible = VisibleRequests;
             if (index < 0 || index >= visible.Count) return;
             _selectedIndex = index;
-            _currentPage = index / 4;
+            _currentPage = 0;
             RenderQueue();
         }
 
         private void ShowQueueTab()
         {
             _showingHistory = false;
+            _showingBlocklist = false;
+            _clearConfirmation = false;
+            _blockConfirmation = false;
             _currentPage = 0;
             _selectedIndex = _requests.Count > 0 ? 0 : -1;
             RenderQueue();
@@ -635,8 +751,22 @@ namespace RiftPulse.Pcvr
         private void ShowHistoryTab()
         {
             _showingHistory = true;
+            _showingBlocklist = false;
+            _clearConfirmation = false;
+            _blockConfirmation = false;
             _currentPage = 0;
             _selectedIndex = _historyRequests.Count > 0 ? 0 : -1;
+            RenderQueue();
+        }
+
+        private void ShowBlocklistTab()
+        {
+            _showingHistory = false;
+            _showingBlocklist = true;
+            _clearConfirmation = false;
+            _blockConfirmation = false;
+            _currentPage = 0;
+            _selectedIndex = _blocklistRequests.Count > 0 ? 0 : -1;
             RenderQueue();
         }
 
@@ -649,6 +779,69 @@ namespace RiftPulse.Pcvr
             RenderQueue();
         }
 
+        private async Task LoadSelectedArtwork(SongRequest item)
+        {
+            if (_detailArtwork == null || string.IsNullOrWhiteSpace(item.Key) ||
+                !Regex.IsMatch(item.Key, "^[a-fA-F0-9]{5,8}$") ||
+                string.Equals(_lastArtworkKey, item.Key, StringComparison.OrdinalIgnoreCase))
+                return;
+
+            _lastArtworkKey = item.Key;
+            var requestId = ++_artworkRequestId;
+            _detailArtwork.enabled = false;
+            try
+            {
+                var metadata = await Http.GetStringAsync(
+                    "https://api.beatsaver.com/maps/id/" + Uri.EscapeDataString(item.Key)).ConfigureAwait(false);
+                var coverMatch = Regex.Match(metadata,
+                    "\"coverURL\"\\s*:\\s*\"((?:\\\\.|[^\"\\\\])*)\"");
+                if (!coverMatch.Success) return;
+
+                var coverUrl = coverMatch.Groups[1].Value.Replace("\\\\/", "/");
+                if (!Uri.TryCreate(coverUrl, UriKind.Absolute, out var uri) ||
+                    uri.Scheme != Uri.UriSchemeHttps ||
+                    !(uri.Host.Equals("beatsaver.com", StringComparison.OrdinalIgnoreCase) ||
+                      uri.Host.EndsWith(".beatsaver.com", StringComparison.OrdinalIgnoreCase)))
+                    return;
+
+                var bytes = await Http.GetByteArrayAsync(uri).ConfigureAwait(false);
+                if (bytes.Length < 128 || bytes.Length > 4 * 1024 * 1024) return;
+
+                MainThread(() =>
+                {
+                    if (requestId != _artworkRequestId || _detailArtwork == null) return;
+                    var visible = VisibleRequests;
+                    if (_selectedIndex < 0 || _selectedIndex >= visible.Count ||
+                        !string.Equals(visible[_selectedIndex].Key, item.Key, StringComparison.OrdinalIgnoreCase))
+                        return;
+
+                    if (_detailArtworkSprite != null) Destroy(_detailArtworkSprite);
+                    if (_detailArtworkTexture != null) Destroy(_detailArtworkTexture);
+                    var texture = new Texture2D(2, 2, TextureFormat.RGBA32, false);
+                    if (!texture.LoadImage(bytes))
+                    {
+                        Destroy(texture);
+                        return;
+                    }
+                    texture.wrapMode = TextureWrapMode.Clamp;
+                    texture.filterMode = FilterMode.Bilinear;
+                    _detailArtworkTexture = texture;
+                    _detailArtworkSprite = Sprite.Create(texture,
+                        new Rect(0f, 0f, texture.width, texture.height), new Vector2(0.5f, 0.5f));
+                    _detailArtwork.sprite = _detailArtworkSprite;
+                    _detailArtwork.enabled = true;
+                });
+            }
+            catch
+            {
+                MainThread(() =>
+                {
+                    if (requestId == _artworkRequestId && _detailArtwork != null)
+                        _detailArtwork.enabled = false;
+                });
+            }
+        }
+
         private void RenderQueue()
         {
             foreach (var button in _rowButtons)
@@ -656,33 +849,47 @@ namespace RiftPulse.Pcvr
             _rowButtons.Clear();
 
             var visible = VisibleRequests;
-            const int pageSize = 4;
-            var maxPage = visible.Count == 0 ? 0 : (visible.Count - 1) / pageSize;
-            _currentPage = Mathf.Clamp(_currentPage, 0, maxPage);
-            var start = _currentPage * pageSize;
-            var end = Math.Min(visible.Count, start + pageSize);
+            const int pageSize = 100;
+            _currentPage = 0;
+            var start = 0;
+            var end = Math.Min(visible.Count, pageSize);
 
-            if (_header != null)
-                _header.text = _showingHistory
-                    ? "RIFTPULSE  /  RECENT SONGS   •   " + _historyRequests.Count + " SAVED"
-                    : "RIFTPULSE  /  SONG REQUESTS   •   " + _requests.Count + " WAITING";
-
-            SetButtonTint(_queueTabButton, _showingHistory
-                ? new Color(0.035f, 0.065f, 0.12f, 1f)
-                : new Color(0.25f, 0.15f, 0.43f, 1f));
+            if (_header != null) _header.text = "RiftPulse";
+            SetButtonLabel(_queueToggleButton, _queueOpen ? "CLOSE QUEUE" : "OPEN QUEUE");
             SetButtonTint(_historyTabButton, _showingHistory
-                ? new Color(0.25f, 0.15f, 0.43f, 1f)
-                : new Color(0.035f, 0.065f, 0.12f, 1f));
+                ? new Color(0.95f, 0.48f, 0.16f, 1f)
+                : new Color(0.24f, 0.14f, 0.08f, 1f));
+            SetButtonTint(_blocklistButton, _showingBlocklist
+                ? new Color(0.95f, 0.20f, 0.26f, 1f)
+                : new Color(0.30f, 0.09f, 0.12f, 1f));
+            SetButtonTint(_queueToggleButton, _queueOpen
+                ? new Color(0.30f, 0.30f, 0.34f, 1f)
+                : new Color(0.10f, 0.38f, 0.22f, 1f));
 
-            if (visible.Count == 0)
+            if (_clearConfirmation || _blockConfirmation)
             {
+                if (_detail != null) _detail.text = _clearConfirmation
+                    ? "ARE YOU SURE YOU WANT TO CLEAR THE ENTIRE QUEUE?\n\nThis removes every active song request from your account."
+                    : "ARE YOU SURE YOU WANT TO BLOCK THIS SONG?\n\nIt will be removed from the queue and future requests will be rejected.";
+                SetButtonLabel(_yesButton, _clearConfirmation ? "YES, CLEAR" : "YES, BLOCK");
+                SetButtonLabel(_noButton, "NO, CANCEL");
+                SetActionButtons(!_actionInProgress);
+                if (_blockSelectedButton != null) _blockSelectedButton.interactable = false;
+            }
+            else if (visible.Count == 0)
+            {
+                if (_detailArtwork != null) _detailArtwork.enabled = false;
                 if (_detail != null)
-                    _detail.text = _showingHistory
-                        ? "♫  NO SONG HISTORY YET\n\nApproved downloads and completed songs will appear here."
-                        : "♫  NO REQUESTS YET\n\nViewer requests from Twitch, YouTube, and TikTok will appear here.";
+                    _detail.text = _showingBlocklist
+                        ? "BLOCKLIST EMPTY\n\nSongs you block from the request queue will appear here."
+                        : _showingHistory
+                            ? "NO RECENT SONGS YET\n\nYour latest 15 request results will appear here."
+                            : "NO REQUESTS YET\n\nViewer requests from Twitch, YouTube, and TikTok will appear here.";
                 SetActionButtons(false);
+                if (_blockSelectedButton != null) _blockSelectedButton.interactable = false;
                 if (_status != null && !_actionInProgress)
-                    _status.text = _showingHistory ? "No completed or downloaded songs yet." : "Queue is clear  •  Waiting for viewer requests";
+                    _status.text = _showingBlocklist ? "No blocked songs." :
+                        _showingHistory ? "No recent songs." : "Queue is clear  •  Waiting for viewer requests";
             }
             else
             {
@@ -694,7 +901,7 @@ namespace RiftPulse.Pcvr
                     var item = visible[i];
                     var song = string.IsNullOrWhiteSpace(item.Song) ? "BeatSaver " + item.Key : item.Song;
                     if (song.Length > 34) song = song.Substring(0, 31) + "...";
-                    var stateLabel = _showingHistory
+                    var stateLabel = _showingBlocklist ? "  /  BLOCKED" : _showingHistory
                         ? (item.Status == "downloaded" ? "  /  DOWNLOADED"
                             : item.Status == "played" ? "  /  PLAYED"
                             : item.Status == "rejected" ? "  /  REMOVED" : "  /  " + item.Status.ToUpperInvariant())
@@ -721,30 +928,224 @@ namespace RiftPulse.Pcvr
                 }
 
                 var selectedRequest = visible[_selectedIndex];
+                _ = LoadSelectedArtwork(selectedRequest);
                 if (_detail != null)
                 {
-                    _detail.text = (_showingHistory ? "♫  SONG HISTORY" : "♫  SELECTED REQUEST") +
+                    _detail.text = (_showingBlocklist ? "♫  BLOCKLIST" : _showingHistory ? "♫  RECENT SONGS" : "♫  SELECTED REQUEST") +
                         "\n\n<b>" + Escape(selectedRequest.Song, 90) +
                         "</b>\n\nREQUESTED BY\n" + Escape(selectedRequest.Requester, 40) +
                         "\n\nPLATFORM  /  " + Escape(selectedRequest.Provider.ToUpperInvariant(), 18) +
                         "\nMAP KEY  /  " + Escape(selectedRequest.Key, 18) +
-                        (_showingHistory ? "\n\nSTATUS  /  " + Escape(selectedRequest.Status.ToUpperInvariant(), 18) : "");
+                        (_showingBlocklist ? "\n\nSTATUS  /  BLOCKED\nWOULD YOU LIKE TO UNBLOCK THIS SONG?"
+                            : _showingHistory ? "\n\nSTATUS  /  " + Escape(selectedRequest.Status.ToUpperInvariant(), 18) : "");
                 }
-                SetActionButtons(!_showingHistory && !_actionInProgress && selectedRequest.Status != "playing");
+                if (_showingBlocklist)
+                {
+                    SetButtonLabel(_yesButton, "YES, UNBLOCK");
+                    SetButtonLabel(_noButton, "NO, BACK");
+                    if (_yesButton != null) _yesButton.interactable = !_actionInProgress;
+                    if (_noButton != null) _noButton.interactable = !_actionInProgress;
+                }
+                else
+                {
+                    SetButtonLabel(_yesButton, selectedRequest.Status == "playing" ? "READY" : "YES  /  DOWNLOAD");
+                    SetButtonLabel(_noButton, "NO  /  REMOVE");
+                    SetActionButtons(!_showingHistory && !_actionInProgress && selectedRequest.Status != "playing");
+                }
+                if (_blockSelectedButton != null)
+                    _blockSelectedButton.interactable = !_showingHistory && !_showingBlocklist &&
+                        !_actionInProgress && selectedRequest.Status != "playing";
                 if (_status != null && !_actionInProgress)
                     _status.text = "Showing " + (start + 1) + "–" + end + " of " + visible.Count +
                         (_showingHistory ? " saved songs" : " queued requests");
             }
 
-            if (_previousPageButton != null) _previousPageButton.interactable = _currentPage > 0;
-            if (_nextPageButton != null) _nextPageButton.interactable = end < visible.Count;
+            if (_previousPageButton != null) _previousPageButton.gameObject.SetActive(false);
+            if (_nextPageButton != null) _nextPageButton.gameObject.SetActive(false);
             if (_queueContent != null) LayoutRebuilder.ForceRebuildLayoutImmediate(_queueContent);
+            if (_queueScroll != null) _queueScroll.vertical = true;
         }
 
         private void SetActionButtons(bool enabled)
         {
             if (_yesButton != null) _yesButton.interactable = enabled;
             if (_noButton != null) _noButton.interactable = enabled;
+        }
+
+        private static string JsonEscape(string value)
+        {
+            return (value ?? "").Replace("\\", "\\\\").Replace("\"", "\\\"")
+                .Replace("\r", "\\r").Replace("\n", "\\n").Replace("\t", "\\t");
+        }
+
+        private static void SetButtonLabel(Button? button, string label)
+        {
+            if (button == null) return;
+            var text = button.GetComponentInChildren<TextMeshProUGUI>();
+            if (text != null) text.text = label;
+        }
+
+        private async Task SendQueueControl(HttpMethod method, string path, string? json = null)
+        {
+            using (var request = new HttpRequestMessage(method, ApiBase + path))
+            {
+                request.Headers.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue(
+                    "Bearer", RiftPulsePairingViewController.DeviceCredential);
+                if (json != null)
+                    request.Content = new StringContent(json, Encoding.UTF8, "application/json");
+                using (var response = await Http.SendAsync(request).ConfigureAwait(false))
+                {
+                    var body = await response.Content.ReadAsStringAsync().ConfigureAwait(false);
+                    if (!response.IsSuccessStatusCode)
+                    {
+                        var message = Regex.Match(body, "\"message\"\\s*:\\s*\"([^\"]*)\"");
+                        throw new InvalidOperationException(message.Success ? message.Groups[1].Value
+                            : "Queue action returned HTTP " + (int)response.StatusCode + ".");
+                    }
+                }
+            }
+        }
+
+        private void RequestClearQueueConfirmation()
+        {
+            if (_actionInProgress) return;
+            _clearConfirmation = !_clearConfirmation;
+            RenderQueue();
+        }
+
+        private async Task ConfirmClearQueue()
+        {
+            if (_actionInProgress) return;
+            _actionInProgress = true;
+            try
+            {
+                await SendQueueControl(HttpMethod.Delete, "/device/song-requests/queue").ConfigureAwait(false);
+                MainThread(() =>
+                {
+                    _requests.Clear();
+                    _selectedIndex = -1;
+                    _currentPage = 0;
+                    _clearConfirmation = false;
+                    _actionInProgress = false;
+                    if (_status != null) _status.text = "All active song requests were cleared.";
+                    RenderQueue();
+                });
+            }
+            catch (Exception ex)
+            {
+                var message = ex.Message;
+                MainThread(() =>
+                {
+                    _actionInProgress = false;
+                    if (_status != null) _status.text = "Could not clear queue: " + message;
+                    RenderQueue();
+                });
+            }
+        }
+
+        private async Task ToggleQueueOpen()
+        {
+            if (_actionInProgress) return;
+            var nextOpen = !_queueOpen;
+            _actionInProgress = true;
+            try
+            {
+                await SendQueueControl(new HttpMethod("PATCH"), "/device/song-requests/settings",
+                    "{\"queueOpen\":" + (nextOpen ? "true" : "false") + "}").ConfigureAwait(false);
+                MainThread(() =>
+                {
+                    _queueOpen = nextOpen;
+                    _actionInProgress = false;
+                    if (_status != null) _status.text = nextOpen
+                        ? "Queue is open. New viewer requests are accepted."
+                        : "Queue is closed. Incoming requests are blocked.";
+                    RenderQueue();
+                });
+            }
+            catch (Exception ex)
+            {
+                var message = ex.Message;
+                MainThread(() =>
+                {
+                    _actionInProgress = false;
+                    if (_status != null) _status.text = "Could not change queue state: " + message;
+                    RenderQueue();
+                });
+            }
+        }
+
+        private void RequestBlockConfirmation()
+        {
+            if (_actionInProgress || _showingHistory || _showingBlocklist ||
+                _selectedIndex < 0 || _selectedIndex >= _requests.Count) return;
+            _blockConfirmation = true;
+            RenderQueue();
+        }
+
+        private async Task BlockSelected()
+        {
+            if (_actionInProgress || _showingHistory || _showingBlocklist ||
+                _selectedIndex < 0 || _selectedIndex >= _requests.Count) return;
+            var item = _requests[_selectedIndex];
+            if (!Regex.IsMatch(item.Key, "^[a-fA-F0-9]{5,8}$")) return;
+            _actionInProgress = true;
+            _blockConfirmation = false;
+            try
+            {
+                var body = "{\"beatsaverKey\":\"" + JsonEscape(item.Key) +
+                    "\",\"songName\":\"" + JsonEscape(item.Song) + "\"}";
+                await SendQueueControl(HttpMethod.Post, "/device/song-requests/blocklist", body).ConfigureAwait(false);
+                MainThread(() =>
+                {
+                    _requests.RemoveAll(value => value.Key.Equals(item.Key, StringComparison.OrdinalIgnoreCase));
+                    _blocklistRequests.RemoveAll(value => value.Key.Equals(item.Key, StringComparison.OrdinalIgnoreCase));
+                    _blocklistRequests.Add(item);
+                    _selectedIndex = Math.Min(_selectedIndex, _requests.Count - 1);
+                    _actionInProgress = false;
+                    if (_status != null) _status.text = "Song blocked. Future requests for this map will be rejected.";
+                    RenderQueue();
+                });
+            }
+            catch (Exception ex)
+            {
+                var message = ex.Message;
+                MainThread(() =>
+                {
+                    _actionInProgress = false;
+                    if (_status != null) _status.text = "Could not block song: " + message;
+                    RenderQueue();
+                });
+            }
+        }
+
+        private async Task UnblockSelected()
+        {
+            if (_actionInProgress || _selectedIndex < 0 || _selectedIndex >= _blocklistRequests.Count) return;
+            var item = _blocklistRequests[_selectedIndex];
+            _actionInProgress = true;
+            try
+            {
+                await SendQueueControl(HttpMethod.Delete,
+                    "/device/song-requests/blocklist/" + Uri.EscapeDataString(item.Key)).ConfigureAwait(false);
+                MainThread(() =>
+                {
+                    _blocklistRequests.RemoveAll(value => value.Key.Equals(item.Key, StringComparison.OrdinalIgnoreCase));
+                    _selectedIndex = Math.Min(_selectedIndex, _blocklistRequests.Count - 1);
+                    _actionInProgress = false;
+                    if (_status != null) _status.text = "Song unblocked. Viewers may request it again.";
+                    RenderQueue();
+                });
+            }
+            catch (Exception ex)
+            {
+                var message = ex.Message;
+                MainThread(() =>
+                {
+                    _actionInProgress = false;
+                    if (_status != null) _status.text = "Could not unblock song: " + message;
+                    RenderQueue();
+                });
+            }
         }
 
         private async Task RefreshQueue()
@@ -820,7 +1221,34 @@ namespace RiftPulse.Pcvr
                             }
                         }
 
-                        var activeBeforeRefresh = _showingHistory ? _historyRequests : _requests;
+                        var blocklist = new List<SongRequest>();
+                        var blocklistStart = payload.IndexOf("\"blocklist\"", StringComparison.Ordinal);
+                        blocklistStart = blocklistStart < 0 ? -1 : payload.IndexOf('[', blocklistStart);
+                        var blocklistEnd = FindArrayEnd(payload, blocklistStart);
+                        if (blocklistEnd >= 0)
+                        {
+                            cursor = blocklistStart + 1;
+                            while (cursor < blocklistEnd && blocklist.Count < 500)
+                            {
+                                while (cursor < blocklistEnd && (char.IsWhiteSpace(payload[cursor]) || payload[cursor] == ',')) cursor++;
+                                if (cursor >= blocklistEnd) break;
+                                if (payload[cursor] != '{') { cursor++; continue; }
+                                var objectEnd = FindObjectEnd(payload, cursor);
+                                if (objectEnd < 0 || objectEnd > blocklistEnd) break;
+                                var json = payload.Substring(cursor, objectEnd - cursor + 1);
+                                cursor = objectEnd + 1;
+                                var item = new SongRequest {
+                                    Id = ReadString(json, "id"), Key = ReadString(json, "beatsaverKey"),
+                                    Song = ReadString(json, "songName"), Status = "blocked"
+                                };
+                                if (!string.IsNullOrEmpty(item.Key)) blocklist.Add(item);
+                            }
+                        }
+                        var queueOpenMatch = Regex.Match(payload, "\\\"queueOpen\\\"\\s*:\\s*(true|false)");
+                        var queueOpen = !queueOpenMatch.Success || queueOpenMatch.Groups[1].Value == "true";
+
+                        var activeBeforeRefresh = _showingBlocklist ? _blocklistRequests
+                            : _showingHistory ? _historyRequests : _requests;
                         var selectedId = _selectedIndex >= 0 && _selectedIndex < activeBeforeRefresh.Count
                             ? activeBeforeRefresh[_selectedIndex].Id : "";
                         MainThread(() =>
@@ -829,6 +1257,9 @@ namespace RiftPulse.Pcvr
                             _requests.AddRange(next);
                             _historyRequests.Clear();
                             _historyRequests.AddRange(history);
+                            _blocklistRequests.Clear();
+                            _blocklistRequests.AddRange(blocklist);
+                            _queueOpen = queueOpen;
                             var visible = VisibleRequests;
                             _selectedIndex = string.IsNullOrEmpty(selectedId)
                                 ? (visible.Count > 0 ? Math.Min(_currentPage * 4, visible.Count - 1) : -1)
@@ -851,6 +1282,9 @@ namespace RiftPulse.Pcvr
 
         private async Task ApproveSelected()
         {
+            if (_clearConfirmation) { await ConfirmClearQueue(); return; }
+            if (_blockConfirmation) { await BlockSelected(); return; }
+            if (_showingBlocklist) { await UnblockSelected(); return; }
             if (_actionInProgress || _selectedIndex < 0 || _selectedIndex >= _requests.Count) return;
             var item = _requests[_selectedIndex];
             _actionInProgress = true;
@@ -877,6 +1311,9 @@ namespace RiftPulse.Pcvr
 
         private async Task RejectSelected()
         {
+            if (_clearConfirmation) { _clearConfirmation = false; RenderQueue(); return; }
+            if (_blockConfirmation) { _blockConfirmation = false; RenderQueue(); return; }
+            if (_showingBlocklist) { ShowQueueTab(); return; }
             if (_actionInProgress || _selectedIndex < 0 || _selectedIndex >= _requests.Count) return;
             var item = _requests[_selectedIndex];
             _actionInProgress = true;

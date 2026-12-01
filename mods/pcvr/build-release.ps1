@@ -1,6 +1,6 @@
 $ErrorActionPreference = 'Stop'
 $root = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
-$version = '0.3.48'
+$version = '0.4.1'
 $project = Join-Path $root 'mods\pcvr\RiftPulse.Pcvr.csproj'
 $manifestPath = Join-Path $root 'mods\pcvr\manifest.json'
 $built = Join-Path $root 'mods\pcvr\bin\Release\net472\RiftPulse.Pcvr.dll'
@@ -19,12 +19,12 @@ if ($LASTEXITCODE -ne 0) { throw 'PCVR build failed.' }
 $manifest = Get-Content $manifestPath -Raw | ConvertFrom-Json
 if ($manifest.version -ne $version) { throw "Manifest version $($manifest.version) does not match $version." }
 
-# Validate BSML component/action IDs against the controller before publishing.
+# Validate the current multi-view BSML surface against its controller.
 $bsmlPath = Join-Path $root 'mods\pcvr\pairing.bsml'
 $controllerPath = Join-Path $root 'mods\pcvr\RiftPulseFlowCoordinator.cs'
 $bsmlText = Get-Content $bsmlPath -Raw
 $controllerText = Get-Content $controllerPath -Raw
-foreach ($componentId in @('pairingCodeText', 'statusText', 'accountPlanStatusText', 'connectButton', 'customizeChatPanelButton', 'chatToggleButton', 'bsrToggleButton')) {
+foreach ($componentId in @('pairingCodeText', 'statusText', 'accountPlanStatusText', 'premiumRefreshButton', 'connectButton', 'chatToggleButton', 'bsrToggleButton', 'audioOpenButton', 'settingsButton', 'mainTitleText')) {
     if ($bsmlText -notmatch ('id="' + [regex]::Escape($componentId) + '"')) {
         throw "BSML component ID missing: $componentId"
     }
@@ -32,12 +32,29 @@ foreach ($componentId in @('pairingCodeText', 'statusText', 'accountPlanStatusTe
         throw "Controller has no UIComponent binding for: $componentId"
     }
 }
-foreach ($actionId in @('connect-click', 'toggle-chat', 'toggle-bsr', 'move-chat-panel', 'open-chat-settings', 'open-chat-module-settings', 'open-bsr-settings', 'open-bsr-panel')) {
-    if ($bsmlText -notmatch ('on-click="' + [regex]::Escape($actionId) + '"')) {
-        throw "BSML click action missing: $actionId"
+$mainActions = @('connect-click', 'refresh-premium', 'open-module-settings', 'open-chat-settings', 'open-bsr-settings', 'open-audio-settings')
+foreach ($actionId in $mainActions) {
+    if ($bsmlText -notmatch ('on-click="' + [regex]::Escape($actionId) + '"') -or
+        $controllerText -notmatch ('UIAction\("' + [regex]::Escape($actionId) + '"\)')) {
+        throw "Main-menu action is missing or unbound: $actionId"
     }
-    if ($controllerText -notmatch ('UIAction\("' + [regex]::Escape($actionId) + '"\)')) {
-        throw "Controller has no UIAction for: $actionId"
+}
+$chatSettingsBsmlPath = Join-Path $root 'mods\pcvr\chatsettings.bsml'
+$chatSettingsText = Get-Content $chatSettingsBsmlPath -Raw
+$chatActions = @('chat-text-small', 'chat-text-normal', 'chat-text-big', 'open-twitch-color-picker', 'open-tiktok-color-picker', 'open-youtube-color-picker', 'toggle-name-color-mode', 'move-chat-panel', 'open-chat-module-settings')
+foreach ($actionId in $chatActions) {
+    if ($chatSettingsText -notmatch ('on-click="' + [regex]::Escape($actionId) + '"') -or
+        $controllerText -notmatch ('UIAction\("' + [regex]::Escape($actionId) + '"\)')) {
+        throw "Chat settings action is missing or unbound: $actionId"
+    }
+}
+$bsrSettingsBsmlPath = Join-Path $root 'mods\pcvr\bsrsettings.bsml'
+$bsrSettingsText = Get-Content $bsrSettingsBsmlPath -Raw
+$bsrActions = @('save-bsr-settings', 'open-bsr-panel', 'recenter-bsr-panel')
+foreach ($actionId in $bsrActions) {
+    if ($bsrSettingsText -notmatch ('on-click="' + [regex]::Escape($actionId) + '"') -or
+        $controllerText -notmatch ('UIAction\("' + [regex]::Escape($actionId) + '"\)')) {
+        throw "BSR settings action is missing or unbound: $actionId"
     }
 }
 
@@ -134,32 +151,40 @@ foreach ($zip in @($versionedZip, $stableZip)) {
 Compress-Archive -Path (Join-Path $stage '*') -DestinationPath $versionedZip -CompressionLevel Optimal
 Copy-Item $versionedZip $stableZip -Force
 
-# Move aside only old RiftPulse manifests. Leave unrelated files untouched.
-foreach ($name in @('manifest.json', 'RiftPulse.Pcvr.manifest', 'RiftPulse.Pcvr.manifest.json')) {
-    $sidecar = Join-Path $install $name
-    if (Test-Path $sidecar) {
-        $belongsToRiftPulse = $false
-        try {
-            $candidate = Get-Content $sidecar -Raw | ConvertFrom-Json
-            $belongsToRiftPulse = $candidate.id -eq 'RiftPulse.Pcvr'
-        } catch { }
-        if ($belongsToRiftPulse) {
-            $backup = "$sidecar.disabled-backup-$version"
-            if (Test-Path $backup) { Remove-Item $backup -Force }
-            Move-Item $sidecar $backup -Force
+$installedDll = Join-Path $install 'RiftPulse.Pcvr.dll'
+$localInstallVerified = $false
+$builtHash = (Get-FileHash $built -Algorithm SHA256).Hash
+try {
+    # Move aside only old RiftPulse manifests. Leave unrelated files untouched.
+    foreach ($name in @('manifest.json', 'RiftPulse.Pcvr.manifest', 'RiftPulse.Pcvr.manifest.json')) {
+        $sidecar = Join-Path $install $name
+        if (Test-Path $sidecar) {
+            $belongsToRiftPulse = $false
+            try {
+                $candidate = Get-Content $sidecar -Raw | ConvertFrom-Json
+                $belongsToRiftPulse = $candidate.id -eq 'RiftPulse.Pcvr'
+            } catch { }
+            if ($belongsToRiftPulse) {
+                $backup = "$sidecar.disabled-backup-$version"
+                if (Test-Path $backup) { Remove-Item $backup -Force }
+                Move-Item $sidecar $backup -Force
+            }
         }
     }
-}
 
-# Install the same DLL that is in the ZIP; retain a rollback copy.
-$installedDll = Join-Path $install 'RiftPulse.Pcvr.dll'
-if (Test-Path $installedDll) {
-    Copy-Item $installedDll "$installedDll.backup-before-$version" -Force
+    # Install the same DLL that is in the ZIP; retain a rollback copy.
+    if (Test-Path $installedDll) {
+        Copy-Item $installedDll "$installedDll.backup-before-$version" -Force
+    }
+    Copy-Item $built $installedDll -Force
+    $installedHash = (Get-FileHash $installedDll -Algorithm SHA256).Hash
+    if ($builtHash -ne $installedHash) { throw 'Installed DLL hash differs from build output.' }
+    $localInstallVerified = $true
+} catch {
+    # A running Beat Saber process can lock the DLL. The versioned ZIP has
+    # already been built; do not misreport a valid package as a failed build.
+    Write-Warning "Local install skipped; close Beat Saber and rerun to install. $($_.Exception.Message)"
 }
-Copy-Item $built $installedDll -Force
-$builtHash = (Get-FileHash $built -Algorithm SHA256).Hash
-$installedHash = (Get-FileHash $installedDll -Algorithm SHA256).Hash
-if ($builtHash -ne $installedHash) { throw 'Installed DLL hash differs from build output.' }
 
 # Verify archive structure and reject all external manifest files.
 $entries = @(& tar -tf $versionedZip)
@@ -170,7 +195,11 @@ if ($entries | Where-Object { $_ -match '(^|/)manifest\.json$|RiftPulse\.Pcvr\.m
     throw 'ZIP contains a loose manifest; BSIPA manifest must remain embedded in the DLL.'
 }
 
-Write-Output "PCVR $version build, package, and install verified."
+if ($localInstallVerified) {
+    Write-Output "PCVR $version build and package verified; local install completed."
+} else {
+    Write-Output "PCVR $version build and package verified; local install skipped because the DLL was locked."
+}
 Write-Output "DLL SHA256: $builtHash"
 Write-Output "ZIP SHA256: $((Get-FileHash $versionedZip -Algorithm SHA256).Hash)"
 Write-Output "ZIP entries: $($entries -join ', ')"

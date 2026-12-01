@@ -1,0 +1,25 @@
+<bg>
+  <vertical child-expand-height="false" spacing="3" pad-left="7" pad-right="7" pad-top="5" pad-bottom="5">
+    <horizontal bg="round-rect-panel" child-expand-height="false" spacing="3" pad-left="6" pad-right="6" pad-top="4" pad-bottom="4">
+      <text text="RIFTPULSE  /  MODULE SETTINGS" font-size="5.2" align="Left"/>
+      <text text="ENABLE OR DISABLE MODULES" font-size="2.8" align="Right"/>
+    </horizontal>
+    <horizontal child-expand-height="false" spacing="2">
+      <vertical bg="round-rect-panel" child-expand-height="false" spacing="2" pad-left="3" pad-right="3" pad-top="3" pad-bottom="3">
+        <text text="CHAT" font-size="4" align="Center"/>
+        <text text="Combined Twitch, TikTok, and YouTube chat." font-size="2.4" align="Center"/>
+        <button text="TOGGLE CHAT" on-click="toggle-chat-module"/>
+      </vertical>
+      <vertical bg="round-rect-panel" child-expand-height="false" spacing="2" pad-left="3" pad-right="3" pad-top="3" pad-bottom="3">
+        <text text="SONG REQUEST" font-size="4" align="Center"/>
+        <text text="Viewer BSR queue, approvals, and downloads." font-size="2.4" align="Center"/>
+        <button text="TOGGLE SONG REQUEST" on-click="toggle-bsr-module"/>
+      </vertical>
+      <vertical bg="round-rect-panel" child-expand-height="false" spacing="2" pad-left="3" pad-right="3" pad-top="3" pad-bottom="3">
+        <text text="TTS / SOUND ALERTS" font-size="4" align="Center"/>
+        <text text="Read chat aloud and play stream event alerts." font-size="2.4" align="Center"/>
+        <button text="TOGGLE AUDIO" on-click="toggle-audio-module"/>
+      </vertical>
+    </horizontal>
+  </vertical>
+</bg>

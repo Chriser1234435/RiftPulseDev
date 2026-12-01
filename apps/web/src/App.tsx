@@ -1,4 +1,6 @@
 import AudioSettingsPanel from "./AudioSettings.tsx";
+import { resolveAudioProfile } from "../../../packages/shared/src/audio-config.ts";
+import type { AudioConfig, TtsSettings } from "../../../packages/shared/src/audio-config.ts";
 import PricingPage from "./PricingPage.tsx";
 import { useCallback, useEffect, useState } from "react";
 import { useRef } from "react";
@@ -8,7 +10,7 @@ import {
   CircleHelp, Command, Download, ExternalLink, Gamepad2, Gift, Headphones, LayoutDashboard,
   Link2, LockKeyhole, LogOut, MessageCircle, Monitor, MoreHorizontal, Music2, CreditCard,
   Plus, Radio, RefreshCw, Settings2, ShieldCheck, SlidersHorizontal, Sparkles,
-  Unplug, Users, WandSparkles, X, Zap,
+  CirclePlay, MessageSquare, Unplug, Users, WandSparkles, X, Zap,
 } from "lucide-react";
 
 type User = { id: string; name: string; email: string };
@@ -29,6 +31,28 @@ function getDailyWheelCountdown(milliseconds: number) {
     seconds: String(totalSeconds % 60).padStart(2, "0"),
   };
 }
+type WebAudioRuntimeState = { config: AudioConfig; moduleEnabled: boolean };
+
+function speakWebTts(text: string, settings: TtsSettings): void {
+  if (!text.trim() || typeof window === "undefined"
+      || !("speechSynthesis" in window)
+      || typeof window.SpeechSynthesisUtterance === "undefined") return;
+  const utterance = new SpeechSynthesisUtterance(text);
+  utterance.lang = settings.language.trim() || "en-US";
+  utterance.rate = Math.max(0.5, Math.min(2, settings.rate));
+  utterance.pitch = Math.max(0.5, Math.min(2, settings.pitch));
+  utterance.volume = Math.max(0, Math.min(1, settings.volume));
+  const voices = window.speechSynthesis.getVoices();
+  const requestedVoice = settings.voice.trim().toLocaleLowerCase();
+  const voice = requestedVoice && requestedVoice !== "default"
+    ? voices.find(candidate => candidate.name.toLocaleLowerCase() === requestedVoice
+        || candidate.voiceURI.toLocaleLowerCase() === requestedVoice)
+    : voices.find(candidate => candidate.lang.toLocaleLowerCase() === utterance.lang.toLocaleLowerCase())
+      ?? voices.find(candidate => candidate.lang.toLocaleLowerCase().startsWith(utterance.lang.slice(0, 2).toLocaleLowerCase()));
+  if (voice) utterance.voice = voice;
+  window.speechSynthesis.speak(utterance);
+}
+
 type ChatMessage = { id: string; provider: ProviderKey; senderName: string; text: string; receivedAt: string; recordType?: "chat" | "event"; eventKind?: string | null; badges: { moderator: boolean; subscriber: boolean; verified: boolean } };
 type SongRequestItem = { id: string; provider: ProviderKey; requesterName: string; beatsaverKey: string; songName: string | null; status: "queued" | "playing" | "downloaded" | "played" | "rejected" | "failed"; resultCode: string | null; createdAt: string };
 type ProviderState = "connected" | "disconnected" | "degraded" | "error" | "unsupported";
@@ -101,15 +125,15 @@ function providerEventAsChatMessage(value: unknown): ChatMessage | null {
 
 
 function ProviderGlyph({ provider }: { provider: ProviderKey }) {
-  const logo = provider === "youtube"
-    ? <img src="/brand-assets/youtube-icon.png" alt="" />
-    : provider === "twitch"
-      ? <img src="/brand-assets/twitch-glitch.svg" alt="" />
-      : <img src="/brand-assets/tiktok-mark.png" alt="" />;
-  const mark = <span className={"provider-brand-mark " + provider} aria-hidden="true">{logo}</span>;
-  return provider === "youtube"
-    ? <a className="provider-brand-link" href="https://www.youtube.com/" target="_blank" rel="noreferrer" aria-label="YouTube">{mark}</a>
-    : mark;
+  const label = provider === "twitch" ? "Twitch" : provider === "youtube" ? "YouTube" : "TikTok";
+  const src = provider === "twitch"
+    ? "/brand-assets/twitch.png"
+    : provider === "youtube"
+      ? "/brand-assets/youtube.png"
+      : "/brand-assets/tiktok.png";
+  return <span className={"provider-brand-mark " + provider} role="img" aria-label={label}>
+    <img src={src} alt="" draggable={false} />
+  </span>;
 }
 const initialEnabled: Record<ModuleKey, boolean> = { chat: true, "bsr-song-request": true };
 
@@ -146,9 +170,9 @@ function App() {
   const [tiktokSaving, setTiktokSaving] = useState(false);
 
   const [notice, setNotice] = useState("");
-  const [command, setCommand] = useState("!bsr");
+  const [command, setCommand] = useState("!BSR");
   const [requesterCooldownSeconds, setRequesterCooldownSeconds] = useState(30);
-  const [queueLimit, setQueueLimit] = useState(25);
+  const [queueLimit, setQueueLimit] = useState(10);
   const [autoSave, setAutoSave] = useState(true);
   const [profileOpen, setProfileOpen] = useState(false);
   const [updatesOpen, setUpdatesOpen] = useState(false);
@@ -157,6 +181,23 @@ function App() {
   const [apiStatus, setApiStatus] = useState<"checking" | "online" | "offline">("checking");
   const [user, setUser] = useState<User | null>(null);
   const [authLoaded, setAuthLoaded] = useState(false);
+  const [accountTier, setAccountTier] = useState<"free" | "premium">("free");
+  const refreshAccountTier = useCallback(async () => {
+    if (!user?.id) {
+      setAccountTier("free");
+      return;
+    }
+    try {
+      const response = await fetch("/api/v1/billing/catalog", {
+        credentials: "include", cache: "no-store",
+      });
+      if (!response.ok) return;
+      const catalog = await response.json().catch(() => null);
+      if (catalog) setAccountTier(catalog.tier === "premium" ? "premium" : "free");
+    } catch {
+      // Keep the last verified plan visible during a temporary network issue.
+    }
+  }, [user?.id]);
   const [authMode, setAuthMode] = useState<"signin" | "signup" | "request-reset" | "reset-password">("signin");
   const [resetToken, setResetToken] = useState("");
   const [resetEmailSent, setResetEmailSent] = useState(false);
@@ -179,6 +220,13 @@ function App() {
   const [songQueueLoading, setSongQueueLoading] = useState(true);
   const [chatLoading, setChatLoading] = useState(true);
   const [chatError, setChatError] = useState(false);
+  const [webAudioRuntime, setWebAudioRuntime] = useState<WebAudioRuntimeState | null>(null);
+  const webTtsActive = !!webAudioRuntime?.moduleEnabled && webAudioRuntime.config.defaults.tts.enabled;
+  const spokenWebTtsMessageIds = useRef(new Set<string>());
+  const webTtsBaselineReady = useRef(false);
+  const lastWebTtsAt = useRef(0);
+  const webTtsPreviewBaselineReady = useRef(false);
+  const lastWebTtsPreviewId = useRef<string | null>(null);
   const [providerHealth, setProviderHealth] = useState<ProviderHealth[]>([]);
   const [viewerAggregate, setViewerAggregate] = useState<ViewerAggregate | null>(null);
   const [healthLoading, setHealthLoading] = useState(true);
@@ -571,6 +619,24 @@ function App() {
 
   useEffect(() => {
     if (!user?.id) {
+      setAccountTier("free");
+      return;
+    }
+    void refreshAccountTier();
+    const onFocus = () => { void refreshAccountTier(); };
+    const onVisibilityChange = () => {
+      if (document.visibilityState === "visible") void refreshAccountTier();
+    };
+    window.addEventListener("focus", onFocus);
+    document.addEventListener("visibilitychange", onVisibilityChange);
+    return () => {
+      window.removeEventListener("focus", onFocus);
+      document.removeEventListener("visibilitychange", onVisibilityChange);
+    };
+  }, [user?.id, refreshAccountTier]);
+
+  useEffect(() => {
+    if (!user?.id) {
       setTourOpen(false);
       setTourCompleted(false);
       return;
@@ -693,8 +759,8 @@ function App() {
           const savedSettings = data.modules["bsr-song-request"]?.settings ?? {};
           const savedCommand = savedSettings.command;
           if (typeof savedCommand === "string" && savedCommand.startsWith("!") && savedCommand.length <= 20) setCommand(savedCommand);
-          if (typeof savedSettings.requesterCooldownSeconds === "number" && Number.isFinite(savedSettings.requesterCooldownSeconds)) setRequesterCooldownSeconds(Math.max(0, Math.min(3600, Math.floor(savedSettings.requesterCooldownSeconds))));
-          if (typeof savedSettings.queueLimit === "number" && Number.isFinite(savedSettings.queueLimit)) setQueueLimit(Math.max(1, Math.min(50, Math.floor(savedSettings.queueLimit))));
+          if (typeof savedSettings.requesterCooldownSeconds === "number" && Number.isFinite(savedSettings.requesterCooldownSeconds)) setRequesterCooldownSeconds(Math.max(0, Math.min(30, Math.floor(savedSettings.requesterCooldownSeconds))));
+          if (typeof savedSettings.queueLimit === "number" && Number.isFinite(savedSettings.queueLimit)) setQueueLimit(Math.max(1, Math.min(10, Math.floor(savedSettings.queueLimit))));
         }
       }).catch(() => {});
     refreshDevices().catch(() => {});
@@ -708,7 +774,7 @@ function App() {
   // Keep YouTube chat and stream events flowing while the Chat module is enabled.
   // Respect the pollingIntervalMillis-derived delay from YouTube and pause while hidden.
   useEffect(() => {
-    if (!user?.id || !enabled.chat) return;
+    if (!user?.id || (!enabled.chat && !webTtsActive)) return;
     let disposed = false;
     let timer: number | undefined;
     const poll = async () => {
@@ -731,7 +797,7 @@ function App() {
       if (timer !== undefined) window.clearTimeout(timer);
       document.removeEventListener("visibilitychange", onVisibilityChange);
     };
-  }, [user?.id, enabled.chat, refreshChat]);
+  }, [user?.id, enabled.chat, webTtsActive, refreshChat]);
 
   useEffect(() => {
     if (!user?.id) return;
@@ -816,7 +882,7 @@ function App() {
       twitchEventSubAutoAttempted, refreshProviderConnections, refreshProviderHealth]);
 
   useEffect(() => {
-    if (!user?.id || (!enabled.chat && !enabled["bsr-song-request"])) return;
+    if (!user?.id || (!enabled.chat && !enabled["bsr-song-request"] && !webTtsActive)) return;
     let disposed = false;
     let socket: WebSocket | null = null;
     let reconnectTimer: number | undefined;
@@ -869,11 +935,103 @@ function App() {
       if (reconnectTimer !== undefined) window.clearTimeout(reconnectTimer);
       socket?.close();
     };
-  }, [user?.id, enabled.chat, enabled["bsr-song-request"]]);
+  }, [user?.id, enabled.chat, enabled["bsr-song-request"], webTtsActive]);
+
+  useEffect(() => {
+    if (!user?.id) {
+      setWebAudioRuntime(null);
+      spokenWebTtsMessageIds.current.clear();
+      webTtsBaselineReady.current = false;
+      webTtsPreviewBaselineReady.current = false;
+      lastWebTtsPreviewId.current = null;
+      lastWebTtsAt.current = 0;
+      window.speechSynthesis?.cancel();
+      return;
+    }
+
+    let disposed = false;
+    const refreshWebAudio = async () => {
+      try {
+        const response = await fetch("/api/v1/audio/config", {
+          credentials: "include", cache: "no-store",
+        });
+        if (!response.ok) return;
+        const payload = await response.json() as {
+          config?: AudioConfig;
+          moduleEnabled?: boolean;
+          webTtsPreviewId?: string | null;
+        };
+        if (disposed || !payload.config) return;
+        const moduleEnabled = payload.moduleEnabled !== false;
+        setWebAudioRuntime({ config: payload.config, moduleEnabled });
+
+        const previewId = typeof payload.webTtsPreviewId === "string" ? payload.webTtsPreviewId : null;
+        if (!webTtsPreviewBaselineReady.current) {
+          webTtsPreviewBaselineReady.current = true;
+          lastWebTtsPreviewId.current = previewId;
+        } else if (previewId && previewId !== lastWebTtsPreviewId.current) {
+          lastWebTtsPreviewId.current = previewId;
+          if (moduleEnabled) {
+            const defaultTts = resolveAudioProfile(payload.config, "twitch").tts;
+            speakWebTts("This is a RiftPulse TTS preview", defaultTts);
+          }
+        }
+      } catch {
+        // Keep the last verified web-audio profile during transient network failures.
+      }
+    };
+
+    void refreshWebAudio();
+    const refreshTimer = window.setInterval(() => { void refreshWebAudio(); }, 4000);
+    return () => {
+      disposed = true;
+      window.clearInterval(refreshTimer);
+    };
+  }, [user?.id]);
+
+  useEffect(() => {
+    if (!user?.id || chatLoading) return;
+    if (!webTtsBaselineReady.current) {
+      for (const message of chatMessages) spokenWebTtsMessageIds.current.add(message.id);
+      webTtsBaselineReady.current = true;
+      return;
+    }
+
+    for (const message of chatMessages) {
+      if (!message?.id || spokenWebTtsMessageIds.current.has(message.id)) continue;
+      spokenWebTtsMessageIds.current.add(message.id);
+      const runtime = webAudioRuntime;
+      if (!runtime || !runtime.moduleEnabled) continue;
+
+      const isEvent = message.recordType === "event" || !!message.eventKind;
+      const profile = resolveAudioProfile(runtime.config, message.provider).tts;
+      if (!profile.enabled || (isEvent ? !profile.speakEvents : !profile.speakChat)) continue;
+
+      const sender = (message.senderName || "Viewer").trim() || "Viewer";
+      let body = (message.text || "").replace(/<[^>]*>/g, " ").replace(/\s+/g, " ").trim();
+      if (!body) continue;
+      if (profile.blockedWords.some(word => word.trim()
+          && body.toLocaleLowerCase().includes(word.trim().toLocaleLowerCase()))) continue;
+
+      const now = Date.now();
+      if (now - lastWebTtsAt.current < Math.max(500, Math.min(15000, profile.cooldownMs))) continue;
+      const spoken = isEvent ? sender + " " + body : sender + " says " + body;
+      const maximum = Math.max(40, Math.min(240, profile.maxChars));
+      const bounded = spoken.length > maximum ? spoken.slice(0, maximum).trimEnd() + "…" : spoken;
+      speakWebTts(bounded, profile);
+      lastWebTtsAt.current = now;
+    }
+
+    if (spokenWebTtsMessageIds.current.size > 500) {
+      const recent = new Set(chatMessages.slice(-250).map(message => message.id));
+      spokenWebTtsMessageIds.current.clear();
+      for (const messageId of recent) spokenWebTtsMessageIds.current.add(messageId);
+    }
+  }, [user?.id, chatLoading, chatMessages, webAudioRuntime]);
 
   // Poll durable chat history as a fallback so messages still appear if realtime delivery is interrupted.
   useEffect(() => {
-    if (!user?.id || !enabled.chat) return;
+    if (!user?.id || (!enabled.chat && !webTtsActive)) return;
     let active = true;
     let loading = false;
     const refreshStoredChat = async () => {
@@ -901,7 +1059,7 @@ function App() {
     };
     const timer = window.setInterval(() => { void refreshStoredChat(); }, 5000);
     return () => { active = false; window.clearInterval(timer); };
-  }, [user?.id, enabled.chat]);
+  }, [user?.id, enabled.chat, webTtsActive]);
 
 
   useEffect(() => {
@@ -1204,8 +1362,8 @@ function App() {
       flash("Use a command starting with ! followed by 1–19 letters, numbers, _ or -.");
       return;
     }
-    const safeCooldown = Math.max(0, Math.min(3600, Math.floor(Number(requesterCooldownSeconds))));
-    const safeQueueLimit = Math.max(1, Math.min(50, Math.floor(Number(queueLimit))));
+    const safeCooldown = Math.max(0, Math.min(30, Math.floor(Number(requesterCooldownSeconds))));
+    const safeQueueLimit = Math.max(1, Math.min(10, Math.floor(Number(queueLimit))));
     if (!Number.isFinite(safeCooldown) || !Number.isFinite(safeQueueLimit)) {
       flash("Enter a valid cooldown and queue size.");
       return;
@@ -1381,7 +1539,6 @@ function App() {
     { label: "Integrations", icon: Link2 },
     { label: "Devices", icon: Gamepad2 },
     { label: "Wheel", icon: Gift },
-    { label: "Pricing", icon: CreditCard },
     { label: "Settings", icon: SlidersHorizontal },
   ];
 
@@ -1460,17 +1617,30 @@ function App() {
           <button onClick={() => setModal("help")}>Explore RiftPulse <ArrowUpRight size={14} /></button>
         </div>
         <button className="nav-item help-nav" aria-label="Support — replay the getting started guide" onClick={startTour}><CircleHelp size={17} /><span>Support</span></button>
-        <div className="sidebar-footer"><div className="avatar"><img className="avatar-image" src="/images/riftpulse-profile.jpg" alt="RiftPulse profile" /></div><div className="footer-profile"><b>{user.name}</b><small>{user.email}</small></div></div>
+        <div className="sidebar-footer"><div className="avatar"><img className="avatar-image" src="/images/riftpulse-profile.jpg" alt="RiftPulse profile" /></div><div className="footer-profile"><b>{user.name}</b><small>{user.email}</small><span className={"profile-plan-indicator " + accountTier}>{accountTier === "premium" ? "Premium plan" : "Free plan"}</span></div></div>
       </aside>
 
       <main className="main-panel">
         <header className="topbar">
-          <div className="breadcrumbs"><span>Workspace</span><span className="crumb-sep">/</span><b>{activeTab}</b></div>
-          <div className="topbar-actions"><button className="icon-button support-trigger" data-tour-target="support" title="Support and getting started guide" aria-label="Support and getting started guide" onClick={startTour}><CircleHelp size={18} /></button><div className="notification-anchor"><button className={"icon-button notification-button" + (updates.some(update => !update.isRead) ? " has-unread" : "")} aria-label="Updates" aria-haspopup="dialog" aria-expanded={updatesOpen} onClick={() => { const next = !updatesOpen; setUpdatesOpen(next); if (next) void refreshUpdates(); }}><Bell size={17} />{updates.some(update => !update.isRead) && <i />}</button>{updatesOpen && <div className="updates-dropdown" role="dialog" aria-label="RiftPulse updates"><div className="updates-header"><div><b>RiftPulse updates</b><small>Website and mod release notes</small></div><button className="updates-close" aria-label="Close updates" onClick={() => setUpdatesOpen(false)}><X size={15} /></button></div><div className="updates-toolbar"><span>{updates.some(update => !update.isRead) ? updates.filter(update => !update.isRead).length + " new update" + (updates.filter(update => !update.isRead).length === 1 ? "" : "s") : "You’re all caught up"}</span>{updates.some(update => !update.isRead) && <button onClick={() => void markUpdatesRead()}>Mark all read</button>}</div><div className="updates-list">{updatesLoading && updates.length === 0 ? <div className="updates-empty"><RefreshCw size={16} className="spin" /> Loading updates…</div> : updates.length === 0 ? <div className="updates-empty"><Bell size={18} /><b>No updates yet</b><span>Website and mod changes will show up here.</span></div> : updates.map(update => <article className={"update-entry" + (update.isRead ? "" : " unread")} key={update.id}><div className="update-entry-top"><span className={"update-tag " + update.category}>{update.category === "both" ? "Website + Mod" : update.category === "mod" ? "Mod update" : "Website update"}</span><time dateTime={update.publishedAt}>{new Date(update.publishedAt).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" })}</time></div><div className="update-entry-title">{update.title}{update.version && <small>{update.version}</small>}</div><p>{update.summary}</p>{update.changes.length > 0 && <ul>{update.changes.map((change, index) => <li key={update.id + "-" + index}>{change}</li>)}</ul>}</article>)}</div></div>}</div><div className="account-menu-anchor"><button className="avatar top-avatar" onClick={() => setProfileOpen(!profileOpen)} aria-label="Account menu" aria-haspopup="menu" aria-expanded={profileOpen}><img className="avatar-image" src="/images/riftpulse-profile.jpg" alt="" /></button>{profileOpen && <div className="profile-menu account-dropdown" role="menu"><div className="account-dropdown-heading"><div className="avatar"><img className="avatar-image" src="/images/riftpulse-profile.jpg" alt="" /></div><span><b>{user.name}</b><small>{user.email}</small></span></div><div className="profile-menu-title">ACCOUNT</div><button role="menuitem" onClick={() => { setProfileOpen(false); setModal("settings"); }}><Settings2 size={15} /> Preferences</button><button role="menuitem" onClick={() => { void signOut(); }}><LogOut size={15} /> Sign out</button></div>}</div></div>
+          <div className="topbar-leading">
+            <button
+              className={"top-pricing-button" + (activeTab === "Pricing" ? " active" : "")}
+              onClick={() => {
+                setActiveTab("Pricing");
+                if (window.location.pathname.replace(/\/+$/, "") !== "/pricing") {
+                  window.history.pushState({}, "", "/pricing");
+                }
+                window.scrollTo({ top: 0, behavior: "smooth" });
+              }}
+              aria-label="Open Prices page"
+            ><CreditCard size={15} /> Prices</button>
+            <div className="breadcrumbs"><span>Workspace</span><span className="crumb-sep">/</span><b>{activeTab}</b></div>
+          </div>
+          <div className="topbar-actions"><button className="icon-button support-trigger" data-tour-target="support" title="Support and getting started guide" aria-label="Support and getting started guide" onClick={startTour}><CircleHelp size={18} /></button><div className="notification-anchor"><button className={"icon-button notification-button" + (updates.some(update => !update.isRead) ? " has-unread" : "")} aria-label="Updates" aria-haspopup="dialog" aria-expanded={updatesOpen} onClick={() => { const next = !updatesOpen; setUpdatesOpen(next); if (next) void refreshUpdates(); }}><Bell size={17} />{updates.some(update => !update.isRead) && <i />}</button>{updatesOpen && <div className="updates-dropdown" role="dialog" aria-label="RiftPulse updates"><div className="updates-header"><div><b>RiftPulse updates</b><small>Website and mod release notes</small></div><button className="updates-close" aria-label="Close updates" onClick={() => setUpdatesOpen(false)}><X size={15} /></button></div><div className="updates-toolbar"><span>{updates.some(update => !update.isRead) ? updates.filter(update => !update.isRead).length + " new update" + (updates.filter(update => !update.isRead).length === 1 ? "" : "s") : "You’re all caught up"}</span>{updates.some(update => !update.isRead) && <button onClick={() => void markUpdatesRead()}>Mark all read</button>}</div><div className="updates-list">{updatesLoading && updates.length === 0 ? <div className="updates-empty"><RefreshCw size={16} className="spin" /> Loading updates…</div> : updates.length === 0 ? <div className="updates-empty"><Bell size={18} /><b>No updates yet</b><span>Website and mod changes will show up here.</span></div> : updates.map(update => <article className={"update-entry" + (update.isRead ? "" : " unread")} key={update.id}><div className="update-entry-top"><span className={"update-tag " + update.category}>{update.category === "both" ? "Website + Mod" : update.category === "mod" ? "Mod update" : "Website update"}</span><time dateTime={update.publishedAt}>{new Date(update.publishedAt).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" })}</time></div><div className="update-entry-title">{update.title}{update.version && <small>{update.version}</small>}</div><p>{update.summary}</p>{update.changes.length > 0 && <ul>{update.changes.map((change, index) => <li key={update.id + "-" + index}>{change}</li>)}</ul>}</article>)}</div></div>}</div><span className={"account-plan-chip " + accountTier} role="status">{accountTier === "premium" ? "Premium plan" : "Free plan"}</span><div className="account-menu-anchor"><button className="avatar top-avatar" onClick={() => setProfileOpen(!profileOpen)} aria-label="Account menu" aria-haspopup="menu" aria-expanded={profileOpen}><img className="avatar-image" src="/images/riftpulse-profile.jpg" alt="" /></button>{profileOpen && <div className="profile-menu account-dropdown" role="menu"><div className="account-dropdown-heading"><div className="avatar"><img className="avatar-image" src="/images/riftpulse-profile.jpg" alt="" /></div><span><b>{user.name}</b><small>{user.email}</small></span></div><div className="profile-menu-title">ACCOUNT</div><button role="menuitem" onClick={() => { setProfileOpen(false); setModal("settings"); }}><Settings2 size={15} /> Preferences</button><button role="menuitem" onClick={() => { void signOut(); }}><LogOut size={15} /> Sign out</button></div>}</div></div>
         </header>
 
         <div className="page-content">
-          {activeTab === "Pricing" ? <PricingPage /> : <>
+          {activeTab === "Pricing" ? <PricingPage onPlanChange={setAccountTier} /> : <>
           <section className="welcome-row">
             <div><div className="eyebrow"><span className="eyebrow-line" /> YOUR STREAMING COMMAND CENTER</div><h1>Make your stream <span>pulse.</span></h1><p className="welcome-sub">Your setup at a glance. Let's get everything connected.</p></div>
             <div className="welcome-actions">{!tourCompleted && <button className="outline-button get-started-button" onClick={startTour}><WandSparkles size={15} /> Get started</button>}<button className="primary-button" onClick={() => { startPairing(); setModal("pair"); }}><Plus size={17} /> Connect a device</button></div>
@@ -1599,10 +1769,10 @@ function App() {
           </section>
 
           <section className="section-block downloads-block" id="downloads" data-tour-target="downloads">
-            <div className="section-heading"><div><div className="section-overline">LATEST MOD BUILDS</div><h3>Beat Saber downloads <span className="subtle-count">03</span></h3><p>Choose the package that matches your Beat Saber platform and game version.</p></div><span className="settings-badge">PCVR + Quest / v0.3.48</span></div>
+            <div className="section-heading"><div><div className="section-overline">LATEST MOD BUILDS</div><h3>Beat Saber downloads <span className="subtle-count">03</span></h3><p>Choose the package that matches your Beat Saber platform and game version.</p></div><span className="settings-badge">PCVR + Quest / v0.4.1</span></div>
             <div className="downloads-grid">
               <article className="panel-card download-card">
-                <div className="download-card-head"><div className="download-platform-icon pcvr-download"><Monitor size={20} /></div><div><b>PCVR</b><small>Windows / Beat Saber 1.40.8</small></div><span className="download-state">v0.3.48 | ZIP BUILT</span></div>
+                <div className="download-card-head"><div className="download-platform-icon pcvr-download"><Monitor size={20} /></div><div><b>PCVR</b><small>Windows / Beat Saber 1.40.8</small></div><span className="download-state">v0.4.1 | ZIP</span></div>
                 <p className="download-step-title">Install PCVR</p>
                 <ol className="download-steps">
                   <li>Download the PCVR ZIP.</li>
@@ -1611,10 +1781,10 @@ function App() {
                   <li>Start Beat Saber once to complete the installation.</li>
                 </ol>
                 <p className="download-platform-note">PCVR only - Windows ZIP - Beat Saber 1.40.8</p>
-                <a className="primary-button download-link" href="/downloads/RiftPulse.Pcvr-0.3.48.zip" download><Download size={15} /> Download PCVR ZIP</a>
+                <a className="primary-button download-link" href="/downloads/RiftPulse.Pcvr-0.4.1.zip" download><Download size={15} /> Download PCVR ZIP</a>
               </article>
               <article className="panel-card download-card">
-                <div className="download-card-head"><div className="download-platform-icon quest-download"><Gamepad2 size={20} /></div><div><b>Quest Standalone</b><small>Meta Quest / Beat Saber 1.40.8</small></div><span className="download-state">v0.3.48 | QMOD</span></div>
+                <div className="download-card-head"><div className="download-platform-icon quest-download"><Gamepad2 size={20} /></div><div><b>Quest Standalone</b><small>Meta Quest / Beat Saber 1.40.8</small></div><span className="download-state">v0.4.1 | QMOD</span></div>
                 <p className="download-step-title">Install Quest 1.40.8</p>
                 <ol className="download-steps">
                   <li>Make sure standalone Beat Saber 1.40.8 is installed on the headset.</li>
@@ -1623,10 +1793,10 @@ function App() {
                   <li>Start Beat Saber once to complete the installation.</li>
                 </ol>
                 <p className="download-platform-note">Quest Standalone only - QMOD - Beat Saber 1.40.8</p>
-                <a className="primary-button download-link" href="/downloads/RiftPulse-Quest-1.40.8-0.3.48-Alpha.qmod" download="RiftPulse-Quest-1.40.8-0.3.48-Alpha.qmod"><Download size={15} /> Download Quest 1.40.8 QMOD</a>
+                <a className="primary-button download-link" href="/downloads/RiftPulse-Quest-1.40.8-0.4.1.qmod" download="RiftPulse-Quest-1.40.8-0.4.1.qmod"><Download size={15} /> Download Quest 1.40.8 QMOD</a>
               </article>
               <article className="panel-card download-card">
-                <div className="download-card-head"><div className="download-platform-icon quest-download"><Gamepad2 size={20} /></div><div><b>Quest Standalone</b><small>Meta Quest / Beat Saber 1.45.3</small></div><span className="download-state">v0.3.48 | QMOD</span></div>
+                <div className="download-card-head"><div className="download-platform-icon quest-download"><Gamepad2 size={20} /></div><div><b>Quest Standalone</b><small>Meta Quest / Beat Saber 1.45.3</small></div><span className="download-state">v0.4.1 | QMOD</span></div>
                 <p className="download-step-title">Install Quest 1.45.3</p>
                 <ol className="download-steps">
                   <li>Make sure standalone Beat Saber 1.45.3 is installed on the headset.</li>
@@ -1635,7 +1805,7 @@ function App() {
                   <li>Start Beat Saber once to complete the installation.</li>
                 </ol>
                 <p className="download-platform-note">Quest Standalone only - QMOD - Beat Saber 1.45.3</p>
-                <a className="primary-button download-link" href="/downloads/RiftPulse-Quest-1.45.3-0.3.48-Alpha.qmod" download="RiftPulse-Quest-1.45.3-0.3.48-Alpha.qmod"><Download size={15} /> Download Quest 1.45.3 QMOD</a>
+                <a className="primary-button download-link" href="/downloads/RiftPulse-Quest-1.45.3-0.4.1.qmod" download="RiftPulse-Quest-1.45.3-0.4.1.qmod"><Download size={15} /> Download Quest 1.45.3 QMOD</a>
               </article>
             </div>
           </section>
@@ -1664,9 +1834,9 @@ function App() {
                   : chatError ? <div className="chat-empty"><CircleHelp size={20} /><div><b>Chat history unavailable</b><p>Check the local API and try again.</p></div></div>
                   : chatMessages.length === 0 ? <div className="chat-empty"><div className="chat-empty-icon"><MessageCircle size={21} /></div><div><b>No live messages yet</b><p>Provider connectors are not authorized yet, so no real messages are being received.</p></div></div>
                   : <div className="chat-message-list">{chatMessages.slice(-8).map(message => {
-                    const provider = providers.find(item => item.key === message.provider);
                     const eventLabel = message.recordType === "event" ? chatEventLabel(message.eventKind) : "";
-                    return <article className={"chat-message-row " + (message.recordType === "event" ? "chat-event-row " : "chat-plain-row ") + (provider?.className ?? "tiktok")} key={message.id}>
+                    return <article className={"chat-message-row " + (message.recordType === "event" ? "chat-event-row" : "chat-plain-row")} key={message.id}>
+                      <ProviderGlyph provider={message.provider} />
                       <div className="chat-message-copy">
                         <p className="chat-message-line">
                           <time>{new Date(message.receivedAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hour12: true })}</time>
@@ -1778,12 +1948,12 @@ function App() {
           </>}
           {modal === "settings" && <><div className="modal-icon purple-modal"><Settings2 size={22} /></div><div className="modal-eyebrow">PREFERENCES</div><h2 id="modal-title">Tune your setup.</h2><p className="modal-copy">Module switches and the BSR command save to your account. Provider OAuth and device preferences remain gated until their integrations are complete.</p>
             <div className="settings-option"><div><b>Automatically save toggles</b><small>Apply module changes immediately.</small></div><button className={`toggle ${autoSave ? "on" : ""}`} role="switch" aria-checked={autoSave} onClick={() => setAutoSave(!autoSave)}><span /></button></div>
-            <div className="field-group"><label htmlFor="command-input">BSR song request command</label><input id="command-input" value={command} maxLength={20} onChange={e => setCommand(e.target.value.replace(/\s/g, ""))} placeholder="!bsr" /><small>Viewers can send a BeatSaver key or map link after this command.</small></div>
+            <div className="field-group"><label htmlFor="command-input">BSR song request command</label><input id="command-input" value={command} maxLength={20} onChange={e => setCommand(e.target.value.replace(/\s/g, ""))} placeholder="!BSR" /><small>Viewers can send a BeatSaver key or map link after this command.</small></div>
             <div className="bsr-settings-grid">
-              <div className="field-group"><label htmlFor="bsr-cooldown">Requester cooldown (seconds)</label><input id="bsr-cooldown" type="number" min="0" max="3600" step="5" value={requesterCooldownSeconds} onChange={e => setRequesterCooldownSeconds(Math.max(0, Math.min(3600, Number(e.target.value))))} /><small>Set to 0 to disable per-viewer cooldown.</small></div>
-              <div className="field-group"><label htmlFor="bsr-queue-limit">Maximum queue size</label><input id="bsr-queue-limit" type="number" min="1" max="50" step="1" value={queueLimit} onChange={e => setQueueLimit(Math.max(1, Math.min(50, Number(e.target.value))))} /><small>Active requests allowed at once (1–50).</small></div>
+              <div className="field-group"><label htmlFor="bsr-cooldown">Requester cooldown (seconds)</label><input id="bsr-cooldown" type="number" min="0" max="30" step="1" value={requesterCooldownSeconds} onChange={e => setRequesterCooldownSeconds(Math.max(0, Math.min(30, Number(e.target.value))))} /><small>Set to 0 to disable per-viewer cooldown.</small></div>
+              <div className="field-group"><label htmlFor="bsr-queue-limit">Maximum songs per viewer</label><input id="bsr-queue-limit" type="number" min="1" max="10" step="1" value={queueLimit} onChange={e => setQueueLimit(Math.max(1, Math.min(10, Number(e.target.value))))} /><small>Each viewer may have 1–10 active requests.</small></div>
             </div>
-            <div className="settings-option"><div><b>Reduced motion</b><small>Respect your device's motion preference.</small></div><span className="settings-badge">PCVR 0.3.30 / Quest 0.3.46 + 0.3.48</span></div>
+            <div className="settings-option"><div><b>Reduced motion</b><small>Respect your device's motion preference.</small></div><span className="settings-badge">PCVR 0.4.1 / Quest 0.4.1</span></div>
             <button className="primary-button modal-submit" onClick={() => void saveSettings()}>Save settings to account <Check size={15} /></button>
           </>}
           {modal === "help" && <><div className="modal-icon purple-modal"><Headphones size={22} /></div><div className="modal-eyebrow">RIFTPULSE GUIDE</div><h2 id="modal-title">Ready when you are.</h2><p className="modal-copy">RiftPulse connects your livestream community with Beat Saber. V1 is focused on two modules: in-game Chat and BSR Song Request.</p><div className="help-list"><div><MessageCircle size={18} /><span><b>Chat</b><small>Bring supported live messages into your game.</small></span></div><div><Music2 size={18} /><span><b>BSR Song Request</b><small>Queue viewer song requests with configurable commands.</small></span></div><div><Gamepad2 size={18} /><span><b>Pair your game</b><small>Use the in-game five-digit pairing flow once the mod is installed.</small></span></div></div><button className="primary-button modal-submit" onClick={() => { setModal(null); startPairing(); setModal("pair"); }}>Connect a device <ArrowUpRight size={15} /></button></>}

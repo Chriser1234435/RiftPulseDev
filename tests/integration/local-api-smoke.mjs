@@ -11,7 +11,7 @@ assert.equal(health.apiVersion, "v1");
 const versionResponse = await fetch(`${baseUrl}/api/v1/version`);
 assert.equal(versionResponse.status, 200);
 const version = await versionResponse.json();
-assert.deepEqual(version.modules, ["chat", "bsr-song-request"]);
+assert.deepEqual(version.modules, ["chat", "bsr-song-request", "tts-sound-alerts"]);
 
 const challengeResponse = await fetch(`${baseUrl}/api/v1/pairing/challenges`, {
   method: "POST",

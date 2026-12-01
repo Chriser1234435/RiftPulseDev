@@ -1,8 +1,8 @@
-RiftPulse PCVR 0.3.48
+RiftPulse PCVR 0.4.1
 Beat Saber PCVR 1.40.8
 
 Install:
-1. Extract RiftPulse.Pcvr-0.3.48.zip into the Beat Saber game folder.
+1. Extract RiftPulse.Pcvr-0.4.1.zip into the Beat Saber game folder.
 2. Keep the Plugins folder structure so RiftPulse.Pcvr.dll lands in Plugins.
 3. Start Beat Saber and open RiftPulse from the Mods panel.
 

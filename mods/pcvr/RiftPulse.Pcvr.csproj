@@ -6,11 +6,12 @@
     <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
     <AssemblyName>RiftPulse.Pcvr</AssemblyName>
     <RootNamespace>RiftPulse.Pcvr</RootNamespace>
-    <Version>0.3.48</Version>
+    <Version>0.4.1</Version>
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="Plugin.cs" />
     <Compile Include="RiftPulseFlowCoordinator.cs" />
+    <Compile Include="RiftPulseChatColorPicker.cs" />
     <Compile Include="RiftPulseChatPanel.cs" />
     <Compile Include="RiftPulseSongRequestPanel.cs" />
     <Compile Include="RiftPulseAudioRuntime.cs" />
@@ -28,6 +29,21 @@
     </EmbeddedResource>
     <EmbeddedResource Include="bsrsettings.bsml">
       <LogicalName>RiftPulse.Pcvr.bsrsettings.bsml</LogicalName>
+    </EmbeddedResource>
+    <EmbeddedResource Include="moduleSettings.bsml">
+      <LogicalName>RiftPulse.Pcvr.moduleSettings.bsml</LogicalName>
+    </EmbeddedResource>
+    <EmbeddedResource Include="audioSettings.bsml">
+      <LogicalName>RiftPulse.Pcvr.audioSettings.bsml</LogicalName>
+    </EmbeddedResource>
+    <EmbeddedResource Include="brand-assets\twitch.png">
+      <LogicalName>RiftPulse.Pcvr.brand-assets.twitch.png</LogicalName>
+    </EmbeddedResource>
+    <EmbeddedResource Include="brand-assets\youtube.png">
+      <LogicalName>RiftPulse.Pcvr.brand-assets.youtube.png</LogicalName>
+    </EmbeddedResource>
+    <EmbeddedResource Include="brand-assets\tiktok.png">
+      <LogicalName>RiftPulse.Pcvr.brand-assets.tiktok.png</LogicalName>
     </EmbeddedResource>
     <Reference Include="System.Speech" />
     <PackageReference Include="Microsoft.NETFramework.ReferenceAssemblies.net472" Version="1.0.3" PrivateAssets="All" />
@@ -67,6 +83,10 @@
     <Reference Include="UnityEngine.JSONSerializeModule"><HintPath>C:\Users\chris\BSManager\BSInstances\1.40.8\Beat Saber_Data\Managed\UnityEngine.JSONSerializeModule.dll</HintPath><Private>false</Private></Reference>
     <Reference Include="UnityEngine.UI">
       <HintPath>C:\Users\chris\BSManager\BSInstances\1.40.8\Beat Saber_Data\Managed\UnityEngine.UI.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="UnityEngine.ImageConversionModule">
+      <HintPath>C:\Users\chris\BSManager\BSInstances\1.40.8\Beat Saber_Data\Managed\UnityEngine.ImageConversionModule.dll</HintPath>
       <Private>false</Private>
     </Reference>
     <Reference Include="UnityEngine.AudioModule">

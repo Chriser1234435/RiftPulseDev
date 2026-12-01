@@ -7,7 +7,14 @@
       </vertical>
       <text text="LIVE QUEUE CONTROLS" font-size="3.2" align="Right"/>
     </horizontal>
-    <text text="These settings sync to your RiftPulse account and apply to connected chat providers." font-size="2.8" align="Center"/>
+    <text text="These settings sync to your RiftPulse account. Lobby and In-Game panel layouts can be edited separately." font-size="2.8" align="Center"/>
+    <vertical bg="round-rect-panel" child-expand-height="false" spacing="2" pad-left="6" pad-right="6" pad-top="3" pad-bottom="3">
+      <text id="bsrProfileLabel" text="EDITING: LOBBY PROFILE" font-size="3.2" align="Center"/>
+      <horizontal child-expand-height="false" spacing="2">
+        <button text="EDIT LOBBY" on-click="bsr-edit-lobby-profile"/>
+        <button text="EDIT IN-GAME" on-click="bsr-edit-game-profile"/>
+      </horizontal>
+    </vertical>
     <vertical bg="round-rect-panel" child-expand-height="false" spacing="3" pad-left="6" pad-right="6" pad-top="4" pad-bottom="4">
       <text text="VIEWER COMMAND" font-size="3.5" align="Left"/>
       <string-setting text="SONG REQUEST COMMAND" value="bsr-command" bind-value="true" apply-on-change="true"/>
@@ -15,9 +22,10 @@
     </vertical>
     <vertical bg="round-rect-panel" child-expand-height="false" spacing="3" pad-left="6" pad-right="6" pad-top="4" pad-bottom="4">
       <text text="QUEUE PROTECTION" font-size="3.5" align="Left"/>
-      <slider-setting text="REQUESTER COOLDOWN  /  SECONDS" value="bsr-cooldown" bind-value="true" min="0" max="3600" increment="5" show-buttons="true" apply-on-change="true"/>
-      <slider-setting text="MAXIMUM QUEUE SIZE" value="bsr-queue-limit" bind-value="true" min="1" max="50" increment="1" show-buttons="true" apply-on-change="true"/>
+      <slider-setting text="REQUESTER COOLDOWN  /  SECONDS" value="bsr-cooldown" bind-value="true" min="0" max="30" increment="1" show-buttons="true" apply-on-change="true"/>
+      <slider-setting text="MAXIMUM SONGS PER VIEWER (1–10)" value="bsr-queue-limit" bind-value="true" min="1" max="10" increment="1" show-buttons="true" apply-on-change="true"/>
       <button text="SAVE BSR SETTINGS" on-click="save-bsr-settings"/>
+      <button text="OPEN SONG REQUEST QUEUE" on-click="open-bsr-panel"/>
     </vertical>
     <vertical bg="round-rect-panel" child-expand-height="false" spacing="3" pad-left="6" pad-right="6" pad-top="4" pad-bottom="4">
       <text text="FLOATING BSR PANEL DISPLAY" font-size="3.5" align="Left"/>
@@ -32,6 +40,6 @@
       <slider-setting text="ROLL  /  Z" value="bsr-panel-rotation-z" bind-value="true" min="-180" max="180" increment="1" show-buttons="true" apply-on-change="true"/>
       <button text="RE-CENTER REQUEST PANEL" on-click="recenter-bsr-panel"/>
     </vertical>
-    <text text="A zero-second cooldown disables requester cooldown. Queue size is limited to 1–50 songs." font-size="2.7" align="Center"/>
+    <text text="A zero-second cooldown disables requester cooldown. Each viewer may have 1–10 active song requests." font-size="2.7" align="Center"/>
   </vertical>
 </bg>

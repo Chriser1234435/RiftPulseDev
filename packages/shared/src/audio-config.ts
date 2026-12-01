@@ -172,8 +172,8 @@ function limitAudioProfile(profile: AudioProfile, tier: AudioTier): AudioProfile
   const rate = (value: number) => Math.max(limits.minTtsRate, Math.min(limits.maxTtsRate, value));
   return {
     tts: {
+      // Voice selection is a setting, not a Premium-only usage limit.
       ...tts,
-      voice: tier === "free" ? "default" : tts.voice,
       rate: rate(tts.rate),
       pitch: rate(tts.pitch),
       maxChars: Math.min(tts.maxChars, limits.maxTtsChars),
@@ -196,7 +196,7 @@ export function applyAudioTierLimits(config: AudioConfig, tier: AudioTier): Audi
   return { version: 1, defaults, platformOverrides };
 }
 
-/** A 24-hour pass unlocks Premium TTS settings only; sound storage and mappings stay on Free limits. */
+/** A 24-hour pass raises TTS usage limits only; sound storage and mappings stay on Free limits. */
 export function applyAudioTtsPassLimits(config: AudioConfig): AudioConfig {
   const free = applyAudioTierLimits(config, "free");
   const premiumTts = limitAudioProfile(config.defaults, "premium").tts;

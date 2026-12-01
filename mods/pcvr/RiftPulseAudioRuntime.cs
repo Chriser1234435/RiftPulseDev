@@ -3,6 +3,7 @@ using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Globalization;
 using System.Net.Http;
 using System.Net.Http.Headers;
 using System.Speech.Synthesis;
@@ -53,6 +54,7 @@ namespace RiftPulse.Pcvr
             public AudioAsset[]? assets;
             public string? tier;
             public bool hasTtsPass;
+            public bool moduleEnabled = true;
         }
         [Serializable] private sealed class AudioConfig
         {
@@ -247,15 +249,15 @@ namespace RiftPulse.Pcvr
 
         private static void ProcessNewMessage(FeedMessage message)
         {
+            if (_config?.moduleEnabled == false) return;
             var profile = GetProfile(message.provider);
             if (profile == null) return;
             var eventKind = message.eventKind ?? "";
             var isEvent = !string.IsNullOrEmpty(eventKind);
 
-            var tts = profile.tts;
-            if (tts != null && tts.enabled && (isEvent ? tts.speakEvents : tts.speakChat))
-                QueueSpeech(message, tts, isEvent);
-
+            // Live TTS is spoken by the signed-in RiftPulse website. The PCVR
+            // runtime only plays downloaded event sounds so speech is not duplicated
+            // through the headset.
             if (!isEvent) return;
             var sounds = profile.soundAlerts;
             if (sounds == null || !sounds.enabled || sounds.events == null) return;
@@ -529,6 +531,167 @@ namespace RiftPulse.Pcvr
                 return null;
             }
             return clip;
+        }
+
+
+
+        internal static bool TtsEnabled => _config?.config?.defaults?.tts?.enabled ?? false;
+        internal static bool SoundAlertsEnabled => _config?.config?.defaults?.soundAlerts?.enabled ?? false;
+        internal static float TtsRate => _config?.config?.defaults?.tts?.rate ?? 1f;
+        internal static float TtsPitch => _config?.config?.defaults?.tts?.pitch ?? 1f;
+        internal static float TtsVolume => _config?.config?.defaults?.tts?.volume ?? 0.8f;
+        internal static float SoundMasterVolume => _config?.config?.defaults?.soundAlerts?.volume ?? 0.8f;
+        internal static float SoundEventVolume(string eventKind) =>
+            Mathf.Clamp01(GetMapping(_config?.config?.defaults?.soundAlerts?.events, eventKind)?.volume ?? 1f);
+
+        internal static void RefreshNow()
+        {
+            _nextConfigRefreshAt = 0f;
+            if (!_configRequestInFlight) _ = RefreshConfigAsync();
+        }
+
+        internal static void TestTtsPreview()
+        {
+            var settings = _config?.config?.defaults?.tts ?? new TtsSettings();
+            const string spoken = "This is a RiftPulse TTS preview";
+            var rate = Mathf.Clamp(settings.rate, 0.5f, 2f);
+            var pitch = Mathf.Clamp(settings.pitch, 0.5f, 2f);
+            var volume = Mathf.Clamp01(settings.volume);
+            var voice = settings.voice ?? "default";
+
+            // The preview is synthesized and played by Beat Saber itself. It
+            // does not require the website dashboard to remain open.
+            _ = Task.Run(() =>
+            {
+                try
+                {
+                    byte[] wave;
+                    using (var synthesizer = new SpeechSynthesizer())
+                    using (var stream = new MemoryStream())
+                    {
+                        synthesizer.Rate = Mathf.Clamp(Mathf.RoundToInt((rate - 1f) * 8f), -10, 10);
+                        synthesizer.Volume = 100;
+                        if (!string.IsNullOrWhiteSpace(voice) &&
+                            !string.Equals(voice, "default", StringComparison.OrdinalIgnoreCase))
+                        {
+                            try { synthesizer.SelectVoice(voice); } catch { }
+                        }
+                        synthesizer.SetOutputToWaveStream(stream);
+                        synthesizer.Speak(spoken);
+                        wave = stream.ToArray();
+                    }
+                    PendingMainThread.Enqueue(() =>
+                    {
+                        if (_ttsSource == null) _ttsSource = CreateAudioSource("RiftPulse Text To Speech");
+                        PlayWave(wave, _ttsSource, volume, pitch, "RiftPulse TTS Preview");
+                    });
+                }
+                catch (Exception exception)
+                {
+                    Debug.LogWarning("[RiftPulse] Could not synthesize the in-game TTS preview: " + exception.Message);
+                }
+            });
+        }
+
+        internal static void TestSoundPreview(string eventKind)
+        {
+            if (_config?.moduleEnabled == false) return;
+            var sounds = _config?.config?.defaults?.soundAlerts;
+            if (sounds == null || !sounds.enabled || sounds.events == null) return;
+            var mapping = GetMapping(sounds.events, eventKind);
+            if (mapping == null || !mapping.enabled || string.IsNullOrWhiteSpace(mapping.assetId)) return;
+            PlayOrLoadSound(mapping.assetId!, Mathf.Clamp01(sounds.volume) * Mathf.Clamp01(mapping.volume));
+        }
+
+        internal static async Task SetFeatureEnabledAsync(string feature, bool enabled)
+        {
+            if (feature != "tts" && feature != "soundAlerts") return;
+            using (var request = new HttpRequestMessage(new HttpMethod("PATCH"), ConfigUrl))
+            {
+                request.Headers.Authorization = new AuthenticationHeaderValue(
+                    "Bearer", RiftPulsePairingViewController.DeviceCredential);
+                request.Content = new StringContent(
+                    "{\"feature\":\"" + feature + "\",\"enabled\":" + (enabled ? "true" : "false") + "}",
+                    System.Text.Encoding.UTF8, "application/json");
+                using (var response = await Http.SendAsync(request).ConfigureAwait(false))
+                {
+                    if (!response.IsSuccessStatusCode)
+                        throw new InvalidOperationException("Audio setting update failed (HTTP " + (int)response.StatusCode + ").");
+                }
+            }
+            RefreshNow();
+        }
+
+        internal static async Task SetNumericSettingAsync(string feature, string field, float value, string? eventKind = null)
+        {
+            var allowed = feature == "tts"
+                ? field == "rate" || field == "pitch" || field == "volume"
+                : feature == "soundAlerts" && field == "volume";
+            if (!allowed || float.IsNaN(value) || float.IsInfinity(value)) return;
+            value = Mathf.Clamp(value, 0f, 2f);
+            var body = "{\"feature\":\"" + feature + "\",\"settings\":{\"" + field + "\":" +
+                value.ToString("R", CultureInfo.InvariantCulture) + "}" +
+                (string.IsNullOrWhiteSpace(eventKind) ? "" : ",\"event\":\"" + eventKind + "\"") + "}";
+            using (var request = new HttpRequestMessage(new HttpMethod("PATCH"), ConfigUrl))
+            {
+                request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", RiftPulsePairingViewController.DeviceCredential);
+                request.Content = new StringContent(body, System.Text.Encoding.UTF8, "application/json");
+                using (var response = await Http.SendAsync(request).ConfigureAwait(false))
+                {
+                    if (!response.IsSuccessStatusCode)
+                        throw new InvalidOperationException("Audio setting update failed (HTTP " + (int)response.StatusCode + ").");
+                }
+            }
+            RefreshNow();
+        }
+
+        internal static async Task DownloadAllSoundsAsync()
+        {
+            var assets = _config?.assets;
+            if (assets == null || assets.Length == 0) return;
+            foreach (var asset in assets)
+            {
+                if (string.IsNullOrWhiteSpace(asset.id) || ClipCache.ContainsKey(asset.id) || AssetLoads.Contains(asset.id)) continue;
+                await DownloadAssetForPreloadAsync(asset.id).ConfigureAwait(false);
+            }
+        }
+
+        private static async Task DownloadAssetForPreloadAsync(string assetId)
+        {
+            var localPath = AssetPath(assetId);
+            if (File.Exists(localPath))
+            {
+                try
+                {
+                    var clip = DecodeWave(File.ReadAllBytes(localPath), "RiftPulse " + assetId);
+                    if (clip != null)
+                    {
+                        PendingMainThread.Enqueue(() => ClipCache[assetId] = clip);
+                        return;
+                    }
+                }
+                catch { }
+            }
+            using (var request = new HttpRequestMessage(HttpMethod.Get, AssetUrl + Uri.EscapeDataString(assetId) + "?encoding=base64"))
+            {
+                request.Headers.Authorization = new AuthenticationHeaderValue(
+                    "Bearer", RiftPulsePairingViewController.DeviceCredential);
+                using (var response = await Http.SendAsync(request).ConfigureAwait(false))
+                {
+                    if (!response.IsSuccessStatusCode) throw new InvalidOperationException("Sound download failed (HTTP " + (int)response.StatusCode + ").");
+                    var json = await response.Content.ReadAsStringAsync().ConfigureAwait(false);
+                    var envelope = JsonUtility.FromJson<AudioBinaryEnvelope>(json);
+                    if (string.IsNullOrWhiteSpace(envelope?.contentBase64)) return;
+                    var bytes = System.Convert.FromBase64String(envelope.contentBase64);
+                    Directory.CreateDirectory(Path.GetDirectoryName(localPath)!);
+                    File.WriteAllBytes(localPath, bytes);
+                    PendingMainThread.Enqueue(() =>
+                    {
+                        var clip = DecodeWave(bytes, "RiftPulse " + assetId);
+                        if (clip != null) ClipCache[assetId] = clip;
+                    });
+                }
+            }
         }
 
         private static string ReadAscii(byte[] bytes, int offset, int count)

@@ -20,7 +20,7 @@ namespace RiftPulse.Pcvr
     {
         private const string ApiBase = "https://app.riftpulse.me/api/v1";
         private const string GameVersion = "1.40.8_7379";
-        private const string ModVersion = "0.3.48";
+        private const string ModVersion = "0.4.1";
         private static readonly HttpClient Http = new HttpClient { Timeout = TimeSpan.FromSeconds(12) };
         private bool _connecting;
 
@@ -29,6 +29,7 @@ namespace RiftPulse.Pcvr
         public string AccountPlanStatus { get; private set; } = "ACCOUNT PLAN: CHECKING";
         public string ChatToggleLabel { get; private set; } = "CHAT MODULE: OFF (UI PREVIEW)";
         public string BsrToggleLabel { get; private set; } = "BSR MODULE: OFF (UI PREVIEW)";
+        public string AudioToggleLabel { get; private set; } = "TTS / SOUND ALERTS: OFF";
         public string ModulePreviewStatus { get; private set; } = "";
 
         // BSML does not interpolate {property} placeholders in ordinary text/button
@@ -45,8 +46,8 @@ namespace RiftPulse.Pcvr
         [UIComponent("connectButton")]
         private Button _connectButton = null!;
 
-        [UIComponent("customizeChatPanelButton")]
-        private Button _customizeChatPanelButton = null!;
+        [UIComponent("premiumRefreshButton")]
+        private Button _premiumRefreshButton = null!;
 
         [UIComponent("chatToggleButton")]
         private Button _chatToggleButton = null!;
@@ -54,10 +55,21 @@ namespace RiftPulse.Pcvr
         [UIComponent("bsrToggleButton")]
         private Button _bsrToggleButton = null!;
 
+        [UIComponent("audioOpenButton")]
+        private Button _audioOpenButton = null!;
+
+        [UIComponent("settingsButton")]
+        private Button _settingsButton = null!;
+
+        [UIComponent("mainTitleText")]
+        private TextMeshProUGUI _mainTitleText = null!;
+
         private TextMeshProUGUI? _connectButtonText;
-        private TextMeshProUGUI? _customizeChatPanelButtonText;
         private TextMeshProUGUI? _chatToggleButtonText;
         private TextMeshProUGUI? _bsrToggleButtonText;
+        private TextMeshProUGUI? _audioOpenButtonText;
+        private TextMeshProUGUI? _settingsButtonText;
+        private bool _audioPreviewEnabled;
 
         [UIAction("#post-parse")]
         public void OnPostParse()
@@ -65,39 +77,58 @@ namespace RiftPulse.Pcvr
             _connectButtonText = _connectButton != null
                 ? _connectButton.GetComponentInChildren<TextMeshProUGUI>()
                 : null;
-            _customizeChatPanelButtonText = _customizeChatPanelButton != null
-                ? _customizeChatPanelButton.GetComponentInChildren<TextMeshProUGUI>(true)
-                : null;
-            if (_customizeChatPanelButton != null)
-            {
-                _customizeChatPanelButton.gameObject.SetActive(true);
-                _customizeChatPanelButton.interactable = true;
-                var buttonImage = _customizeChatPanelButton.GetComponentInChildren<Image>(true);
-                if (buttonImage != null) buttonImage.color = new Color(0.42f, 0.24f, 0.78f, 1f);
-            }
-            if (_customizeChatPanelButtonText != null)
-            {
-                _customizeChatPanelButtonText.gameObject.SetActive(true);
-                _customizeChatPanelButtonText.enabled = true;
-                _customizeChatPanelButtonText.color = Color.white;
-                _customizeChatPanelButtonText.alpha = 1f;
-            }
             _chatToggleButtonText = _chatToggleButton != null
                 ? _chatToggleButton.GetComponentInChildren<TextMeshProUGUI>()
                 : null;
             _bsrToggleButtonText = _bsrToggleButton != null
                 ? _bsrToggleButton.GetComponentInChildren<TextMeshProUGUI>()
                 : null;
+            if (_chatToggleButton != null) TintButton(_chatToggleButton, new Color(0.94f, 0.34f, 0.40f, 1f));
+            if (_bsrToggleButton != null) TintButton(_bsrToggleButton, new Color(0.94f, 0.34f, 0.40f, 1f));
+            _audioOpenButtonText = _audioOpenButton != null
+                ? _audioOpenButton.GetComponentInChildren<TextMeshProUGUI>() : null;
+            _settingsButtonText = _settingsButton != null
+                ? _settingsButton.GetComponentInChildren<TextMeshProUGUI>() : null;
+            if (_audioOpenButton != null) TintButton(_audioOpenButton, new Color(0.94f, 0.34f, 0.40f, 1f));
+            if (_connectButton != null) TintButton(_connectButton, new Color(0.22f, 0.48f, 0.92f, 1f));
+            if (_premiumRefreshButton != null) TintButton(_premiumRefreshButton, new Color(0.22f, 0.48f, 0.92f, 1f));
+            if (_chatToggleButton != null) TintButton(_chatToggleButton, new Color(0.94f, 0.34f, 0.40f, 1f));
+            if (_bsrToggleButton != null) TintButton(_bsrToggleButton, new Color(0.94f, 0.34f, 0.40f, 1f));
+            if (_audioOpenButtonText != null) StyleOutlinedButtonText(_audioOpenButtonText);
+            if (_connectButtonText != null) StyleOutlinedButtonText(_connectButtonText);
+            if (_premiumRefreshButton != null)
+            {
+                var refreshText = _premiumRefreshButton.GetComponentInChildren<TextMeshProUGUI>();
+                if (refreshText != null) StyleOutlinedButtonText(refreshText);
+            }
+            if (_chatToggleButtonText != null) StyleOutlinedButtonText(_chatToggleButtonText);
+            if (_bsrToggleButtonText != null) StyleOutlinedButtonText(_bsrToggleButtonText);
 
-            if (_connectButton == null || _pairingCodeText == null || _statusText == null ||
-                _accountPlanStatusText == null || _connectButtonText == null || _customizeChatPanelButtonText == null ||
-                _chatToggleButtonText == null || _bsrToggleButtonText == null)
+            if (_connectButton == null || _premiumRefreshButton == null || _pairingCodeText == null || _statusText == null ||
+                _accountPlanStatusText == null || _connectButtonText == null || _mainTitleText == null ||
+                _chatToggleButtonText == null || _bsrToggleButtonText == null || _audioOpenButtonText == null || _settingsButtonText == null)
             {
                 StatusText = "A RiftPulse menu control could not initialize. Reinstall the PCVR package and check the BSML dependency.";
             }
 
             RefreshUi();
             _ = ResumeDevicePairing();
+        }
+
+        private static void TintButton(Button button, Color color)
+        {
+            var image = button.GetComponent<Image>();
+            if (image != null) image.color = color;
+            var childImage = button.GetComponentInChildren<Image>(true);
+            if (childImage != null) childImage.color = color;
+        }
+
+        private static void StyleOutlinedButtonText(TextMeshProUGUI label)
+        {
+            label.color = Color.black;
+            label.outlineColor = Color.white;
+            label.outlineWidth = 0.18f;
+            label.fontStyle |= FontStyles.Bold;
         }
 
         private async Task ResumeDevicePairing()
@@ -144,21 +175,31 @@ namespace RiftPulse.Pcvr
         {
             if (_pairingCodeText != null) _pairingCodeText.text = PairingCode;
             if (_connectButtonText != null)
-                _connectButtonText.text = _connecting ? "GENERATING CODE..." :
-                    (_hasPairedThisSession ? "GENERATE NEW CODE" : "GENERATE SECURE CODE");
-            if (_customizeChatPanelButtonText != null) _customizeChatPanelButtonText.text = "OPEN DISPLAY LAB";
+                _connectButtonText.text = _connecting ? "CONNECTING..." :
+                    (_hasPairedThisSession ? "DISCONNECT" : "GENERATE PAIRING CODE");
+            if (_mainTitleText != null)
+                _mainTitleText.text = AccountPlanStatus.IndexOf("PREMIUM", StringComparison.OrdinalIgnoreCase) >= 0
+                    ? "RIFTPULSE  /  PREMIUM" : "RIFTPULSE";
+            if (_audioOpenButtonText != null) _audioOpenButtonText.text = "TTS / SOUND ALERTS";
+            if (_chatToggleButtonText != null) _chatToggleButtonText.text = "CHAT";
+            if (_bsrToggleButtonText != null) _bsrToggleButtonText.text = "SONG REQUEST";
             var visibleStatus = string.IsNullOrWhiteSpace(ModulePreviewStatus)
                 ? StatusText : ModulePreviewStatus;
             if (_statusText != null) _statusText.text = CompactStatus(visibleStatus, 38);
             if (_accountPlanStatusText != null) _accountPlanStatusText.text = AccountPlanStatus;
-            if (_chatToggleButtonText != null) _chatToggleButtonText.text = ChatToggleLabel;
-            if (_bsrToggleButtonText != null) _bsrToggleButtonText.text = BsrToggleLabel;
+            if (_chatToggleButtonText != null) _chatToggleButtonText.text = "CHAT";
+            if (_bsrToggleButtonText != null) _bsrToggleButtonText.text = "SONG REQUEST";
+            if (_chatToggleButton != null) _chatToggleButton.interactable = _hasPairedThisSession && _chatPreviewEnabled;
+            if (_bsrToggleButton != null) _bsrToggleButton.interactable = _hasPairedThisSession && _bsrPreviewEnabled;
+            if (_audioOpenButton != null) _audioOpenButton.interactable = _hasPairedThisSession && _audioPreviewEnabled;
+            if (_connectButton != null) _connectButton.interactable = !_connecting;
         }
 
         internal void SetAccountPlanStatus(string status)
         {
             AccountPlanStatus = CompactStatus(status, 40);
             if (_accountPlanStatusText != null) _accountPlanStatusText.text = AccountPlanStatus;
+            if (_mainTitleText != null) _mainTitleText.text = AccountPlanStatus.IndexOf("PREMIUM", StringComparison.OrdinalIgnoreCase) >= 0 ? "RIFTPULSE  /  PREMIUM" : "RIFTPULSE";
         }
 
         private bool _hasPairedThisSession;
@@ -168,8 +209,9 @@ namespace RiftPulse.Pcvr
         public RiftPulsePairingViewController()
         {
             LoadModulePreviewSettings();
-            ChatToggleLabel = _chatPreviewEnabled ? "CHAT MODULE: ON (LOCAL SAVED PREVIEW)" : "CHAT MODULE: OFF (LOCAL SAVED PREVIEW)";
-            BsrToggleLabel = _bsrPreviewEnabled ? "BSR MODULE: ON (LOCAL SAVED PREVIEW)" : "BSR MODULE: OFF (LOCAL SAVED PREVIEW)";
+            ChatToggleLabel = _chatPreviewEnabled ? "CHAT MODULE: ON" : "CHAT MODULE: OFF";
+            BsrToggleLabel = _bsrPreviewEnabled ? "SONG REQUEST" : "SONG REQUEST DISABLED";
+            AudioToggleLabel = _audioPreviewEnabled ? "TTS / SOUND ALERTS" : "TTS / SOUND ALERTS DISABLED";
         }
 
         private static string SettingsPath
@@ -188,6 +230,7 @@ namespace RiftPulse.Pcvr
                 var values = File.ReadAllLines(SettingsPath);
                 _chatPreviewEnabled = values.Length > 0 && values[0] == "1";
                 _bsrPreviewEnabled = values.Length > 1 && values[1] == "1";
+                _audioPreviewEnabled = values.Length <= 2 || values[2] == "1";
             }
             catch (IOException) { }
             catch (UnauthorizedAccessException) { }
@@ -197,7 +240,7 @@ namespace RiftPulse.Pcvr
         {
             try
             {
-                File.WriteAllLines(SettingsPath, new[] { _chatPreviewEnabled ? "1" : "0", _bsrPreviewEnabled ? "1" : "0" });
+                File.WriteAllLines(SettingsPath, new[] { _chatPreviewEnabled ? "1" : "0", _bsrPreviewEnabled ? "1" : "0", _audioPreviewEnabled ? "1" : "0" });
             }
             catch (IOException)
             {
@@ -227,6 +270,10 @@ namespace RiftPulse.Pcvr
             await SaveModuleSetting("chat", _chatPreviewEnabled);
         }
 
+        internal bool IsChatEnabled => _chatPreviewEnabled;
+        internal bool IsBsrEnabled => _bsrPreviewEnabled;
+        internal bool IsAudioModuleEnabled => _audioPreviewEnabled;
+
         [UIAction("toggle-bsr")]
         public async void ToggleBsrPreview()
         {
@@ -242,18 +289,19 @@ namespace RiftPulse.Pcvr
             RefreshUi();
             await SaveModuleSetting("bsr-song-request", _bsrPreviewEnabled);
         }
-        internal static string BsrCommand = "!bsr";
+        internal static string BsrCommand = "!BSR";
         internal static float BsrRequesterCooldownSeconds = 30f;
-        internal static float BsrQueueLimit = 25f;
+        internal static float BsrQueueLimit = 10f;
 
         internal async Task SaveBsrConfiguration()
         {
             if (!_hasPairedThisSession) { ModulePreviewStatus = "Pair this installation before changing BSR settings."; RefreshUi(); return; }
-            var command = Regex.Replace(BsrCommand ?? "!bsr", "[^!a-zA-Z0-9_-]", "").ToLowerInvariant();
-            if (!Regex.IsMatch(command, "^![a-z0-9_-]{1,19}$")) command = "!bsr";
+            var commandBody = Regex.Replace(BsrCommand ?? "BSR", "[^a-zA-Z0-9_-]", "");
+            if (commandBody.Length > 19) commandBody = commandBody.Substring(0, 19);
+            var command = commandBody.Length == 0 ? "!BSR" : "!" + commandBody;
             BsrCommand = command;
-            var cooldown = Math.Max(0, Math.Min(3600, (int)Math.Round(BsrRequesterCooldownSeconds)));
-            var limit = Math.Max(1, Math.Min(50, (int)Math.Round(BsrQueueLimit)));
+            var cooldown = Math.Max(0, Math.Min(30, (int)Math.Round(BsrRequesterCooldownSeconds)));
+            var limit = Math.Max(1, Math.Min(10, (int)Math.Round(BsrQueueLimit)));
             var body = "{\"settings\":{\"command\":\""+command+"\",\"requesterCooldownSeconds\":"+cooldown+",\"queueLimit\":"+limit+"}}";
             try
             {
@@ -293,7 +341,8 @@ namespace RiftPulse.Pcvr
                 }
                 SaveModulePreviewSettings();
                 ChatToggleLabel = _chatPreviewEnabled ? "CHAT MODULE: ON (ACCOUNT SYNCED)" : "CHAT MODULE: OFF (ACCOUNT SYNCED)";
-                BsrToggleLabel = _bsrPreviewEnabled ? "BSR MODULE: ON (ACCOUNT SYNCED)" : "BSR MODULE: OFF (ACCOUNT SYNCED)";
+                BsrToggleLabel = _bsrPreviewEnabled ? "SONG REQUEST" : "SONG REQUEST DISABLED";
+                AudioToggleLabel = _audioPreviewEnabled ? "TTS / SOUND ALERTS: ON" : "TTS / SOUND ALERTS: OFF";
                 ModulePreviewStatus = "Module settings saved to your RiftPulse account.";
                 RefreshUi();
             }
@@ -328,17 +377,20 @@ namespace RiftPulse.Pcvr
                         var payload = await response.Content.ReadAsStringAsync();
                         var chatMatch = Regex.Match(payload, "\\\"chat\\\"\\s*:\\s*\\{[^}]*\\\"enabled\\\"\\s*:\\s*(true|false)", RegexOptions.Singleline);
                         var bsrMatch = Regex.Match(payload, "\\\"bsr-song-request\\\"\\s*:\\s*\\{[^}]*\\\"enabled\\\"\\s*:\\s*(true|false)", RegexOptions.Singleline);
+                        var audioMatch = Regex.Match(payload, "\\\"tts-sound-alerts\\\"\\s*:\\s*\\{[^}]*\\\"enabled\\\"\\s*:\\s*(true|false)", RegexOptions.Singleline);
                         if (chatMatch.Success) _chatPreviewEnabled = chatMatch.Groups[1].Value == "true";
                         if (bsrMatch.Success) _bsrPreviewEnabled = bsrMatch.Groups[1].Value == "true";
+                        if (audioMatch.Success) _audioPreviewEnabled = audioMatch.Groups[1].Value == "true";
                         var commandMatch = Regex.Match(payload, "\"bsr-song-request\"\\s*:\\s*\\{.*?\"settings\"\\s*:\\s*\\{.*?\"command\"\\s*:\\s*\"([^\\\"]+)\"", RegexOptions.Singleline);
                         var cooldownMatch = Regex.Match(payload, "\"requesterCooldownSeconds\"\\s*:\\s*(\\d+)");
                         var limitMatch = Regex.Match(payload, "\"queueLimit\"\\s*:\\s*(\\d+)");
                         if (commandMatch.Success) BsrCommand = commandMatch.Groups[1].Value;
-                        if (cooldownMatch.Success) BsrRequesterCooldownSeconds = Math.Max(0, Math.Min(3600, int.Parse(cooldownMatch.Groups[1].Value)));
-                        if (limitMatch.Success) BsrQueueLimit = Math.Max(1, Math.Min(50, int.Parse(limitMatch.Groups[1].Value)));
+                        if (cooldownMatch.Success) BsrRequesterCooldownSeconds = Math.Max(0, Math.Min(30, int.Parse(cooldownMatch.Groups[1].Value)));
+                        if (limitMatch.Success) BsrQueueLimit = Math.Max(1, Math.Min(10, int.Parse(limitMatch.Groups[1].Value)));
                         SaveModulePreviewSettings();
                         ChatToggleLabel = _chatPreviewEnabled ? "CHAT MODULE: ON (ACCOUNT SYNCED)" : "CHAT MODULE: OFF (ACCOUNT SYNCED)";
-                        BsrToggleLabel = _bsrPreviewEnabled ? "BSR MODULE: ON (ACCOUNT SYNCED)" : "BSR MODULE: OFF (ACCOUNT SYNCED)";
+                        BsrToggleLabel = _bsrPreviewEnabled ? "SONG REQUEST" : "SONG REQUEST DISABLED";
+                        AudioToggleLabel = _audioPreviewEnabled ? "TTS / SOUND ALERTS" : "TTS / SOUND ALERTS DISABLED";
                         ModulePreviewStatus = "Module settings synced. Song requests are ready when BSR is enabled.";
                         RefreshUi();
 
@@ -352,6 +404,7 @@ namespace RiftPulse.Pcvr
         public async void ConnectClicked()
         {
             if (_connecting) return;
+            if (_hasPairedThisSession) { await DisconnectDeviceAsync(); return; }
             _connecting = true;
             ModulePreviewStatus = string.Empty;
             PairingCode = "�����";
@@ -452,6 +505,89 @@ namespace RiftPulse.Pcvr
 
         internal static string DeviceCredential => LoadOrCreateDeviceCredential();
 
+        private async Task DisconnectDeviceAsync()
+        {
+            try
+            {
+                using (var request = new HttpRequestMessage(HttpMethod.Post, ApiBase + "/device/disconnect"))
+                {
+                    request.Headers.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue(
+                        "Bearer", LoadOrCreateDeviceCredential());
+                    request.Content = new StringContent("{}", Encoding.UTF8, "application/json");
+                    using (var response = await Http.SendAsync(request))
+                    {
+                        if (!response.IsSuccessStatusCode)
+                        {
+                            StatusText = "Disconnect failed (HTTP " + (int)response.StatusCode + "). Try again.";
+                            RefreshUi();
+                            return;
+                        }
+                    }
+                }
+                foreach (var fileName in new[] { "pcvr-device-id.txt", "pcvr-device-credential.bin" })
+                {
+                    var path = RiftPulsePcvrPaths.GetPath(fileName);
+                    if (File.Exists(path)) File.Delete(path);
+                }
+                _hasPairedThisSession = false;
+                _connecting = false;
+                PairingCode = "-----";
+                StatusText = "Disconnected. Generate a new pairing code to link again.";
+                ModulePreviewStatus = "";
+                RefreshUi();
+            }
+            catch (Exception)
+            {
+                StatusText = "Could not disconnect this installation. Check the connection and try again.";
+                RefreshUi();
+            }
+        }
+
+        [UIAction("refresh-premium")]
+        public void RefreshPremiumStatus()
+        {
+            RiftPulseAudioRuntime.RefreshNow();
+            ModulePreviewStatus = "Refreshing your account plan and RiftPulse Premium status...";
+            RefreshUi();
+        }
+
+        [UIAction("open-module-settings")]
+        public void OpenModuleSettings()
+        {
+            RiftPulseFlowCoordinator.ShowModuleSettings();
+        }
+
+        [UIAction("open-audio-settings")]
+        public void OpenAudioSettings()
+        {
+            RiftPulseFlowCoordinator.ShowAudioSettings();
+        }
+
+        [UIAction("toggle-audio-module")]
+        public async void ToggleAudioModulePreview()
+        {
+            if (!_hasPairedThisSession)
+            {
+                ModulePreviewStatus = "Pair this installation before changing module settings.";
+                RefreshUi();
+                return;
+            }
+            _audioPreviewEnabled = !_audioPreviewEnabled;
+            AudioToggleLabel = _audioPreviewEnabled ? "TTS / SOUND ALERTS: ON" : "TTS / SOUND ALERTS: OFF";
+            SaveModulePreviewSettings();
+            RefreshUi();
+            await SaveModuleSetting("tts-sound-alerts", _audioPreviewEnabled);
+        }
+
+        [UIAction("open-twitch-color-picker")]
+        public void OpenTwitchColorPicker() => RiftPulseChatColorPicker.Show("twitch");
+
+        [UIAction("open-tiktok-color-picker")]
+        public void OpenTikTokColorPicker() => RiftPulseChatColorPicker.Show("tiktok");
+
+        [UIAction("open-youtube-color-picker")]
+        public void OpenYouTubeColorPicker() => RiftPulseChatColorPicker.Show("youtube");
+
         [UIAction("move-chat-panel")]
         public void MoveChatPanel()
         {
@@ -535,6 +671,36 @@ namespace RiftPulse.Pcvr
     [ViewDefinition("RiftPulse.Pcvr.chatsettings.bsml")]
     public sealed class RiftPulseChatSettingsViewController : BSMLAutomaticViewController
     {
+        [UIComponent("chatProfileLabel")]
+        private TextMeshProUGUI _chatProfileLabel = null!;
+
+        [UIAction("#post-parse")]
+        public void OnPostParse() => RefreshProfileLabel();
+
+        private void RefreshProfileLabel()
+        {
+            if (_chatProfileLabel != null)
+                _chatProfileLabel.text = RiftPulseChatPanelPreferences.EditingGameplayProfile
+                    ? "EDITING: IN-GAME PROFILE" : "EDITING: LOBBY PROFILE";
+        }
+
+        private void SelectProfile(bool gameplay)
+        {
+            RiftPulseChatPanelPreferences.SelectSettingsProfile(gameplay);
+            RefreshProfileLabel();
+            NotifyPropertyChanged(nameof(PanelX));
+            NotifyPropertyChanged(nameof(PanelY));
+            NotifyPropertyChanged(nameof(PanelZ));
+            NotifyPropertyChanged(nameof(PanelWidth));
+            NotifyPropertyChanged(nameof(PanelHeight));
+        }
+
+        [UIAction("edit-lobby-profile")]
+        public void EditLobbyProfile() => SelectProfile(false);
+
+        [UIAction("edit-game-profile")]
+        public void EditGameProfile() => SelectProfile(true);
+
         [UIValue("panel-x")]
         public float PanelX
         {
@@ -584,12 +750,46 @@ namespace RiftPulse.Pcvr
             set => RiftPulseChatPanelPreferences.SetPadding(value);
         }
 
+        [UIValue("twitch-red")]
+        public float TwitchRed { get => RiftPulseChatPanelPreferences.TwitchColor.r; set => RiftPulseChatPanelPreferences.SetTwitchR(value); }
+        [UIValue("twitch-green")]
+        public float TwitchGreen { get => RiftPulseChatPanelPreferences.TwitchColor.g; set => RiftPulseChatPanelPreferences.SetTwitchG(value); }
+        [UIValue("twitch-blue")]
+        public float TwitchBlue { get => RiftPulseChatPanelPreferences.TwitchColor.b; set => RiftPulseChatPanelPreferences.SetTwitchB(value); }
+        [UIValue("tiktok-red")]
+        public float TikTokRed { get => RiftPulseChatPanelPreferences.TikTokColor.r; set => RiftPulseChatPanelPreferences.SetTikTokR(value); }
+        [UIValue("tiktok-green")]
+        public float TikTokGreen { get => RiftPulseChatPanelPreferences.TikTokColor.g; set => RiftPulseChatPanelPreferences.SetTikTokG(value); }
+        [UIValue("tiktok-blue")]
+        public float TikTokBlue { get => RiftPulseChatPanelPreferences.TikTokColor.b; set => RiftPulseChatPanelPreferences.SetTikTokB(value); }
+        [UIValue("youtube-red")]
+        public float YouTubeRed { get => RiftPulseChatPanelPreferences.YouTubeColor.r; set => RiftPulseChatPanelPreferences.SetYouTubeR(value); }
+        [UIValue("youtube-green")]
+        public float YouTubeGreen { get => RiftPulseChatPanelPreferences.YouTubeColor.g; set => RiftPulseChatPanelPreferences.SetYouTubeG(value); }
+        [UIValue("youtube-blue")]
+        public float YouTubeBlue { get => RiftPulseChatPanelPreferences.YouTubeColor.b; set => RiftPulseChatPanelPreferences.SetYouTubeB(value); }
+
+        [UIAction("chat-text-small")]
+        public void SetChatTextSmall() => RiftPulseChatPanelPreferences.SetTextSize(2.3f);
+        [UIAction("chat-text-normal")]
+        public void SetChatTextNormal() => RiftPulseChatPanelPreferences.SetTextSize(3.5f);
+        [UIAction("chat-text-big")]
+        public void SetChatTextBig() => RiftPulseChatPanelPreferences.SetTextSize(4.8f);
+
         [UIAction("toggle-name-color-mode")]
         public void ToggleNameColorMode()
         {
             RiftPulseChatPanelPreferences.ToggleNameColorMode();
         }
 
+        [UIAction("open-twitch-color-picker")]
+        public void OpenTwitchColorPicker() => RiftPulseChatColorPicker.Show("twitch");
+
+        [UIAction("open-tiktok-color-picker")]
+        public void OpenTikTokColorPicker() => RiftPulseChatColorPicker.Show("tiktok");
+
+        [UIAction("open-youtube-color-picker")]
+        public void OpenYouTubeColorPicker() => RiftPulseChatColorPicker.Show("youtube");
     }
 
     public sealed class RiftPulseChatSettingsFlowCoordinator : FlowCoordinator
@@ -672,6 +872,39 @@ namespace RiftPulse.Pcvr
     [ViewDefinition("RiftPulse.Pcvr.bsrsettings.bsml")]
     public sealed class RiftPulseBsrSettingsViewController : BSMLAutomaticViewController
     {
+        [UIComponent("bsrProfileLabel")]
+        private TextMeshProUGUI _bsrProfileLabel = null!;
+
+        [UIAction("#post-parse")]
+        public void OnPostParse() => RefreshProfileLabel();
+
+        private void RefreshProfileLabel()
+        {
+            if (_bsrProfileLabel != null)
+                _bsrProfileLabel.text = RiftPulseSongRequestPanel.EditingGameplayProfile
+                    ? "EDITING: IN-GAME PROFILE" : "EDITING: LOBBY PROFILE";
+        }
+
+        private void SelectProfile(bool gameplay)
+        {
+            RiftPulseSongRequestPanel.SelectPlacementProfile(gameplay);
+            RefreshProfileLabel();
+            NotifyPropertyChanged(nameof(PanelX));
+            NotifyPropertyChanged(nameof(PanelY));
+            NotifyPropertyChanged(nameof(PanelZ));
+            NotifyPropertyChanged(nameof(PanelWidth));
+            NotifyPropertyChanged(nameof(PanelHeight));
+            NotifyPropertyChanged(nameof(PanelRotationX));
+            NotifyPropertyChanged(nameof(PanelRotationY));
+            NotifyPropertyChanged(nameof(PanelRotationZ));
+        }
+
+        [UIAction("bsr-edit-lobby-profile")]
+        public void EditLobbyProfile() => SelectProfile(false);
+
+        [UIAction("bsr-edit-game-profile")]
+        public void EditGameProfile() => SelectProfile(true);
+
         [UIValue("bsr-command")]
         public string RequestCommand
         {
@@ -740,14 +973,179 @@ namespace RiftPulse.Pcvr
         protected override void DidActivate(bool firstActivation, bool addedToHierarchy, bool screenSystemEnabling)
         {
             if (firstActivation) { SetTitle("Song Request Settings"); showBackButton = true; }
+            if (addedToHierarchy)
+            {
+                RiftPulseSongRequestPanel.BeginPlacementProfileEdit();
+                ProvideInitialViewControllers(_settingsView);
+            }
+        }
+
+        protected override void BackButtonWasPressed(ViewController topViewController)
+        {
+            RiftPulseSongRequestPanel.EndPlacementProfileEdit();
+            RiftPulseFlowCoordinator.CloseBsrSettings(this);
+        }
+    }
+    [ViewDefinition("RiftPulse.Pcvr.moduleSettings.bsml")]
+    public sealed class RiftPulseModuleSettingsViewController : BSMLAutomaticViewController
+    {
+        [UIAction("toggle-chat-module")]
+        public void ToggleChatModule() => RiftPulseFlowCoordinator.ActivePairingView?.ToggleChatPreview();
+
+        [UIAction("toggle-bsr-module")]
+        public void ToggleBsrModule() => RiftPulseFlowCoordinator.ActivePairingView?.ToggleBsrPreview();
+
+        [UIAction("toggle-audio-module")]
+        public void ToggleAudioModule() => RiftPulseFlowCoordinator.ActivePairingView?.ToggleAudioModulePreview();
+    }
+
+    public sealed class RiftPulseModuleSettingsFlowCoordinator : FlowCoordinator
+    {
+        private readonly RiftPulseModuleSettingsViewController _settingsView =
+            BeatSaberUI.CreateViewController<RiftPulseModuleSettingsViewController>();
+
+        protected override void DidActivate(bool firstActivation, bool addedToHierarchy, bool screenSystemEnabling)
+        {
+            if (firstActivation) { SetTitle("RiftPulse Module Settings"); showBackButton = true; }
             if (addedToHierarchy) ProvideInitialViewControllers(_settingsView);
         }
 
         protected override void BackButtonWasPressed(ViewController topViewController)
         {
-            RiftPulseFlowCoordinator.CloseBsrSettings(this);
+            RiftPulseFlowCoordinator.CloseModuleSettings(this);
         }
     }
+
+    [ViewDefinition("RiftPulse.Pcvr.audioSettings.bsml")]
+    public sealed class RiftPulseAudioSettingsViewController : BSMLAutomaticViewController
+    {
+        [UIComponent("ttsToggleButton")]
+        private Button _ttsToggleButton = null!;
+
+        [UIComponent("soundToggleButton")]
+        private Button _soundToggleButton = null!;
+
+        private TextMeshProUGUI? _ttsToggleText;
+        private TextMeshProUGUI? _soundToggleText;
+
+        [UIAction("#post-parse")]
+        public void OnPostParse()
+        {
+            _ttsToggleText = _ttsToggleButton != null ? _ttsToggleButton.GetComponentInChildren<TextMeshProUGUI>() : null;
+            _soundToggleText = _soundToggleButton != null ? _soundToggleButton.GetComponentInChildren<TextMeshProUGUI>() : null;
+            RefreshLabels();
+        }
+
+        private void RefreshLabels()
+        {
+            if (_ttsToggleText != null) _ttsToggleText.text = RiftPulseAudioRuntime.TtsEnabled ? "DISABLE TTS" : "ENABLE TTS";
+            if (_soundToggleText != null) _soundToggleText.text = RiftPulseAudioRuntime.SoundAlertsEnabled ? "DISABLE ALERTS" : "ENABLE ALERTS";
+        }
+
+        [UIValue("tts-rate")]
+        public float TtsRate { get => RiftPulseAudioRuntime.TtsRate; set => _ = RiftPulseAudioRuntime.SetNumericSettingAsync("tts", "rate", value); }
+        [UIValue("tts-pitch")]
+        public float TtsPitch { get => RiftPulseAudioRuntime.TtsPitch; set => _ = RiftPulseAudioRuntime.SetNumericSettingAsync("tts", "pitch", value); }
+        [UIValue("tts-volume")]
+        public float TtsVolume { get => RiftPulseAudioRuntime.TtsVolume; set => _ = RiftPulseAudioRuntime.SetNumericSettingAsync("tts", "volume", value); }
+        [UIValue("sound-master-volume")]
+        public float SoundMasterVolume { get => RiftPulseAudioRuntime.SoundMasterVolume; set => _ = RiftPulseAudioRuntime.SetNumericSettingAsync("soundAlerts", "volume", value); }
+        [UIValue("sound-follow-volume")]
+        public float SoundFollowVolume { get => RiftPulseAudioRuntime.SoundEventVolume("follow"); set => _ = RiftPulseAudioRuntime.SetNumericSettingAsync("soundAlerts", "volume", value, "follow"); }
+        [UIValue("sound-subscription-volume")]
+        public float SoundSubscriptionVolume { get => RiftPulseAudioRuntime.SoundEventVolume("subscription"); set => _ = RiftPulseAudioRuntime.SetNumericSettingAsync("soundAlerts", "volume", value, "subscription"); }
+        [UIValue("sound-gift-volume")]
+        public float SoundGiftVolume { get => RiftPulseAudioRuntime.SoundEventVolume("gift"); set => _ = RiftPulseAudioRuntime.SetNumericSettingAsync("soundAlerts", "volume", value, "gift"); }
+        [UIValue("sound-bits-volume")]
+        public float SoundBitsVolume { get => RiftPulseAudioRuntime.SoundEventVolume("bits"); set => _ = RiftPulseAudioRuntime.SetNumericSettingAsync("soundAlerts", "volume", value, "bits"); }
+        [UIValue("sound-super_chat-volume")]
+        public float SoundSuperChatVolume { get => RiftPulseAudioRuntime.SoundEventVolume("super_chat"); set => _ = RiftPulseAudioRuntime.SetNumericSettingAsync("soundAlerts", "volume", value, "super_chat"); }
+        [UIValue("sound-super_sticker-volume")]
+        public float SoundSuperStickerVolume { get => RiftPulseAudioRuntime.SoundEventVolume("super_sticker"); set => _ = RiftPulseAudioRuntime.SetNumericSettingAsync("soundAlerts", "volume", value, "super_sticker"); }
+        [UIValue("sound-raid-volume")]
+        public float SoundRaidVolume { get => RiftPulseAudioRuntime.SoundEventVolume("raid"); set => _ = RiftPulseAudioRuntime.SetNumericSettingAsync("soundAlerts", "volume", value, "raid"); }
+        [UIValue("sound-like-volume")]
+        public float SoundLikeVolume { get => RiftPulseAudioRuntime.SoundEventVolume("like"); set => _ = RiftPulseAudioRuntime.SetNumericSettingAsync("soundAlerts", "volume", value, "like"); }
+        [UIValue("sound-share-volume")]
+        public float SoundShareVolume { get => RiftPulseAudioRuntime.SoundEventVolume("share"); set => _ = RiftPulseAudioRuntime.SetNumericSettingAsync("soundAlerts", "volume", value, "share"); }
+        [UIValue("sound-member_join-volume")]
+        public float SoundMemberJoinVolume { get => RiftPulseAudioRuntime.SoundEventVolume("member_join"); set => _ = RiftPulseAudioRuntime.SetNumericSettingAsync("soundAlerts", "volume", value, "member_join"); }
+        [UIValue("sound-donation-volume")]
+        public float SoundDonationVolume { get => RiftPulseAudioRuntime.SoundEventVolume("donation"); set => _ = RiftPulseAudioRuntime.SetNumericSettingAsync("soundAlerts", "volume", value, "donation"); }
+        [UIAction("toggle-tts")]
+        public async void ToggleTts()
+        {
+            try
+            {
+                await RiftPulseAudioRuntime.SetFeatureEnabledAsync("tts", !RiftPulseAudioRuntime.TtsEnabled);
+                RefreshLabels();
+            }
+            catch (Exception) { }
+        }
+
+        [UIAction("toggle-sound-alerts")]
+        public async void ToggleSoundAlerts()
+        {
+            try
+            {
+                await RiftPulseAudioRuntime.SetFeatureEnabledAsync("soundAlerts", !RiftPulseAudioRuntime.SoundAlertsEnabled);
+                RefreshLabels();
+            }
+            catch (Exception) { }
+        }
+
+        [UIAction("test-subscription")]
+        public void TestSubscription() => RiftPulseAudioRuntime.TestSoundPreview("subscription");
+        [UIAction("test-gift")]
+        public void TestGift() => RiftPulseAudioRuntime.TestSoundPreview("gift");
+        [UIAction("test-bits")]
+        public void TestBits() => RiftPulseAudioRuntime.TestSoundPreview("bits");
+        [UIAction("test-super-chat")]
+        public void TestSuperChat() => RiftPulseAudioRuntime.TestSoundPreview("super_chat");
+        [UIAction("test-super-sticker")]
+        public void TestSuperSticker() => RiftPulseAudioRuntime.TestSoundPreview("super_sticker");
+        [UIAction("test-raid")]
+        public void TestRaid() => RiftPulseAudioRuntime.TestSoundPreview("raid");
+        [UIAction("test-like")]
+        public void TestLike() => RiftPulseAudioRuntime.TestSoundPreview("like");
+        [UIAction("test-share")]
+        public void TestShare() => RiftPulseAudioRuntime.TestSoundPreview("share");
+        [UIAction("test-member-join")]
+        public void TestMemberJoin() => RiftPulseAudioRuntime.TestSoundPreview("member_join");
+        [UIAction("test-donation")]
+        public void TestDonation() => RiftPulseAudioRuntime.TestSoundPreview("donation");
+
+        [UIAction("test-tts")]
+        public void TestTts() => RiftPulseAudioRuntime.TestTtsPreview();
+
+        [UIAction("test-follow")]
+        public void TestFollow() => RiftPulseAudioRuntime.TestSoundPreview("follow");
+
+        [UIAction("download-sounds")]
+        public async void DownloadSounds()
+        {
+            try { await RiftPulseAudioRuntime.DownloadAllSoundsAsync(); }
+            catch (Exception) { }
+        }
+    }
+
+    public sealed class RiftPulseAudioSettingsFlowCoordinator : FlowCoordinator
+    {
+        private readonly RiftPulseAudioSettingsViewController _settingsView =
+            BeatSaberUI.CreateViewController<RiftPulseAudioSettingsViewController>();
+
+        protected override void DidActivate(bool firstActivation, bool addedToHierarchy, bool screenSystemEnabling)
+        {
+            if (firstActivation) { SetTitle("TTS / Sound Alerts"); showBackButton = true; }
+            if (addedToHierarchy) ProvideInitialViewControllers(_settingsView);
+        }
+
+        protected override void BackButtonWasPressed(ViewController topViewController)
+        {
+            RiftPulseFlowCoordinator.CloseAudioSettings(this);
+        }
+    }
+
     public sealed class RiftPulseFlowCoordinator : FlowCoordinator
     {
         private static RiftPulseFlowCoordinator? _activeInstance;
@@ -766,6 +1164,34 @@ namespace RiftPulse.Pcvr
             BeatSaberUI.CreateFlowCoordinator<RiftPulseBsrSettingsFlowCoordinator>();
         private readonly RiftPulseChatModuleSettingsFlowCoordinator _chatModuleSettingsCoordinator =
             BeatSaberUI.CreateFlowCoordinator<RiftPulseChatModuleSettingsFlowCoordinator>();
+        private readonly RiftPulseModuleSettingsFlowCoordinator _moduleSettingsCoordinator =
+            BeatSaberUI.CreateFlowCoordinator<RiftPulseModuleSettingsFlowCoordinator>();
+        private readonly RiftPulseAudioSettingsFlowCoordinator _audioSettingsCoordinator =
+            BeatSaberUI.CreateFlowCoordinator<RiftPulseAudioSettingsFlowCoordinator>();
+
+        internal static void ShowModuleSettings()
+        {
+            if (_activeInstance == null) return;
+            _activeInstance.PresentFlowCoordinator(_activeInstance._moduleSettingsCoordinator);
+        }
+
+        internal static void CloseModuleSettings(RiftPulseModuleSettingsFlowCoordinator settings)
+        {
+            if (_activeInstance == null) return;
+            _activeInstance.DismissFlowCoordinator(settings);
+        }
+
+        internal static void ShowAudioSettings()
+        {
+            if (_activeInstance == null) return;
+            _activeInstance.PresentFlowCoordinator(_activeInstance._audioSettingsCoordinator);
+        }
+
+        internal static void CloseAudioSettings(RiftPulseAudioSettingsFlowCoordinator settings)
+        {
+            if (_activeInstance == null) return;
+            _activeInstance.DismissFlowCoordinator(settings);
+        }
 
         internal static void ShowChatPanelSettings()
         {

@@ -1,6 +1,6 @@
 /** RiftPulse V1 API contracts. Keep this package free of runtime platform dependencies. */
 export const API_VERSION = "v1" as const;
-export const SUPPORTED_MODULES = ["chat", "bsr-song-request"] as const;
+export const SUPPORTED_MODULES = ["chat", "bsr-song-request", "tts-sound-alerts"] as const;
 export type ModuleKey = (typeof SUPPORTED_MODULES)[number];
 export const PROVIDERS = ["twitch", "youtube", "tiktok"] as const;
 export type ProviderKey = (typeof PROVIDERS)[number];

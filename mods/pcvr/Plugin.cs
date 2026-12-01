@@ -11,6 +11,7 @@ namespace RiftPulse.Pcvr
     {
         private MenuButton? _menuButton;
         private Logger? _logger;
+        internal static Logger? Log { get; private set; }
         private bool _enabled;
         private UnityEngine.GameObject? _menuWatcherHost;
 
@@ -18,6 +19,7 @@ namespace RiftPulse.Pcvr
         public void Initialize(Logger logger)
         {
             _logger = logger;
+            Log = logger;
             _logger.Info("RiftPulse PCVR initialized.");
         }
 
@@ -46,6 +48,7 @@ namespace RiftPulse.Pcvr
             MainMenuAwaiter.MainMenuInitializing -= OnMainMenuInitializing;
             RiftPulseChatPanel.Shutdown();
             RiftPulseSongRequestPanel.Shutdown();
+            RiftPulseChatColorPicker.Shutdown();
             MainMenuAwaiter.MainMenuInitializing += OnMainMenuInitializing;
             // A soft restart may re-enable the plugin after BSML's menu-ready
             // event already fired. Register against the live registry immediately.
@@ -122,6 +125,7 @@ namespace RiftPulse.Pcvr
             MainMenuAwaiter.MainMenuInitializing -= OnMainMenuInitializing;
             RiftPulseChatPanel.Shutdown();
             RiftPulseSongRequestPanel.Shutdown();
+            RiftPulseChatColorPicker.Shutdown();
 
             try
             {

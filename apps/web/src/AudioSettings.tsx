@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { AudioLines, Bell, Check, CloudUpload, Headphones, Music2, RefreshCw, Trash2, Volume2 } from "lucide-react";
 import {
   AUDIO_EVENT_KINDS, AUDIO_PROVIDERS, DEFAULT_AUDIO_CONFIG, resolveAudioProfile,
@@ -52,6 +52,11 @@ export default function AudioSettingsPanel() {
   const [uploading, setUploading] = useState(false);
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
   const [previewUrl, setPreviewUrl] = useState("");
+  const [activeSoundPreview, setActiveSoundPreview] = useState<AudioEventKind | null>(null);
+  const [ttsPreviewing, setTtsPreviewing] = useState(false);
+  const soundPreviewAudioRef = useRef<HTMLAudioElement | null>(null);
+  const soundPreviewUrlRef = useRef<string | null>(null);
+  const soundPreviewRequestRef = useRef(0);
   const [notice, setNotice] = useState("");
   const [error, setError] = useState("");
 
@@ -59,9 +64,31 @@ export default function AudioSettingsPanel() {
     setLoading(true);
     setError("");
     try {
-      const response = await fetch("/api/v1/audio", { credentials: "include", cache: "no-store" });
-      const result = await response.json().catch(() => ({}));
-      if (!response.ok) throw new Error(result?.error?.message || "Could not load audio settings.");
+      const fetchAudio = () => fetch("/api/v1/audio", {
+        credentials: "include", cache: "no-store",
+      });
+      let response = await fetchAudio();
+      let result = await response.json().catch(() => ({}));
+      if (response.status === 401) {
+        // The dashboard is mounted only after its sign-in check. Revalidate once in
+        // case the browser refreshed its session cookie while the panel was loading.
+        const sessionResponse = await fetch("/api/auth/get-session", {
+          credentials: "include", cache: "no-store",
+        });
+        const session = await sessionResponse.json().catch(() => null);
+        if (!sessionResponse.ok || !session?.user?.id) {
+          throw new Error("Your RiftPulse sign-in session has expired. Sign in again to load audio settings.");
+        }
+        response = await fetchAudio();
+        result = await response.json().catch(() => ({}));
+      }
+      if (!response.ok) {
+        const message = result?.error?.message;
+        if (response.status === 401) {
+          throw new Error("Your dashboard session is active, but the audio service could not verify it. Refresh the page and try again.");
+        }
+        throw new Error(message || "Could not load audio settings.");
+      }
       const data = result as AudioPayload;
       setPayload(data);
       setConfig(data.config ?? DEFAULT_AUDIO_CONFIG);
@@ -78,14 +105,30 @@ export default function AudioSettingsPanel() {
     return () => URL.revokeObjectURL(previewUrl);
   }, [previewUrl]);
 
+  useEffect(() => () => {
+    soundPreviewRequestRef.current += 1;
+    soundPreviewAudioRef.current?.pause();
+    soundPreviewAudioRef.current = null;
+    if (soundPreviewUrlRef.current) URL.revokeObjectURL(soundPreviewUrlRef.current);
+    soundPreviewUrlRef.current = null;
+    window.speechSynthesis?.cancel();
+  }, []);
+
   const hasOverride = selectedProvider !== "default"
     && !!config?.platformOverrides[selectedProvider];
-  const hasTtsAccess = payload?.tier === "premium" || payload?.hasTtsPass === true;
   const profile = useMemo(() => {
     if (!config) return DEFAULT_AUDIO_CONFIG.defaults;
     return selectedProvider === "default"
       ? config.defaults : resolveAudioProfile(config, selectedProvider);
   }, [config, selectedProvider]);
+
+  useEffect(() => {
+    const kind = activeSoundPreview;
+    const audio = soundPreviewAudioRef.current;
+    if (!kind || !audio || audio.paused) return;
+    const eventVolume = profile.soundAlerts.events[kind]?.volume ?? 1;
+    audio.volume = Math.max(0, Math.min(1, profile.soundAlerts.volume * eventVolume));
+  }, [activeSoundPreview, profile.soundAlerts.volume, profile.soundAlerts.events]);
 
   const updateDefaultProfile = (update: (current: AudioConfig["defaults"]) => AudioConfig["defaults"]) => {
     setConfig(current => current ? { ...current, defaults: update(current.defaults) } : current);
@@ -205,10 +248,97 @@ export default function AudioSettingsPanel() {
       if (!response.ok) throw new Error("Could not load this sound preview.");
       const blob = await response.blob();
       setPreviewUrl(URL.createObjectURL(blob));
-      setNotice("Preview is playing in the website only. Actual stream alerts play inside Beat Saber.");
+      setNotice("Library preview is playing on this website. Event previews below use the saved alert volume.");
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "Could not load this sound preview.");
     }
+  };
+
+  const stopSoundPreview = () => {
+    soundPreviewRequestRef.current += 1;
+    soundPreviewAudioRef.current?.pause();
+    soundPreviewAudioRef.current = null;
+    if (soundPreviewUrlRef.current) URL.revokeObjectURL(soundPreviewUrlRef.current);
+    soundPreviewUrlRef.current = null;
+    setActiveSoundPreview(null);
+  };
+
+  const previewEvent = async (kind: AudioEventKind) => {
+    const mapping = profile.soundAlerts.events[kind];
+    const asset = payload?.assets.find(item => item.id === mapping.assetId);
+    if (!asset) {
+      setError("Choose a sound for " + eventNames[kind] + " before previewing it.");
+      return;
+    }
+    setNotice(""); setError("");
+    stopSoundPreview();
+    const requestId = ++soundPreviewRequestRef.current;
+    try {
+      const response = await fetch(`/api/v1/audio/assets/${asset.id}/content`, { credentials: "include" });
+      if (!response.ok) throw new Error("Could not load this event sound preview.");
+      const url = URL.createObjectURL(await response.blob());
+      if (requestId !== soundPreviewRequestRef.current) {
+        URL.revokeObjectURL(url);
+        return;
+      }
+      const audio = new Audio(url);
+      audio.preload = "auto";
+      audio.volume = Math.max(0, Math.min(1, profile.soundAlerts.volume * mapping.volume));
+      soundPreviewUrlRef.current = url;
+      soundPreviewAudioRef.current = audio;
+      setActiveSoundPreview(kind);
+      audio.onended = () => {
+        if (soundPreviewAudioRef.current !== audio) return;
+        soundPreviewAudioRef.current = null;
+        if (soundPreviewUrlRef.current) URL.revokeObjectURL(soundPreviewUrlRef.current);
+        soundPreviewUrlRef.current = null;
+        setActiveSoundPreview(null);
+      };
+      audio.onerror = () => {
+        if (soundPreviewAudioRef.current !== audio) return;
+        stopSoundPreview();
+        setError("This sound could not be played by the browser.");
+      };
+      await audio.play();
+      setNotice(eventNames[kind] + " preview is playing at " + Math.round(audio.volume * 100) + "% effective volume.");
+    } catch (cause) {
+      if (requestId === soundPreviewRequestRef.current) stopSoundPreview();
+      setError(cause instanceof Error ? cause.message : "Could not play this event sound.");
+    }
+  };
+
+  const previewTts = () => {
+    setNotice(""); setError("");
+    if (!("speechSynthesis" in window) || typeof window.SpeechSynthesisUtterance === "undefined") {
+      setError("This browser does not support speech previews. Your paired Beat Saber mod will still use its configured TTS runtime.");
+      return;
+    }
+    const synthesis = window.speechSynthesis;
+    synthesis.cancel();
+    const settings = profile.tts;
+    const utterance = new SpeechSynthesisUtterance("this is a RiftPulse tts preview");
+    utterance.lang = settings.language.trim() || "en-US";
+    // Match the Beat Saber runtimes' supported rate and pitch range.
+    utterance.rate = Math.max(0.5, Math.min(2, settings.rate));
+    utterance.pitch = Math.max(0.5, Math.min(2, settings.pitch));
+    utterance.volume = Math.max(0, Math.min(1, settings.volume));
+    const voices = synthesis.getVoices();
+    const requestedVoice = settings.voice.trim().toLowerCase();
+    const selectedVoice = requestedVoice && requestedVoice !== "default"
+      ? voices.find(voice => voice.name.toLowerCase() === requestedVoice)
+        ?? voices.find(voice => voice.name.toLowerCase().includes(requestedVoice))
+      : voices.find(voice => voice.lang.toLowerCase() === utterance.lang.toLowerCase())
+        ?? voices.find(voice => voice.lang.toLowerCase().startsWith(utterance.lang.split("-")[0].toLowerCase()));
+    if (selectedVoice) utterance.voice = selectedVoice;
+    utterance.onstart = () => setTtsPreviewing(true);
+    utterance.onend = () => setTtsPreviewing(false);
+    utterance.onerror = () => {
+      setTtsPreviewing(false);
+      setError("The browser could not play the TTS preview. Check that your device has a voice installed for this language.");
+    };
+    setTtsPreviewing(true);
+    synthesis.speak(utterance);
+    setNotice("TTS preview uses your current language, matching browser voice when available, speech rate, pitch, and volume. In-game playback still uses the paired mod's voice runtime.");
   };
 
   const remove = async (asset: AudioAsset) => {
@@ -257,7 +387,7 @@ export default function AudioSettingsPanel() {
           <div className="audio-card audio-platform-card">
             <div className="audio-card-title"><div><b>Configuration profile</b><small>One shared default with optional platform-specific overrides.</small></div></div>
             <div className="audio-profile-picker">
-            <p className="audio-hint">{payload.tier === "premium" ? "Premium unlocks separate Twitch, YouTube, and TikTok profiles." : payload.hasTtsPass ? "Your 24-hour pass unlocks expanded TTS controls only. Per-platform profiles and expanded sound storage remain Premium features." : "Free uses the shared profile. A 24-hour pass unlocks expanded TTS controls; per-platform profiles and expanded sound storage require Premium."}</p>
+            <p className="audio-hint">{payload.tier === "premium" ? "All shared TTS settings are available. Premium also adds separate Twitch, YouTube, and TikTok profiles." : payload.hasTtsPass ? "All shared TTS settings are available. Your 24-hour pass temporarily raises TTS limits; per-platform profiles and expanded sound storage remain Premium features." : "Free includes the full shared TTS settings. Premium raises TTS limits and adds separate platform profiles and expanded sound storage."}</p>
               <label>Profile
                 <select value={selectedProvider} onChange={event => setSelectedProvider(event.target.value as "default" | AudioProvider)}>
                   <option value="default">Shared default</option>
@@ -273,12 +403,11 @@ export default function AudioSettingsPanel() {
 
           <div className="audio-settings-grid">
             <article className="audio-card">
-              <div className="audio-card-title"><div><b><Headphones size={17} /> Text-to-Speech</b><small>Offline voice synthesis through the installed game audio runtime.</small></div>
-                <label className="audio-switch"><input type="checkbox" checked={profile.tts.enabled} disabled={selectedProvider !== "default" && !hasOverride} onChange={event => updateTts({ enabled: event.target.checked })} /><span /></label>
+              <div className="audio-card-title"><div><b><Headphones size={17} /> Text-to-Speech</b><small>Enable or disable TTS from the in-game RiftPulse audio menu. Configure voice, language and speech behavior here.</small></div>
               </div>
               <div className="audio-field-grid">
                 <label>Language<input value={profile.tts.language} disabled={selectedProvider !== "default" && !hasOverride} maxLength={24} onChange={event => updateTts({ language: event.target.value })} placeholder="en-US" /></label>
-                <label>PCVR voice name (Quest uses its system voice)<input value={profile.tts.voice} disabled={!hasTtsAccess || (selectedProvider !== "default" && !hasOverride)} maxLength={80} onChange={event => updateTts({ voice: event.target.value })} placeholder="default" /></label>
+                <label>PCVR voice name (Quest uses its system voice)<input value={profile.tts.voice} disabled={selectedProvider !== "default" && !hasOverride} maxLength={80} onChange={event => updateTts({ voice: event.target.value })} placeholder="default" /></label>
               </div>
               <div className="audio-check-row">
                 <label><input type="checkbox" checked={profile.tts.speakChat} disabled={selectedProvider !== "default" && !hasOverride} onChange={event => updateTts({ speakChat: event.target.checked })} /> Speak chat</label>
@@ -287,15 +416,18 @@ export default function AudioSettingsPanel() {
               <label className="audio-range">Speech rate <b>{profile.tts.rate.toFixed(2)}×</b><input type="range" min={payload.limits.minTtsRate} max={payload.limits.maxTtsRate} step="0.05" value={profile.tts.rate} disabled={selectedProvider !== "default" && !hasOverride} onChange={event => updateTts({ rate: Number(event.target.value) })} /></label>
               <label className="audio-range">Pitch <b>{profile.tts.pitch.toFixed(2)}×</b><input type="range" min={payload.limits.minTtsRate} max={payload.limits.maxTtsRate} step="0.05" value={profile.tts.pitch} disabled={selectedProvider !== "default" && !hasOverride} onChange={event => updateTts({ pitch: Number(event.target.value) })} /></label>
               <label className="audio-range">TTS volume <b>{Math.round(profile.tts.volume * 100)}%</b><input type="range" min="0" max="1" step="0.05" value={profile.tts.volume} disabled={selectedProvider !== "default" && !hasOverride} onChange={event => updateTts({ volume: Number(event.target.value) })} /></label>
+              <button className="audio-tts-preview-button" onClick={previewTts} disabled={selectedProvider !== "default" && !hasOverride}>
+                <Volume2 size={15} /> {ttsPreviewing ? "Speaking preview…" : "Preview TTS"}
+              </button>
               <label>Blocked words (comma-separated)<input value={profile.tts.blockedWords.join(", ")} disabled={selectedProvider !== "default" && !hasOverride} onChange={event => updateTts({ blockedWords: event.target.value.split(",").map(word => word.trim().toLowerCase()).filter(Boolean).slice(0, payload.limits.maxBlockedWords) })} placeholder="word1, word2" /></label>
               <p className="audio-hint">PCVR uses the named installed Windows voice. Quest uses the headset's default Android voice. The mod applies message limits, blocked-word filtering, cooldowns, and a bounded speech queue.</p>
             </article>
 
             <article className="audio-card">
-              <div className="audio-card-title"><div><b><Bell size={17} /> Sound Alerts</b><small>Choose one uploaded WAV file for each supported event.</small></div>
-                <label className="audio-switch"><input type="checkbox" checked={profile.soundAlerts.enabled} disabled={selectedProvider !== "default" && !hasOverride} onChange={event => updateSounds({ enabled: event.target.checked })} /><span /></label>
+              <div className="audio-card-title"><div><b><Bell size={17} /> Sound Alerts</b><small>Enable or disable alerts from the in-game RiftPulse audio menu. Choose WAV files and configure their volume here.</small></div>
               </div>
               <label className="audio-range">Master alert volume <b>{Math.round(profile.soundAlerts.volume * 100)}%</b><input type="range" min="0" max="1" step="0.05" value={profile.soundAlerts.volume} disabled={selectedProvider !== "default" && !hasOverride} onChange={event => updateSounds({ volume: Number(event.target.value) })} /></label>
+              <p className="audio-hint">Each Preview uses the selected event sound at event volume × master alert volume. Changing either slider updates a preview that is currently playing.</p>
               <div className="audio-event-list">
                 {AUDIO_EVENT_KINDS.map(kind => {
                   const mapping = profile.soundAlerts.events[kind];
@@ -308,6 +440,9 @@ export default function AudioSettingsPanel() {
                       {payload.assets.map(asset => <option value={asset.id} key={asset.id}>{asset.name}</option>)}
                     </select>
                     <input aria-label={`${eventNames[kind]} volume`} type="range" min="0" max="1" step="0.05" value={mapping.volume} disabled={selectedProvider !== "default" && !hasOverride} onChange={event => setEventMapping(kind, "volume", Number(event.target.value))} />
+                    <button className="audio-event-preview-button" disabled={!mapping.assetId || (selectedProvider !== "default" && !hasOverride)} onClick={() => void previewEvent(kind)}>
+                      <Volume2 size={13} /> {activeSoundPreview === kind ? "Playing…" : "Preview"}
+                    </button>
                   </div>;
                 })}
               </div>
@@ -338,7 +473,7 @@ export default function AudioSettingsPanel() {
             <span>{notice && <><Check size={15} /> {notice}</>}{error && <span className="audio-error">{error}</span>}</span>
             <div><button className="audio-secondary-button" onClick={() => void reload()} disabled={loading}><RefreshCw size={14} /> Refresh</button><button className="audio-save-button" onClick={() => void save()} disabled={saving || loading}>{saving ? "Saving…" : "Save audio settings"}</button></div>
           </div>
-          <p className="audio-hint audio-premium-note">Your plan and 24-hour TTS pass are enforced by RiftPulse on the server and follow your account across paired PCVR and Quest devices. A TTS pass unlocks expanded speech settings only; Premium unlocks the full audio feature set. Visit Pricing to upgrade or manage your subscription.</p>
+          <p className="audio-hint audio-premium-note">Every signed-in plan can configure the shared TTS settings. Free, Premium, and the 24-hour pass differ only in enforced usage limits; Premium also adds per-platform profiles and expanded sound features. Your access follows your account across paired PCVR and Quest devices. Visit Prices to compare plans.</p>
         </>
       )}
     </section>

@@ -1,13 +1,13 @@
-RiftPulse Beat Saber Mod Downloads
+RiftPulse Beat Saber Mod Downloads — Version 0.4.1
 
 PCVR — Beat Saber 1.40.8
-- RiftPulse.Pcvr-0.3.48.zip: https://app.riftpulse.me/downloads/RiftPulse.Pcvr-0.3.48.zip
+- RiftPulse.Pcvr-0.4.1.zip: https://app.riftpulse.me/downloads/RiftPulse.Pcvr-0.4.1.zip
 
 Quest Standalone — Beat Saber 1.40.8
-- RiftPulse-Quest-1.40.8-0.3.48-Alpha.qmod: https://app.riftpulse.me/downloads/RiftPulse-Quest-1.40.8-0.3.48-Alpha.qmod
+- RiftPulse-Quest-1.40.8-0.4.1.qmod: https://app.riftpulse.me/downloads/RiftPulse-Quest-1.40.8-0.4.1.qmod
 
 Quest Standalone — Beat Saber 1.45.3
-- RiftPulse-Quest-1.45.3-0.3.48-Alpha.qmod: https://app.riftpulse.me/downloads/RiftPulse-Quest-1.45.3-0.3.48-Alpha.qmod
+- RiftPulse-Quest-1.45.3-0.4.1.qmod: https://app.riftpulse.me/downloads/RiftPulse-Quest-1.45.3-0.4.1.qmod
 
 TTS and Sound Alerts
 - Open app.riftpulse.me and go to Modules.

@@ -152,8 +152,20 @@ async function publishSongRequest(env: Env, accountId: string, request: SongRequ
 
 async function listSongRequestQueue(db: NonNullable<Env["DB"]>, accountId: string) {
   return db.prepare(
-    "SELECT id, provider, requester_name AS requesterName, beatsaver_key AS beatsaverKey, song_name AS songName, status, result_code AS resultCode, requested_at AS createdAt FROM song_requests WHERE account_id = ? AND status IN ('queued', 'playing') ORDER BY CASE WHEN status = 'playing' THEN 0 ELSE 1 END, requested_at ASC LIMIT 50",
+    "SELECT id, provider, requester_name AS requesterName, beatsaver_key AS beatsaverKey, song_name AS songName, status, result_code AS resultCode, requested_at AS createdAt FROM song_requests WHERE account_id = ? AND status IN ('queued', 'playing') ORDER BY CASE WHEN status = 'playing' THEN 0 ELSE 1 END, requested_at ASC",
   ).bind(accountId).all<SongRequestQueueRow>();
+}
+
+async function listSongRequestHistory(db: NonNullable<Env["DB"]>, accountId: string) {
+  return db.prepare(
+    "SELECT id, provider, requester_name AS requesterName, beatsaver_key AS beatsaverKey, song_name AS songName, status, result_code AS resultCode, requested_at AS createdAt FROM song_requests WHERE account_id = ? AND status IN ('downloaded', 'played', 'rejected', 'failed') AND beatsaver_key IS NOT NULL ORDER BY requested_at DESC LIMIT 15",
+  ).bind(accountId).all<SongRequestQueueRow>();
+}
+
+async function listSongRequestBlocklist(db: NonNullable<Env["DB"]>, accountId: string) {
+  return db.prepare(
+    "SELECT id, beatsaver_key AS beatsaverKey, song_name AS songName, created_at AS createdAt FROM song_request_blocklist WHERE account_id = ? ORDER BY created_at DESC LIMIT 500",
+  ).bind(accountId).all<{ id: string; beatsaverKey: string; songName: string; createdAt: string }>();
 }
 
 /** Convert a newly persisted viewer chat message into a validated BeatSaver queue entry. */
@@ -177,7 +189,7 @@ async function processSongRequestChatMessage(
       if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) settings = parsed as Record<string, unknown>;
     } catch { settings = {}; }
     const configuredCommand = typeof settings.command === "string"
-      && /^![a-z0-9_-]{1,19}$/i.test(settings.command.trim()) ? settings.command.trim() : "!bsr";
+      && /^![a-z0-9_-]{1,19}$/i.test(settings.command.trim()) ? settings.command.trim() : "!BSR";
     const parsed = parseSongRequestCommand(message.text, configuredCommand);
     if (!parsed.matched) return;
 
@@ -194,11 +206,23 @@ async function processSongRequestChatMessage(
     if (parsed.error) {
       status = "rejected";
       resultCode = parsed.error;
+    } else if (settings.queueOpen === false) {
+      status = "rejected";
+      resultCode = "queue_closed";
     } else {
+      if (beatsaverKey) {
+        const blocked = await db.prepare(
+          "SELECT id FROM song_request_blocklist WHERE account_id = ? AND beatsaver_key = ? LIMIT 1",
+        ).bind(accountId, beatsaverKey).first<{ id: string }>();
+        if (blocked) {
+          status = "rejected";
+          resultCode = "song_blocklisted";
+        }
+      }
       const cooldownSeconds = typeof settings.requesterCooldownSeconds === "number"
         && Number.isFinite(settings.requesterCooldownSeconds)
-        ? Math.max(0, Math.min(3600, Math.floor(settings.requesterCooldownSeconds))) : 30;
-      if (cooldownSeconds > 0) {
+        ? Math.max(0, Math.min(30, Math.floor(settings.requesterCooldownSeconds))) : 30;
+      if (status === "queued" && cooldownSeconds > 0) {
         const cutoff = new Date(Date.now() - cooldownSeconds * 1000).toISOString();
         const recent = await db.prepare(
           "SELECT id FROM song_requests WHERE account_id = ? AND requester_id = ? AND requested_at >= ? AND status IN ('queued', 'playing', 'played') ORDER BY requested_at DESC LIMIT 1",
@@ -220,14 +244,14 @@ async function processSongRequestChatMessage(
       }
 
       if (status === "queued") {
-        const queue = await db.prepare(
-          "SELECT COUNT(*) AS total FROM song_requests WHERE account_id = ? AND status IN ('queued', 'playing')",
-        ).bind(accountId).first<{ total: number }>();
+        const requesterQueue = await db.prepare(
+          "SELECT COUNT(*) AS total FROM song_requests WHERE account_id = ? AND requester_id = ? AND status IN ('queued', 'playing')",
+        ).bind(accountId, requesterId).first<{ total: number }>();
         const queueLimit = typeof settings.queueLimit === "number" && Number.isFinite(settings.queueLimit)
-          ? Math.max(1, Math.min(50, Math.floor(settings.queueLimit))) : 25;
-        if ((queue?.total ?? 0) >= queueLimit) {
+          ? Math.max(1, Math.min(10, Math.floor(settings.queueLimit))) : 10;
+        if ((requesterQueue?.total ?? 0) >= queueLimit) {
           status = "rejected";
-          resultCode = "queue_full";
+          resultCode = "requester_queue_full";
         }
       }
 
@@ -632,6 +656,30 @@ export default {
       }, { headers: JSON_HEADERS });
     }
 
+    if (url.pathname === "/api/v1/device/disconnect" && request.method === "POST") {
+      const authContext = await getDeviceAuthContext(request, env);
+      if (!authContext.ok) return jsonError(authContext.status, authContext.code, authContext.message, requestId);
+      const bearer = request.headers.get("authorization") ?? "";
+      const credential = bearer.substring(7).toLowerCase();
+      const digestBytes = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(credential));
+      const digest = Array.from(new Uint8Array(digestBytes), byte => byte.toString(16).padStart(2, "0")).join("");
+      const device = await env.DB!.prepare(
+        "SELECT id FROM devices WHERE account_id = ? AND credential_digest = ? AND revoked_at IS NULL LIMIT 1",
+      ).bind(authContext.userId, digest).first<{ id: string }>();
+      if (!device) return jsonError(404, "device_not_found", "This installation is no longer linked.", requestId);
+      const revokedAt = new Date().toISOString();
+      const results = await env.DB!.batch([
+        env.DB!.prepare("UPDATE devices SET revoked_at = ? WHERE id = ? AND account_id = ? AND revoked_at IS NULL")
+          .bind(revokedAt, device.id, authContext.userId),
+        env.DB!.prepare("UPDATE pairing_challenges SET status = 'revoked', code_digest = NULL WHERE device_id = ? AND claimed_account_id = ? AND status = 'claimed'")
+          .bind(device.id, authContext.userId),
+      ]);
+      if (!results[0]?.success || (results[0]?.meta?.changes ?? 0) !== 1) {
+        return jsonError(503, "device_disconnect_failed", "Could not disconnect this installation. Try again.", requestId);
+      }
+      return Response.json({ status: "disconnected" }, { headers: JSON_HEADERS });
+    }
+
     if (url.pathname === "/api/v1/device/settings/modules" && request.method === "GET") {
       const authContext = await getDeviceAuthContext(request, env);
       if (!authContext.ok) return jsonError(authContext.status, authContext.code, authContext.message, requestId);
@@ -655,7 +703,7 @@ export default {
       return Response.json({ modules }, { headers: JSON_HEADERS });
     }
 
-    const deviceModuleSettingsMatch = url.pathname.match(/^\/api\/v1\/device\/settings\/modules\/(chat|bsr-song-request)$/);
+    const deviceModuleSettingsMatch = url.pathname.match(/^\/api\/v1\/device\/settings\/modules\/(chat|bsr-song-request|tts-sound-alerts)$/);
     if (deviceModuleSettingsMatch && (request.method === "PATCH" || request.method === "GET")) {
       const authContext = await getDeviceAuthContext(request, env);
       if (!authContext.ok) return jsonError(authContext.status, authContext.code, authContext.message, requestId);
@@ -683,8 +731,6 @@ export default {
       if (Object.keys(value).some(key => key !== "enabled" && key !== "settings")) return jsonError(400, "validation_failed", "Only enabled and settings can be changed.", requestId);
       if (value.enabled !== undefined && typeof value.enabled !== "boolean") return jsonError(400, "validation_failed", "enabled must be a boolean.", requestId);
       if (value.settings !== undefined && (!value.settings || typeof value.settings !== "object" || Array.isArray(value.settings))) return jsonError(400, "validation_failed", "settings must be a JSON object.", requestId);
-      const settingsJson = value.settings === undefined ? undefined : JSON.stringify(value.settings);
-      if (settingsJson && settingsJson.length > 3072) return jsonError(413, "settings_too_large", "Settings JSON exceeds 3 KiB.", requestId);
       const moduleKey = deviceModuleSettingsMatch[1];
       const now = new Date().toISOString();
       const initialized = await env.DB!.prepare(
@@ -695,7 +741,20 @@ export default {
         .bind(authContext.userId, moduleKey).first<{ enabled: number; settings_json: string }>();
       if (!current) return jsonError(503, "settings_store_unavailable", "Could not load module settings.", requestId);
       const enabled = value.enabled === undefined ? current.enabled : value.enabled ? 1 : 0;
-      const nextSettings = settingsJson ?? current.settings_json;
+      let nextSettings = current.settings_json;
+      if (value.settings !== undefined) {
+        let previousSettings: Record<string, unknown> = {};
+        try {
+          const parsed = JSON.parse(current.settings_json) as unknown;
+          if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+            previousSettings = parsed as Record<string, unknown>;
+          }
+        } catch { previousSettings = {}; }
+        nextSettings = JSON.stringify({ ...previousSettings, ...(value.settings as Record<string, unknown>) });
+        if (nextSettings.length > 3072) {
+          return jsonError(413, "settings_too_large", "Merged settings JSON exceeds 3 KiB.", requestId);
+        }
+      }
       const updated = await env.DB!.prepare("UPDATE module_settings SET enabled = ?, settings_json = ?, updated_at = ? WHERE account_id = ? AND module_key = ?")
         .bind(enabled, nextSettings, now, authContext.userId, moduleKey).run();
       if (!updated.success) return jsonError(503, "settings_store_unavailable", "Could not save module settings.", requestId);
@@ -709,12 +768,16 @@ export default {
       const authContext = await getDeviceAuthContext(request, env);
       if (!authContext.ok) return jsonError(authContext.status, authContext.code, authContext.message, requestId);
       if (!env.DB) return jsonError(503, "database_unavailable", "Song-request storage is not configured.", requestId);
-      const [setting, queue] = await Promise.all([
+      const [setting, queue, history, blocklist] = await Promise.all([
         env.DB.prepare("SELECT enabled, settings_json AS settingsJson FROM module_settings WHERE account_id = ? AND module_key = 'bsr-song-request' LIMIT 1")
           .bind(authContext.userId).first<{ enabled: number; settingsJson: string }>(),
         listSongRequestQueue(env.DB, authContext.userId),
+        listSongRequestHistory(env.DB, authContext.userId),
+        listSongRequestBlocklist(env.DB, authContext.userId),
       ]);
-      if (!queue.success) return jsonError(503, "song_request_store_unavailable", "Could not load the song-request queue.", requestId);
+      if (!queue.success || !history.success || !blocklist.success) {
+        return jsonError(503, "song_request_store_unavailable", "Could not load the song-request queue and history.", requestId);
+      }
       let settings: Record<string, unknown> = {};
       try {
         const parsed = setting?.settingsJson ? JSON.parse(setting.settingsJson) as unknown : {};
@@ -723,11 +786,16 @@ export default {
       return Response.json({
         enabled: setting ? setting.enabled === 1 : true,
         settings: {
-          command: typeof settings.command === "string" ? settings.command : "!bsr",
-          requesterCooldownSeconds: typeof settings.requesterCooldownSeconds === "number" ? settings.requesterCooldownSeconds : 30,
-          queueLimit: typeof settings.queueLimit === "number" ? settings.queueLimit : 25,
+          command: typeof settings.command === "string" ? settings.command : "!BSR",
+          requesterCooldownSeconds: typeof settings.requesterCooldownSeconds === "number"
+            ? Math.max(0, Math.min(30, settings.requesterCooldownSeconds)) : 30,
+          queueLimit: typeof settings.queueLimit === "number"
+            ? Math.max(1, Math.min(10, settings.queueLimit)) : 10,
+          queueOpen: settings.queueOpen !== false,
         },
         requests: queue.results ?? [],
+        history: history.results ?? [],
+        blocklist: blocklist.results ?? [],
       }, { headers: JSON_HEADERS });
     }
 
@@ -748,10 +816,11 @@ export default {
       const parsedSessionStart = requestedSessionStart ? Date.parse(requestedSessionStart) : Number.NaN;
       const sessionStart = Number.isFinite(parsedSessionStart)
         ? new Date(parsedSessionStart).toISOString() : new Date().toISOString();
-      const feedSql = "SELECT * FROM (SELECT id, provider, channel_name AS channelName, sender_name AS senderName, text, received_at AS receivedAt, NULL AS eventKind FROM chat_messages WHERE account_id = ? AND received_at >= ? UNION ALL SELECT id, provider, channel_name AS channelName, COALESCE(actor_name, 'Stream event') AS senderName, CASE kind WHEN 'follow' THEN 'followed the channel' WHEN 'subscription' THEN 'subscribed' WHEN 'gift' THEN 'sent ' || COALESCE(CASE WHEN quantity IS NOT NULL THEN CAST(quantity AS TEXT) || ' x ' ELSE '' END, '') || COALESCE(item_name, 'a gift') WHEN 'bits' THEN 'cheered ' || COALESCE(CAST(amount AS TEXT), '') || ' Bits' WHEN 'super_chat' THEN 'sent a Super Chat' WHEN 'donation' THEN 'donated ' || COALESCE(currency, '') || COALESCE(CAST(amount AS TEXT), '') WHEN 'like' THEN 'liked the stream' WHEN 'share' THEN 'shared the stream' WHEN 'member_join' THEN 'joined the stream' WHEN 'viewer_count' THEN 'Viewer count: ' || COALESCE(CAST(quantity AS TEXT), 'unknown') ELSE kind END || CASE WHEN message IS NOT NULL THEN ': ' || message ELSE '' END AS text, received_at AS receivedAt, kind AS eventKind FROM provider_events WHERE account_id = ? AND kind != 'viewer_count' AND received_at >= ?) ORDER BY receivedAt DESC LIMIT 100";
+      const feedSql = "SELECT * FROM (SELECT id, provider, channel_name AS channelName, sender_name AS senderName, text, received_at AS receivedAt, NULL AS eventKind, badges_json AS badgesJson FROM chat_messages WHERE account_id = ? AND received_at >= ? UNION ALL SELECT id, provider, channel_name AS channelName, COALESCE(actor_name, 'Stream event') AS senderName, CASE kind WHEN 'follow' THEN 'followed the channel' WHEN 'subscription' THEN 'subscribed' WHEN 'gift' THEN 'sent ' || COALESCE(CASE WHEN quantity IS NOT NULL THEN CAST(quantity AS TEXT) || ' x ' ELSE '' END, '') || COALESCE(item_name, 'a gift') WHEN 'bits' THEN 'cheered ' || COALESCE(CAST(amount AS TEXT), '') || ' Bits' WHEN 'super_chat' THEN 'sent a Super Chat' WHEN 'donation' THEN 'donated ' || COALESCE(currency, '') || COALESCE(CAST(amount AS TEXT), '') WHEN 'like' THEN 'liked the stream' WHEN 'share' THEN 'shared the stream' WHEN 'member_join' THEN 'joined the stream' WHEN 'viewer_count' THEN 'Viewer count: ' || COALESCE(CAST(quantity AS TEXT), 'unknown') ELSE kind END || CASE WHEN message IS NOT NULL THEN ': ' || message ELSE '' END AS text, received_at AS receivedAt, kind AS eventKind, '{}' AS badgesJson FROM provider_events WHERE account_id = ? AND kind != 'viewer_count' AND received_at >= ?) ORDER BY receivedAt DESC LIMIT 100";
       const feed = await env.DB.prepare(feedSql)
         .bind(authContext.userId, sessionStart, authContext.userId, sessionStart).all<{
-        id: string; provider: string; channelName: string; senderName: string; text: string; receivedAt: string; eventKind: string | null;
+        id: string; provider: string; channelName: string; senderName: string; text: string; receivedAt: string;
+        eventKind: string | null; badgesJson: string;
       }>();
       if (!feed.success) return jsonError(503, "chat_store_unavailable", "Could not load the in-game chat feed.", requestId);
 
@@ -784,7 +853,21 @@ export default {
       });
       // Query order is newest chat first, followed by supported event rows;
       // preserve that order so actual chat remains visible at the top of the panel.
-      const messages = chatEnabled ? (feed.results ?? []).map(row => ({ ...row, displayName: row.senderName })) : [];
+      const messages = chatEnabled ? (feed.results ?? []).map(row => {
+        let flags: Record<string, unknown> = {};
+        try {
+          const parsed = JSON.parse(row.badgesJson) as unknown;
+          if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+            flags = parsed as Record<string, unknown>;
+          }
+        } catch { flags = {}; }
+        const badges = {
+          moderator: flags.moderator === true,
+          subscriber: flags.subscriber === true,
+          verified: flags.verified === true,
+        };
+        return { ...row, displayName: row.senderName, badges, moderator: badges.moderator };
+      }) : [];
       if (url.pathname === "/api/v1/device/chat/messages") {
         return Response.json({ sessionStartedAt: sessionStart, messages }, { headers: JSON_HEADERS });
       }
@@ -821,7 +904,7 @@ export default {
       return Response.json({ modules }, { headers: JSON_HEADERS });
     }
 
-    const moduleSettingsMatch = url.pathname.match(/^\/api\/v1\/settings\/modules\/(chat|bsr-song-request)$/);
+    const moduleSettingsMatch = url.pathname.match(/^\/api\/v1\/settings\/modules\/(chat|bsr-song-request|tts-sound-alerts)$/);
     if (moduleSettingsMatch && request.method === "PATCH") {
       const authContext = await getAuthContext(request, env);
       if (!authContext.ok) return jsonError(authContext.status, authContext.code, authContext.message, requestId);
@@ -843,9 +926,35 @@ export default {
       if (value.settings !== undefined && (!value.settings || typeof value.settings !== "object" || Array.isArray(value.settings))) {
         return jsonError(400, "validation_failed", "settings must be a JSON object.", requestId);
       }
-      const settingsJson = value.settings === undefined ? undefined : JSON.stringify(value.settings);
-      if (settingsJson && settingsJson.length > 3072) return jsonError(413, "settings_too_large", "Settings JSON exceeds 3 KiB.", requestId);
       const moduleKey = moduleSettingsMatch[1];
+      let incomingSettings: Record<string, unknown> | undefined;
+      if (value.settings !== undefined) {
+        incomingSettings = { ...(value.settings as Record<string, unknown>) };
+        if (moduleKey === "bsr-song-request") {
+          if (Object.keys(incomingSettings).some(key =>
+            key !== "command" && key !== "requesterCooldownSeconds" && key !== "queueLimit")) {
+            return jsonError(400, "validation_failed", "Only command, requesterCooldownSeconds, and queueLimit can be changed from the website.", requestId);
+          }
+          if (incomingSettings.command !== undefined) {
+            if (typeof incomingSettings.command !== "string" || !/^![a-z0-9_-]{1,19}$/i.test(incomingSettings.command.trim())) {
+              return jsonError(400, "invalid_bsr_command", "Use ! followed by 1–19 letters, numbers, underscores, or hyphens.", requestId);
+            }
+            incomingSettings.command = incomingSettings.command.trim();
+          }
+          if (incomingSettings.requesterCooldownSeconds !== undefined) {
+            if (typeof incomingSettings.requesterCooldownSeconds !== "number" || !Number.isFinite(incomingSettings.requesterCooldownSeconds)) {
+              return jsonError(400, "invalid_bsr_cooldown", "Requester cooldown must be a number from 0 to 30 seconds.", requestId);
+            }
+            incomingSettings.requesterCooldownSeconds = Math.max(0, Math.min(30, Math.floor(incomingSettings.requesterCooldownSeconds)));
+          }
+          if (incomingSettings.queueLimit !== undefined) {
+            if (typeof incomingSettings.queueLimit !== "number" || !Number.isFinite(incomingSettings.queueLimit)) {
+              return jsonError(400, "invalid_bsr_queue_limit", "Each viewer song limit must be a number from 1 to 10.", requestId);
+            }
+            incomingSettings.queueLimit = Math.max(1, Math.min(10, Math.floor(incomingSettings.queueLimit)));
+          }
+        }
+      }
       const now = new Date().toISOString();
       const inserted = await env.DB.prepare(
         "INSERT OR IGNORE INTO module_settings (id, account_id, module_key, enabled, settings_json, updated_at) VALUES (?, ?, ?, 1, '{}', ?)",
@@ -856,7 +965,20 @@ export default {
       ).bind(authContext.userId, moduleKey).first<{ enabled: number; settings_json: string }>();
       if (!current) return jsonError(503, "settings_store_unavailable", "Could not load module settings.", requestId);
       const enabled = value.enabled === undefined ? current.enabled : value.enabled ? 1 : 0;
-      const nextSettings = settingsJson ?? current.settings_json;
+      let nextSettings = current.settings_json;
+      if (incomingSettings !== undefined) {
+        let previousSettings: Record<string, unknown> = {};
+        try {
+          const parsed = JSON.parse(current.settings_json) as unknown;
+          if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+            previousSettings = parsed as Record<string, unknown>;
+          }
+        } catch { previousSettings = {}; }
+        nextSettings = JSON.stringify({ ...previousSettings, ...incomingSettings });
+        if (nextSettings.length > 3072) {
+          return jsonError(413, "settings_too_large", "Merged settings JSON exceeds 3 KiB.", requestId);
+        }
+      }
       const updated = await env.DB.prepare(
         "UPDATE module_settings SET enabled = ?, settings_json = ?, updated_at = ? WHERE account_id = ? AND module_key = ?",
       ).bind(enabled, nextSettings, now, authContext.userId, moduleKey).run();
@@ -1973,6 +2095,101 @@ export default {
       if (!queue.success) return jsonError(503, "song_request_store_unavailable", "The request changed, but the queue could not be refreshed.", requestId);
       return Response.json({ request: row, requests: queue.results ?? [] }, { headers: JSON_HEADERS });
     }
+    if (url.pathname === "/api/v1/device/song-requests/settings" && request.method === "PATCH") {
+      const authContext = await getDeviceAuthContext(request, env);
+      if (!authContext.ok) return jsonError(authContext.status, authContext.code, authContext.message, requestId);
+      if (!env.DB) return jsonError(503, "database_unavailable", "Song-request storage is not configured.", requestId);
+      if (!isJson(request)) return jsonError(415, "content_type_required", "Send a JSON request body.", requestId);
+      let body: unknown;
+      try { body = await readJson(request); }
+      catch { return jsonError(400, "invalid_json", "Request body must be valid JSON.", requestId); }
+      if (!body || typeof body !== "object" || Array.isArray(body)
+        || Object.keys(body).length !== 1
+        || typeof (body as Record<string, unknown>).queueOpen !== "boolean") {
+        return jsonError(400, "validation_failed", "queueOpen must be a boolean.", requestId);
+      }
+      const now = new Date().toISOString();
+      const initialized = await env.DB.prepare(
+        "INSERT OR IGNORE INTO module_settings (id, account_id, module_key, enabled, settings_json, updated_at) VALUES (?, ?, 'bsr-song-request', 1, '{}', ?)",
+      ).bind(crypto.randomUUID(), authContext.userId, now).run();
+      if (!initialized.success) return jsonError(503, "settings_store_unavailable", "Could not initialize BSR settings.", requestId);
+      const current = await env.DB.prepare(
+        "SELECT settings_json FROM module_settings WHERE account_id = ? AND module_key = 'bsr-song-request' LIMIT 1",
+      ).bind(authContext.userId).first<{ settings_json: string }>();
+      if (!current) return jsonError(503, "settings_store_unavailable", "Could not load BSR settings.", requestId);
+      let settings: Record<string, unknown> = {};
+      try {
+        const parsed = JSON.parse(current.settings_json) as unknown;
+        if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) settings = parsed as Record<string, unknown>;
+      } catch { settings = {}; }
+      settings.queueOpen = (body as { queueOpen: boolean }).queueOpen;
+      const updated = await env.DB.prepare(
+        "UPDATE module_settings SET settings_json = ?, updated_at = ? WHERE account_id = ? AND module_key = 'bsr-song-request'",
+      ).bind(JSON.stringify(settings), now, authContext.userId).run();
+      if (!updated.success) return jsonError(503, "settings_store_unavailable", "Could not save queue state.", requestId);
+      return Response.json({ queueOpen: settings.queueOpen, settings }, { headers: JSON_HEADERS });
+    }
+
+    if (url.pathname === "/api/v1/device/song-requests/queue" && request.method === "DELETE") {
+      const authContext = await getDeviceAuthContext(request, env);
+      if (!authContext.ok) return jsonError(authContext.status, authContext.code, authContext.message, requestId);
+      if (!env.DB) return jsonError(503, "database_unavailable", "Song-request storage is not configured.", requestId);
+      const now = new Date().toISOString();
+      const cleared = await env.DB.prepare(
+        "UPDATE song_requests SET status = 'rejected', result_code = 'queue_cleared', updated_at = ? WHERE account_id = ? AND status IN ('queued', 'playing')",
+      ).bind(now, authContext.userId).run();
+      if (!cleared.success) return jsonError(503, "song_request_store_unavailable", "Could not clear the active queue.", requestId);
+      const queue = await listSongRequestQueue(env.DB, authContext.userId);
+      if (!queue.success) return jsonError(503, "song_request_store_unavailable", "The queue was cleared but could not be refreshed.", requestId);
+      return Response.json({ cleared: cleared.meta?.changes ?? 0, requests: queue.results ?? [] }, { headers: JSON_HEADERS });
+    }
+
+    if (url.pathname === "/api/v1/device/song-requests/blocklist" && request.method === "POST") {
+      const authContext = await getDeviceAuthContext(request, env);
+      if (!authContext.ok) return jsonError(authContext.status, authContext.code, authContext.message, requestId);
+      if (!env.DB) return jsonError(503, "database_unavailable", "Song-request storage is not configured.", requestId);
+      if (!isJson(request)) return jsonError(415, "content_type_required", "Send a JSON request body.", requestId);
+      let body: unknown;
+      try { body = await readJson(request); }
+      catch { return jsonError(400, "invalid_json", "Request body must be valid JSON.", requestId); }
+      if (!body || typeof body !== "object" || Array.isArray(body)) return jsonError(400, "validation_failed", "A song key and name are required.", requestId);
+      const value = body as Record<string, unknown>;
+      const beatsaverKey = typeof value.beatsaverKey === "string" ? value.beatsaverKey.trim().toLowerCase() : "";
+      const songName = typeof value.songName === "string" ? value.songName.trim().slice(0, 160) : "";
+      if (Object.keys(value).some(key => key !== "beatsaverKey" && key !== "songName" && key !== "songRequestId")
+        || !/^[a-f0-9]{5,8}$/.test(beatsaverKey) || !songName) {
+        return jsonError(400, "validation_failed", "Provide a valid BeatSaver key and song name.", requestId);
+      }
+      if (value.songRequestId !== undefined && (typeof value.songRequestId !== "string"
+        || !/^[0-9a-f-]{36}$/i.test(value.songRequestId))) {
+        return jsonError(400, "validation_failed", "songRequestId must be a valid request identifier.", requestId);
+      }
+      const now = new Date().toISOString();
+      const added = await env.DB.prepare(
+        "INSERT OR IGNORE INTO song_request_blocklist (id, account_id, beatsaver_key, song_name, created_at) VALUES (?, ?, ?, ?, ?)",
+      ).bind(crypto.randomUUID(), authContext.userId, beatsaverKey, songName, now).run();
+      if (!added.success) return jsonError(503, "song_request_blocklist_store_unavailable", "Could not add that song to the blocklist.", requestId);
+      const removed = await env.DB.prepare(
+        "UPDATE song_requests SET status = 'rejected', result_code = 'song_blocklisted', updated_at = ? WHERE account_id = ? AND beatsaver_key = ? AND status IN ('queued', 'playing')",
+      ).bind(now, authContext.userId, beatsaverKey).run();
+      if (!removed.success) return jsonError(503, "song_request_store_unavailable", "The song was blocklisted but its active request could not be removed.", requestId);
+      const blocklist = await listSongRequestBlocklist(env.DB, authContext.userId);
+      if (!blocklist.success) return jsonError(503, "song_request_blocklist_store_unavailable", "The song was blocked but the list could not be refreshed.", requestId);
+      return Response.json({ blocked: true, removed: removed.meta?.changes ?? 0, blocklist: blocklist.results ?? [] }, { headers: JSON_HEADERS });
+    }
+
+    const deviceSongRequestUnblockMatch = url.pathname.match(/^\/api\/v1\/device\/song-requests\/blocklist\/([a-f0-9]{5,8})$/i);
+    if (deviceSongRequestUnblockMatch && request.method === "DELETE") {
+      const authContext = await getDeviceAuthContext(request, env);
+      if (!authContext.ok) return jsonError(authContext.status, authContext.code, authContext.message, requestId);
+      if (!env.DB) return jsonError(503, "database_unavailable", "Song-request storage is not configured.", requestId);
+      const removed = await env.DB.prepare(
+        "DELETE FROM song_request_blocklist WHERE account_id = ? AND beatsaver_key = ?",
+      ).bind(authContext.userId, deviceSongRequestUnblockMatch[1].toLowerCase()).run();
+      if (!removed.success) return jsonError(503, "song_request_blocklist_store_unavailable", "Could not remove that song from the blocklist.", requestId);
+      return Response.json({ unblocked: (removed.meta?.changes ?? 0) > 0 }, { headers: JSON_HEADERS });
+    }
+
     if (url.pathname === "/api/v1/chat/messages" && request.method === "GET") {
       const authContext = await getAuthContext(request, env);
       if (!authContext.ok) return jsonError(authContext.status, authContext.code, authContext.message, requestId);

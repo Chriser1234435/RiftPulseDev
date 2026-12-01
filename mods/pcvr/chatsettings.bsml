@@ -7,7 +7,14 @@
       </vertical>
       <text text="SPATIAL CONTROLS" font-size="3.2" align="Right"/>
     </horizontal>
-    <text text="Tune the floating panel in your play space. Position uses the stable room origin, not head movement." font-size="2.8" align="Center"/>
+    <text text="Lobby and In-Game layouts save independently. Select which one to edit." font-size="2.8" align="Center"/>
+    <vertical bg="round-rect-panel" child-expand-height="false" spacing="2" pad-left="6" pad-right="6" pad-top="3" pad-bottom="3">
+      <text id="chatProfileLabel" text="EDITING: LOBBY PROFILE" font-size="3.2" align="Center"/>
+      <horizontal child-expand-height="false" spacing="2">
+        <button text="EDIT LOBBY" on-click="edit-lobby-profile"/>
+        <button text="EDIT IN-GAME" on-click="edit-game-profile"/>
+      </horizontal>
+    </vertical>
     <vertical bg="round-rect-panel" child-expand-height="false" spacing="3" pad-left="6" pad-right="6" pad-top="4" pad-bottom="4">
       <text text="POSITION" font-size="3.5" align="Left"/>
       <slider-setting text="LEFT / RIGHT  •  X" value="panel-x" bind-value="true" min="-5" max="5" increment="0.05" show-buttons="true" apply-on-change="true"/>
@@ -23,7 +30,21 @@
       <text text="CHAT READABILITY" font-size="3.5" align="Left"/>
       <slider-setting text="TEXT SIZE" value="panel-text-size" bind-value="true" min="1.5" max="7" increment="0.1" show-buttons="true" apply-on-change="true"/>
       <slider-setting text="INNER PADDING" value="panel-padding" bind-value="true" min="0" max="18" increment="0.5" show-buttons="true" apply-on-change="true"/>
+      <text text="CHAT TEXT SIZE" font-size="3.1" align="Left"/>
+      <horizontal child-expand-height="false" spacing="2">
+        <button text="SMALL" on-click="chat-text-small"/>
+        <button text="NORMAL" on-click="chat-text-normal"/>
+        <button text="BIG" on-click="chat-text-big"/>
+      </horizontal>
+      <text text="PLATFORM MESSAGE COLORS  /  COLOR WHEEL" font-size="3.2" align="Left"/>
+      <horizontal child-expand-height="false" spacing="2">
+        <button text="TWITCH" on-click="open-twitch-color-picker"/>
+        <button text="TIKTOK" on-click="open-tiktok-color-picker"/>
+        <button text="YOUTUBE" on-click="open-youtube-color-picker"/>
+      </horizontal>
       <button text="TOGGLE NAME COLORS  /  PLATFORM OR CHATTER" on-click="toggle-name-color-mode"/>
+      <button text="RE-CENTER CHAT PANEL" on-click="move-chat-panel"/>
+      <button text="CHAT PANEL ROTATION" on-click="open-chat-module-settings"/>
     </vertical>
   </vertical>
 </bg>

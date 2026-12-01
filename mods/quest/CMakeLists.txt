@@ -17,13 +17,16 @@ add_compile_options(-frtti -fexceptions -fvisibility=hidden -fPIE -fPIC)
 include(${CMAKE_CURRENT_SOURCE_DIR}/cmake/utils.cmake)
 include(${CMAKE_CURRENT_SOURCE_DIR}/cmake/qpm.cmake)
 
-if(${CMAKE_BUILD_TYPE} STREQUAL "RELEASE" OR ${CMAKE_BUILD_TYPE} STREQUAL "RelWithDebInfo" OR ${CMAKE_BUILD_TYPE} STREQUAL "MinSizeRel")
-        # Better optimizations
-        add_compile_options(-O3)
+option(RIFTPULSE_ENABLE_LTO "Enable link-time optimization for RiftPulse Quest builds" OFF)
 
-        # LTO
-        set(CMAKE_INTERPROCEDURAL_OPTIMIZATION TRUE)
-        add_compile_options(-flto)
+if(${CMAKE_BUILD_TYPE} STREQUAL "RELEASE" OR ${CMAKE_BUILD_TYPE} STREQUAL "RelWithDebInfo" OR ${CMAKE_BUILD_TYPE} STREQUAL "MinSizeRel")
+        # Keep the release optimization level. LTO is opt-in because it is
+        # substantially slower on the large IL2CPP translation unit.
+        add_compile_options(-O3)
+        if(RIFTPULSE_ENABLE_LTO)
+                set(CMAKE_INTERPROCEDURAL_OPTIMIZATION TRUE)
+                add_compile_options(-flto)
+        endif()
 endif()
 
 if(${CMAKE_BUILD_TYPE} STREQUAL "DEBUG" OR ${CMAKE_BUILD_TYPE} STREQUAL "RelWithDebInfo")

@@ -1,0 +1,39 @@
+<bg>
+  <vertical child-expand-height="false" spacing="3" pad-left="7" pad-right="7" pad-top="5" pad-bottom="5">
+    <horizontal bg="round-rect-panel" child-expand-height="false" spacing="3" pad-left="6" pad-right="6" pad-top="4" pad-bottom="4">
+      <text text="RIFTPULSE  /  TTS + SOUND ALERTS" font-size="5.0" align="Left"/>
+      <text text="LOCAL BEAT SABER AUDIO" font-size="2.8" align="Right"/>
+    </horizontal>
+    <horizontal child-expand-height="false" spacing="2">
+      <vertical bg="round-rect-panel" child-expand-height="false" spacing="2" pad-left="5" pad-right="5" pad-top="4" pad-bottom="4">
+        <text text="TEXT TO SPEECH" font-size="4" align="Center"/>
+        <text text="Uses the TTS voice, pitch, rate, and volume saved to your RiftPulse account." font-size="2.7" align="Center"/>
+        <button id="ttsToggleButton" text="ENABLE / DISABLE TTS" on-click="toggle-tts"/>
+        <slider-setting text="SPEECH RATE" value="tts-rate" bind-value="true" min="0.5" max="2" increment="0.05" show-buttons="true" apply-on-change="true"/>
+        <slider-setting text="PITCH" value="tts-pitch" bind-value="true" min="0.5" max="2" increment="0.05" show-buttons="true" apply-on-change="true"/>
+        <slider-setting text="TTS VOLUME" value="tts-volume" bind-value="true" min="0" max="1" increment="0.05" show-buttons="true" apply-on-change="true"/>
+        <button text="TEST" on-click="test-tts"/>
+      </vertical>
+      <vertical bg="round-rect-panel" child-expand-height="false" spacing="2" pad-left="5" pad-right="5" pad-top="4" pad-bottom="4">
+        <text text="SOUND ALERTS" font-size="4" align="Center"/>
+        <text text="Follows, subscriptions, gifts, bits, Super Chats, raids, likes, shares, and donations." font-size="2.7" align="Center"/>
+        <button id="soundToggleButton" text="ENABLE / DISABLE ALERTS" on-click="toggle-sound-alerts"/>
+        <button text="DOWNLOAD SOUNDS" on-click="download-sounds"/>
+        <slider-setting text="MASTER ALERT VOLUME" value="sound-master-volume" bind-value="true" min="0" max="1" increment="0.05" show-buttons="true" apply-on-change="true"/>
+        <text text="PER-EVENT VOLUME  /  PREVIEW" font-size="2.8" align="Center"/>
+        <horizontal child-expand-height="false" spacing="1"><slider-setting text="FOLLOW" value="sound-follow-volume" bind-value="true" min="0" max="1" increment="0.05" show-buttons="true" apply-on-change="true"/><button text="PREVIEW" on-click="test-follow"/></horizontal>
+        <horizontal child-expand-height="false" spacing="1"><slider-setting text="SUBS" value="sound-subscription-volume" bind-value="true" min="0" max="1" increment="0.05" show-buttons="true" apply-on-change="true"/><button text="PREVIEW" on-click="test-subscription"/></horizontal>
+        <horizontal child-expand-height="false" spacing="1"><slider-setting text="GIFTS" value="sound-gift-volume" bind-value="true" min="0" max="1" increment="0.05" show-buttons="true" apply-on-change="true"/><button text="PREVIEW" on-click="test-gift"/></horizontal>
+        <horizontal child-expand-height="false" spacing="1"><slider-setting text="BITS" value="sound-bits-volume" bind-value="true" min="0" max="1" increment="0.05" show-buttons="true" apply-on-change="true"/><button text="PREVIEW" on-click="test-bits"/></horizontal>
+        <horizontal child-expand-height="false" spacing="1"><slider-setting text="SUPER CHAT" value="sound-super_chat-volume" bind-value="true" min="0" max="1" increment="0.05" show-buttons="true" apply-on-change="true"/><button text="PREVIEW" on-click="test-super-chat"/></horizontal>
+        <horizontal child-expand-height="false" spacing="1"><slider-setting text="SUPER STICKER" value="sound-super_sticker-volume" bind-value="true" min="0" max="1" increment="0.05" show-buttons="true" apply-on-change="true"/><button text="PREVIEW" on-click="test-super-sticker"/></horizontal>
+        <horizontal child-expand-height="false" spacing="1"><slider-setting text="RAIDS" value="sound-raid-volume" bind-value="true" min="0" max="1" increment="0.05" show-buttons="true" apply-on-change="true"/><button text="PREVIEW" on-click="test-raid"/></horizontal>
+        <horizontal child-expand-height="false" spacing="1"><slider-setting text="LIKES" value="sound-like-volume" bind-value="true" min="0" max="1" increment="0.05" show-buttons="true" apply-on-change="true"/><button text="PREVIEW" on-click="test-like"/></horizontal>
+        <horizontal child-expand-height="false" spacing="1"><slider-setting text="SHARES" value="sound-share-volume" bind-value="true" min="0" max="1" increment="0.05" show-buttons="true" apply-on-change="true"/><button text="PREVIEW" on-click="test-share"/></horizontal>
+        <horizontal child-expand-height="false" spacing="1"><slider-setting text="MEMBER JOIN" value="sound-member_join-volume" bind-value="true" min="0" max="1" increment="0.05" show-buttons="true" apply-on-change="true"/><button text="PREVIEW" on-click="test-member-join"/></horizontal>
+        <horizontal child-expand-height="false" spacing="1"><slider-setting text="DONATIONS" value="sound-donation-volume" bind-value="true" min="0" max="1" increment="0.05" show-buttons="true" apply-on-change="true"/><button text="PREVIEW" on-click="test-donation"/></horizontal>
+
+      </vertical>
+    </horizontal>
+  </vertical>
+</bg>

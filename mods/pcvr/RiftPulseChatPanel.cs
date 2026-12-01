@@ -81,14 +81,18 @@ namespace RiftPulse.Pcvr
         private static bool _loaded;
         private static bool _profileInitialized;
         private static bool _activeGameplayProfile;
+        private static bool? _settingsProfileOverride;
         private static float _x = 0f;
         private static float _y = 1.1f;
         private static float _z = 2.25f;
-        private static float _width = 110f;
-        private static float _height = 70f;
+        private static float _width = 116f;
+        private static float _height = 100f;
         private static float _textSize = 3.5f;
         private static float _padding = 5f;
         private static int _nameColorMode;
+        private static Color _twitchColor = new Color(0.66f, 0.28f, 1f, 1f);
+        private static Color _tiktokColor = new Color(0.96f, 0.97f, 1f, 1f);
+        private static Color _youtubeColor = new Color(1f, 0.20f, 0.20f, 1f);
         private static float _rotationX;
         private static float _rotationY = 180f;
         private static float _rotationZ;
@@ -121,6 +125,13 @@ namespace RiftPulse.Pcvr
         internal static float RotationY { get { Load(); return _rotationY; } }
         internal static float RotationZ { get { Load(); return _rotationZ; } }
         internal static int NameColorMode { get { Load(); return _nameColorMode; } }
+        internal static Color TwitchColor { get { Load(); return _twitchColor; } }
+        internal static Color TikTokColor { get { Load(); return _tiktokColor; } }
+        internal static Color YouTubeColor { get { Load(); return _youtubeColor; } }
+        internal static Color GetProviderColor(string provider) =>
+            provider.Equals("twitch", StringComparison.OrdinalIgnoreCase) ? TwitchColor :
+            provider.Equals("youtube", StringComparison.OrdinalIgnoreCase) ? YouTubeColor :
+            provider.Equals("tiktok", StringComparison.OrdinalIgnoreCase) ? TikTokColor : Color.white;
         internal static bool CurrentIsGameplayScene => IsGameplayScene();
         internal static string NameColorModeLabel => NameColorMode == 0 ? "PLATFORM COLORS" : "CHATTER COLORS";
 
@@ -154,7 +165,9 @@ namespace RiftPulse.Pcvr
                     _hasSavedRotationOffset ? "1" : "0",
                     _rotationX.ToString("R", CultureInfo.InvariantCulture),
                     _rotationY.ToString("R", CultureInfo.InvariantCulture),
-                    _rotationZ.ToString("R", CultureInfo.InvariantCulture)
+                    _rotationZ.ToString("R", CultureInfo.InvariantCulture),
+                    _width.ToString("R", CultureInfo.InvariantCulture),
+                    _height.ToString("R", CultureInfo.InvariantCulture)
                 });
             }
             catch { }
@@ -188,13 +201,17 @@ namespace RiftPulse.Pcvr
                     if (float.TryParse(values[9], NumberStyles.Float, CultureInfo.InvariantCulture, out parsed)) _rotationY = Mathf.Clamp(parsed, 0f, 360f);
                     if (float.TryParse(values[10], NumberStyles.Float, CultureInfo.InvariantCulture, out parsed)) _rotationZ = Mathf.Clamp(parsed, -180f, 180f);
                 }
+                if (values.Length >= 13)
+                {
+                    if (float.TryParse(values[11], NumberStyles.Float, CultureInfo.InvariantCulture, out parsed)) _width = Mathf.Clamp(parsed, 60f, 240f);
+                    if (float.TryParse(values[12], NumberStyles.Float, CultureInfo.InvariantCulture, out parsed)) _height = Mathf.Clamp(parsed, 40f, 180f);
+                }
             }
             catch { }
         }
 
-        internal static bool RefreshPlacementProfile()
+        private static bool SwitchPlacementProfile(bool gameplay)
         {
-            var gameplay = IsGameplayScene();
             if (!_profileInitialized)
             {
                 _activeGameplayProfile = gameplay;
@@ -206,11 +223,27 @@ namespace RiftPulse.Pcvr
             SavePlacementProfile();
             _activeGameplayProfile = gameplay;
             _x = 0f; _y = 1.1f; _z = 2.25f;
+            _width = 116f; _height = 100f;
             _savedRotationOffset = Quaternion.identity; _hasSavedRotationOffset = false;
             _rotationX = 0f; _rotationY = 180f; _rotationZ = 0f;
             LoadPlacementProfile();
             SaveFile();
             return true;
+        }
+
+        internal static bool RefreshPlacementProfile()
+        {
+            var gameplay = _settingsProfileOverride ?? IsGameplayScene();
+            return SwitchPlacementProfile(gameplay);
+        }
+
+        internal static bool EditingGameplayProfile => _activeGameplayProfile;
+
+        internal static void SelectSettingsProfile(bool gameplay)
+        {
+            _settingsProfileOverride = gameplay;
+            if (SwitchPlacementProfile(gameplay))
+                RiftPulseChatPanel.ApplyPreferences();
         }
 
         // Spatial placement uses a level horizon. Using the raw HMD forward/up
@@ -275,7 +308,7 @@ namespace RiftPulse.Pcvr
                     if (float.TryParse(values[2], NumberStyles.Float, CultureInfo.InvariantCulture, out parsed)) _z = Mathf.Clamp(parsed, 0.3f, 8f);
                     if (float.TryParse(values[3], NumberStyles.Float, CultureInfo.InvariantCulture, out parsed)) _width = Mathf.Clamp(parsed, 60f, 240f);
                     if (float.TryParse(values[4], NumberStyles.Float, CultureInfo.InvariantCulture, out parsed)) _height = Mathf.Clamp(parsed, 40f, 180f);
-                    if (values.Length >= 11 && (values[10] == "2" || values[10] == "3"))
+                    if (values.Length >= 11 && (values[10] == "2" || values[10] == "3" || values[10] == "4"))
                     {
                         var rotationValues = new float[4];
                         var validRotation = true;
@@ -304,6 +337,18 @@ namespace RiftPulse.Pcvr
                         if (float.TryParse(values[14], NumberStyles.Float, CultureInfo.InvariantCulture, out parsed)) _rotationX = Mathf.Clamp(parsed, -180f, 180f);
                         if (float.TryParse(values[15], NumberStyles.Float, CultureInfo.InvariantCulture, out parsed)) _rotationY = Mathf.Clamp(parsed, 0f, 360f);
                         if (float.TryParse(values[16], NumberStyles.Float, CultureInfo.InvariantCulture, out parsed)) _rotationZ = Mathf.Clamp(parsed, -180f, 180f);
+                    }
+                    if (values.Length >= 26 && values[10] == "4")
+                    {
+                        if (float.TryParse(values[17], NumberStyles.Float, CultureInfo.InvariantCulture, out parsed)) _twitchColor.r = Mathf.Clamp01(parsed);
+                        if (float.TryParse(values[18], NumberStyles.Float, CultureInfo.InvariantCulture, out parsed)) _twitchColor.g = Mathf.Clamp01(parsed);
+                        if (float.TryParse(values[19], NumberStyles.Float, CultureInfo.InvariantCulture, out parsed)) _twitchColor.b = Mathf.Clamp01(parsed);
+                        if (float.TryParse(values[20], NumberStyles.Float, CultureInfo.InvariantCulture, out parsed)) _tiktokColor.r = Mathf.Clamp01(parsed);
+                        if (float.TryParse(values[21], NumberStyles.Float, CultureInfo.InvariantCulture, out parsed)) _tiktokColor.g = Mathf.Clamp01(parsed);
+                        if (float.TryParse(values[22], NumberStyles.Float, CultureInfo.InvariantCulture, out parsed)) _tiktokColor.b = Mathf.Clamp01(parsed);
+                        if (float.TryParse(values[23], NumberStyles.Float, CultureInfo.InvariantCulture, out parsed)) _youtubeColor.r = Mathf.Clamp01(parsed);
+                        if (float.TryParse(values[24], NumberStyles.Float, CultureInfo.InvariantCulture, out parsed)) _youtubeColor.g = Mathf.Clamp01(parsed);
+                        if (float.TryParse(values[25], NumberStyles.Float, CultureInfo.InvariantCulture, out parsed)) _youtubeColor.b = Mathf.Clamp01(parsed);
                     }
                     // 0.3.1's initial defaults were slightly off-centre. Migrate only
                     // that untouched legacy default; preserve any other saved user pose.
@@ -336,6 +381,26 @@ namespace RiftPulse.Pcvr
         internal static void SetHeight(float value) { Load(); _height = Mathf.Clamp(value, 40f, 180f); SaveAndApply(); }
         internal static void SetTextSize(float value) { Load(); _textSize = Mathf.Clamp(value, 1.5f, 7f); SaveAndApply(); }
         internal static void SetPadding(float value) { Load(); _padding = Mathf.Clamp(value, 0f, 18f); SaveAndApply(); }
+        internal static void SetTwitchR(float value) { Load(); _twitchColor.r = Mathf.Clamp01(value); SaveAndApply(); }
+        internal static void SetTwitchG(float value) { Load(); _twitchColor.g = Mathf.Clamp01(value); SaveAndApply(); }
+        internal static void SetTwitchB(float value) { Load(); _twitchColor.b = Mathf.Clamp01(value); SaveAndApply(); }
+        internal static void SetTikTokR(float value) { Load(); _tiktokColor.r = Mathf.Clamp01(value); SaveAndApply(); }
+        internal static void SetTikTokG(float value) { Load(); _tiktokColor.g = Mathf.Clamp01(value); SaveAndApply(); }
+        internal static void SetTikTokB(float value) { Load(); _tiktokColor.b = Mathf.Clamp01(value); SaveAndApply(); }
+        internal static void SetYouTubeR(float value) { Load(); _youtubeColor.r = Mathf.Clamp01(value); SaveAndApply(); }
+        internal static void SetYouTubeG(float value) { Load(); _youtubeColor.g = Mathf.Clamp01(value); SaveAndApply(); }
+        internal static void SetYouTubeB(float value) { Load(); _youtubeColor.b = Mathf.Clamp01(value); SaveAndApply(); }
+        internal static void SetProviderColor(string provider, Color color)
+        {
+            Load();
+            color.a = 1f;
+            if (string.Equals(provider, "twitch", StringComparison.OrdinalIgnoreCase)) _twitchColor = color;
+            else if (string.Equals(provider, "tiktok", StringComparison.OrdinalIgnoreCase)) _tiktokColor = color;
+            else if (string.Equals(provider, "youtube", StringComparison.OrdinalIgnoreCase)) _youtubeColor = color;
+            else return;
+            SaveAndApply();
+            if (RiftPulseChatPanel.Instance != null) RiftPulseChatPanel.Instance.ReapplyLastFeed();
+        }
         internal static void SetRotationX(float value) { Load(); _rotationX = Mathf.Clamp(value, -180f, 180f); _rotationChanged = true; SaveAndApply(); }
         internal static void SetRotationY(float value) { Load(); _rotationY = Mathf.Clamp(value, 0f, 360f); _rotationChanged = true; SaveAndApply(); }
         internal static void SetRotationZ(float value) { Load(); _rotationZ = Mathf.Clamp(value, -180f, 180f); _rotationChanged = true; SaveAndApply(); }
@@ -387,6 +452,8 @@ namespace RiftPulse.Pcvr
 
         internal static void BeginSettingsEdit()
         {
+            RefreshPlacementProfile();
+            _settingsProfileOverride = _activeGameplayProfile;
             var camera = Camera.main;
             if (camera == null) return;
             var transform = camera.transform;
@@ -398,7 +465,13 @@ namespace RiftPulse.Pcvr
             _settingsPoseCaptured = true;
         }
 
-        internal static void EndSettingsEdit() { _settingsPoseCaptured = false; }
+        internal static void EndSettingsEdit()
+        {
+            _settingsPoseCaptured = false;
+            _settingsProfileOverride = null;
+            if (SwitchPlacementProfile(IsGameplayScene()))
+                RiftPulseChatPanel.ApplyPreferences();
+        }
 
         internal static bool TryGetSettingsPose(out Vector3 position, out Vector3 right, out Vector3 up, out Vector3 forward)
         {
@@ -436,13 +509,22 @@ namespace RiftPulse.Pcvr
                     _savedRotationOffset.z.ToString("R", CultureInfo.InvariantCulture),
                     _savedRotationOffset.w.ToString("R", CultureInfo.InvariantCulture),
                     _hasSavedRotationOffset ? "1" : "0",
-                    "3",
+                    "4",
                     _textSize.ToString("R", CultureInfo.InvariantCulture),
                     _padding.ToString("R", CultureInfo.InvariantCulture),
                     _nameColorMode.ToString(CultureInfo.InvariantCulture),
                     _rotationX.ToString("R", CultureInfo.InvariantCulture),
                     _rotationY.ToString("R", CultureInfo.InvariantCulture),
-                    _rotationZ.ToString("R", CultureInfo.InvariantCulture)
+                    _rotationZ.ToString("R", CultureInfo.InvariantCulture),
+                    _twitchColor.r.ToString("R", CultureInfo.InvariantCulture),
+                    _twitchColor.g.ToString("R", CultureInfo.InvariantCulture),
+                    _twitchColor.b.ToString("R", CultureInfo.InvariantCulture),
+                    _tiktokColor.r.ToString("R", CultureInfo.InvariantCulture),
+                    _tiktokColor.g.ToString("R", CultureInfo.InvariantCulture),
+                    _tiktokColor.b.ToString("R", CultureInfo.InvariantCulture),
+                    _youtubeColor.r.ToString("R", CultureInfo.InvariantCulture),
+                    _youtubeColor.g.ToString("R", CultureInfo.InvariantCulture),
+                    _youtubeColor.b.ToString("R", CultureInfo.InvariantCulture)
                 });
             }
             catch (Exception) { }
@@ -468,11 +550,14 @@ namespace RiftPulse.Pcvr
         internal static RiftPulseChatPanel? Instance => _instance;
 
         private FloatingScreen? _panel;
+        private Image? _headerBackground;
         private TextMeshProUGUI? _headerText;
         private TextMeshProUGUI? _text;
         private TextMeshProUGUI? _handleLabel;
         private Image[]? _platformMarkParts;
+        private readonly List<Image> _messageLogoImages = new List<Image>();
         private static Sprite? _whiteSprite;
+        private static readonly Dictionary<string, Sprite> ProviderLogoSprites = new Dictionary<string, Sprite>(StringComparer.OrdinalIgnoreCase);
         private bool _requestInFlight;
         private bool _moveRequested;
         private bool _hasPersistedPanelPose;
@@ -568,23 +653,30 @@ namespace RiftPulse.Pcvr
             // Keep the see-through surface after live width/height changes as well as initial creation.
             ApplyTransparentPanelBackgrounds(_panel);
             if (_text != null) { _text.fontSize = RiftPulseChatPanelPreferences.TextSize; _text.fontStyle = FontStyles.Normal; }
-            if (_headerText != null) { _headerText.fontSize = RiftPulseChatPanelPreferences.TextSize * 0.85f; _headerText.fontStyle = FontStyles.Bold; }
+            if (_headerBackground != null)
+            {
+                var backgroundRect = _headerBackground.GetComponent<RectTransform>();
+                backgroundRect.anchoredPosition = new Vector2(0f, RiftPulseChatPanelPreferences.Height * 0.5f - 3.5f);
+                backgroundRect.sizeDelta = new Vector2(RiftPulseChatPanelPreferences.Width, 7f);
+            }
             if (_headerText != null)
             {
                 var headerRect = _headerText.GetComponent<RectTransform>();
-                var padding = RiftPulseChatPanelPreferences.Padding;
-                headerRect.anchoredPosition = new Vector2(padding, RiftPulseChatPanelPreferences.Height * 0.5f - padding - 5.5f);
-                headerRect.sizeDelta = new Vector2(
-                    Mathf.Max(32f, RiftPulseChatPanelPreferences.Width - padding * 2f), 11f);
+                var headerY = RiftPulseChatPanelPreferences.Height * 0.5f - 3.5f;
+                headerRect.anchoredPosition = new Vector2(0f, headerY);
+                headerRect.sizeDelta = new Vector2(Mathf.Max(24f, RiftPulseChatPanelPreferences.Width - 8f), 5.8f);
+                _headerText.fontSize = 3.2f;
+                _headerText.fontStyle = FontStyles.Bold;
+                _headerText.text = "RiftPulse";
             }
             if (_text != null)
             {
                 var textRect = _text.GetComponent<RectTransform>();
                 var padding = RiftPulseChatPanelPreferences.Padding;
-                textRect.anchoredPosition = new Vector2(padding, -padding);
+                textRect.anchoredPosition = new Vector2(padding + 2f, -6f);
                 textRect.sizeDelta = new Vector2(
-                    Mathf.Max(24f, RiftPulseChatPanelPreferences.Width - padding * 2f),
-                    Mathf.Max(18f, RiftPulseChatPanelPreferences.Height - 22f - padding * 2f));
+                    Mathf.Max(24f, RiftPulseChatPanelPreferences.Width - padding * 2f - 4f),
+                    Mathf.Max(18f, RiftPulseChatPanelPreferences.Height - 16f - padding * 2f));
             }
             if (_handleLabel != null)
             {
@@ -692,6 +784,58 @@ namespace RiftPulse.Pcvr
             return text;
         }
 
+        private static Sprite? LoadProviderLogo(string provider)
+        {
+            if (ProviderLogoSprites.TryGetValue(provider, out var cached)) return cached;
+            try
+            {
+                var assembly = typeof(RiftPulseChatPanel).Assembly;
+                using (var stream = assembly.GetManifestResourceStream("RiftPulse.Pcvr.brand-assets." + provider + ".png"))
+                {
+                    if (stream == null) return null;
+                    using (var memory = new MemoryStream())
+                    {
+                        stream.CopyTo(memory);
+                        var texture = new Texture2D(2, 2, TextureFormat.RGBA32, false);
+                        if (!ImageConversion.LoadImage(texture, memory.ToArray(), true))
+                        {
+                            Destroy(texture);
+                            return null;
+                        }
+                        var sprite = Sprite.Create(texture, new Rect(0f, 0f, texture.width, texture.height), new Vector2(0.5f, 0.5f));
+                        sprite.name = "RiftPulse " + provider + " Logo";
+                        ProviderLogoSprites[provider] = sprite;
+                        return sprite;
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                // A missing optional provider image should not prevent the chat panel from loading.
+                return null;
+            }
+        }
+
+        private void CreateProviderLogo(RectTransform parent, string provider, float offset)
+        {
+            var sprite = LoadProviderLogo(provider);
+            if (sprite == null) return;
+            var iconObject = new GameObject("RiftPulse " + provider + " Platform Logo", typeof(RectTransform), typeof(Image));
+            var rect = iconObject.GetComponent<RectTransform>();
+            rect.SetParent(parent, false);
+            rect.anchorMin = new Vector2(1f, 1f);
+            rect.anchorMax = new Vector2(1f, 1f);
+            rect.pivot = new Vector2(1f, 1f);
+            rect.anchoredPosition = new Vector2(-RiftPulseChatPanelPreferences.Padding - offset, -1.5f);
+            rect.sizeDelta = new Vector2(3.1f, 3.1f);
+            var image = iconObject.GetComponent<Image>();
+            image.sprite = sprite;
+            image.preserveAspect = true;
+            image.raycastTarget = false;
+            image.color = Color.white;
+            iconObject.SetActive(true);
+        }
+
         private bool CreatePanel()
         {
             var camera = Camera.main;
@@ -731,34 +875,31 @@ namespace RiftPulse.Pcvr
             var root = _panel.GetComponent<RectTransform>();
             // Keep the panel readable while allowing the Beat Saber menu to remain visible behind it.
             ApplyTransparentPanelBackgrounds(_panel);
-            // Keep the title/viewer count pinned at the top. The feed itself is bottom-aligned
-            // so new messages enter at the bottom and older messages are trimmed from the top.
+            // Compact black brand bar; the feed owns the rest of the panel.
             var padding = RiftPulseChatPanelPreferences.Padding;
+            var headerY = RiftPulseChatPanelPreferences.Height * 0.5f - 3.5f;
+            _headerBackground = CreateLockPart(root, "RiftPulse Chat Header Background",
+                new Vector2(RiftPulseChatPanelPreferences.Width, 7f), new Vector2(0f, headerY));
+            if (_headerBackground != null) _headerBackground.color = new Color(0f, 0f, 0f, 0.75f);
             _headerText = CreatePanelText(root, "RiftPulse PCVR Chat Header",
-                new Vector2(padding, RiftPulseChatPanelPreferences.Height * 0.5f - padding - 5.5f),
-                new Vector2(Mathf.Max(32f, RiftPulseChatPanelPreferences.Width - padding * 2f), 11f),
-                RiftPulseChatPanelPreferences.TextSize * 0.85f, TextAlignmentOptions.TopLeft);
-            _headerText.text = "RIFTPULSE  /  LIVE CHAT\nCOMBINED VIEWERS  -";
+                new Vector2(0f, headerY),
+                new Vector2(Mathf.Max(24f, RiftPulseChatPanelPreferences.Width - 8f), 5.8f),
+                3.2f, TextAlignmentOptions.Center);
+            _headerText.text = "RiftPulse";
+            _headerText.fontStyle = FontStyles.Bold;
 
+            const float providerIconGutter = 4.0f;
+            var feedTextWidth = Mathf.Max(24f, RiftPulseChatPanelPreferences.Width - padding * 2f - providerIconGutter);
             _text = CreatePanelText(root, "RiftPulse PCVR Live Chat Feed",
-                new Vector2(padding, -padding),
-                new Vector2(Mathf.Max(24f, RiftPulseChatPanelPreferences.Width - padding * 2f),
-                    Mathf.Max(18f, RiftPulseChatPanelPreferences.Height - 22f - padding * 2f)),
+                new Vector2(padding + providerIconGutter * 0.5f, -6f),
+                new Vector2(feedTextWidth,
+                    Mathf.Max(18f, RiftPulseChatPanelPreferences.Height - 16f - padding * 2f)),
                 RiftPulseChatPanelPreferences.TextSize, TextAlignmentOptions.BottomLeft);
             _text.text = "Waiting for live messages...";
             _text.fontStyle = FontStyles.Normal;
-            _headerText.fontStyle = FontStyles.Bold;
-            // Old entries are trimmed before rendering. Keep TMP in its default
-            // overflow mode because Masking can hide all text on some VR canvases.
 
-            _handleLabel = CreatePanelText(root, "RiftPulse PCVR Drag Hint",
-                new Vector2(0f, -RiftPulseChatPanelPreferences.Height * 0.5f + 2.2f),
-                new Vector2(Mathf.Min(42f, RiftPulseChatPanelPreferences.Width * 0.45f), 3.5f),
-                1.65f, TextAlignmentOptions.Center);
-            _handleLabel.text = "DRAG TO MOVE";
-            _handleLabel.enableWordWrapping = false;
-            _handleLabel.color = new Color(0.34f, 0.88f, 1f, 1f);
-            CreatePlatformMark(root);
+            _handleLabel = null;
+            _platformMarkParts = null;
             ApplyGrabHandleStyle();
             MarkCurrentPanelPosePersisted();
             return true;
@@ -957,6 +1098,7 @@ namespace RiftPulse.Pcvr
             if (savePlacement) SavePlacement();
             Destroy(_panel.gameObject);
             _panel = null;
+            _headerBackground = null;
             _headerText = null;
             _text = null;
             _handleLabel = null;
@@ -997,8 +1139,7 @@ namespace RiftPulse.Pcvr
                     _pendingUiActions.Enqueue(() =>
                     {
                         if (_panel != null) _panel.gameObject.SetActive(_chatEnabled);
-                        if (_headerText != null)
-                            _headerText.text = "RIFTPULSE  /  LIVE CHAT\nDEVICE LINK REQUIRED";
+                        if (_headerText != null) _headerText.text = "RiftPulse";
                         if (_text != null)
                         {
                             _text.gameObject.SetActive(true);
@@ -1026,7 +1167,7 @@ namespace RiftPulse.Pcvr
         private void SetFeedStatus(string detail)
         {
             if (_panel != null) _panel.gameObject.SetActive(_chatEnabled);
-            if (_headerText != null) _headerText.text = "RIFTPULSE  /  LIVE CHAT\nCONNECTION STATUS";
+            if (_headerText != null) _headerText.text = "RiftPulse";
             if (_text == null) return;
             _text.gameObject.SetActive(true);
             _text.enabled = true;
@@ -1079,10 +1220,10 @@ namespace RiftPulse.Pcvr
         }
         private static string ProviderBadge(string provider)
         {
-            var color = provider == "twitch" ? "#9146FF" : provider == "youtube" ? "#FF3333" : provider == "tiktok" ? "#FFFFFF" : "#64748B";
+            var color = provider == "twitch" ? "#A78BFA" : provider == "youtube" ? "#FF5D68" : provider == "tiktok" ? "#E7EDF5" : "#94A3B8";
             // Platform glyphs are encoded as Unicode escapes for source portability.
-            var mark = provider == "twitch" ? "T" : provider == "youtube" ? "\u25B6" : provider == "tiktok" ? "\u266A" : "?";
-            return "<size=105%><color=" + color + "><b>" + mark + "</b></color></size>";
+            var mark = provider == "twitch" ? "\u25A3" : provider == "youtube" ? "\u25B6" : provider == "tiktok" ? "\u266B" : "\u2022";
+            return "<mark=" + color + "><color=#FFFFFF><b> " + mark + " </b></color></mark> ";
         }
 
         private static string ChatterNameColor(string sender)
@@ -1097,17 +1238,18 @@ namespace RiftPulse.Pcvr
             }
         }
 
-        private static string FormatFeedEntry(string provider, string eventKind, string sender, string message, DateTime messageTime)
+        private static string FormatFeedEntry(string provider, string eventKind, string sender, string message, bool moderator)
         {
             var safeSender = Escape(sender, 28);
-            var safeMessage = Escape(message, 180);
-            var timeLabel = messageTime.ToLocalTime().ToString("hh:mm tt", CultureInfo.CurrentCulture);
-            var prefix = timeLabel + " " + ProviderBadge(provider) + " ";
+            var safeMessage = Escape(message, 4096);
+            var moderatorBadge = moderator
+                ? "<mark=#D6B45D><color=#111111><b> MOD </b></color></mark> "
+                : string.Empty;
             var nameColor = RiftPulseChatPanelPreferences.NameColorMode == 1
                 ? ChatterNameColor(sender)
-                : provider == "twitch" ? "#D7C4FF" : provider == "youtube" ? "#FF8585" : provider == "tiktok" ? "#FFFFFF" : "#E1E8F3";
+                : "#" + ColorUtility.ToHtmlStringRGB(RiftPulseChatPanelPreferences.GetProviderColor(provider));
             if (string.IsNullOrEmpty(eventKind))
-                return prefix + "<color=" + nameColor + "><b>" + safeSender + ":</b></color> <b>" + safeMessage + "</b>\n";
+                return moderatorBadge + "<color=" + nameColor + "><b>" + safeSender + ":</b></color> <b>" + safeMessage + "</b>\n";
 
             var label = eventKind == "follow" ? "Follow"
                 : eventKind == "subscription" ? "Membership"
@@ -1119,9 +1261,39 @@ namespace RiftPulse.Pcvr
                 : eventKind == "share" ? "Share"
                 : eventKind == "raid" ? "Raid"
                 : eventKind == "member_join" ? "Member joined" : "Stream event";
-            var accent = provider == "twitch" ? "#B99AFB" : provider == "youtube" ? "#FF7777" : provider == "tiktok" ? "#E6EAF0" : "#AAB7C8";
-            return timeLabel + " " + "<mark=" + accent + "><color=#FFFFFF><b> " + label + " </b></color></mark> "
-                + ProviderBadge(provider) + " <color=" + nameColor + "><b>" + safeSender + ":</b></color> <color=#F4F6FA><b>" + safeMessage + "</b></color>\n";
+            const string accent = "#788BAA";
+            return moderatorBadge + "<mark=" + accent + "><color=#FFFFFF><b> " + label + " </b></color></mark> "
+                + "<color=" + nameColor + "><b>" + safeSender + ":</b></color> <color=#F4F6FA><b>" + safeMessage + "</b></color>\n";
+        }
+
+        private void ClearMessageLogoImages()
+        {
+            foreach (var image in _messageLogoImages)
+                if (image != null) Destroy(image.gameObject);
+            _messageLogoImages.Clear();
+        }
+
+        private void CreateMessageLogo(RectTransform parent, string provider, float centerY)
+        {
+            var sprite = LoadProviderLogo(provider);
+            if (sprite == null || _text == null) return;
+            var iconObject = new GameObject("RiftPulse " + provider + " Chat Message Logo", typeof(RectTransform), typeof(Image));
+            var rect = iconObject.GetComponent<RectTransform>();
+            rect.SetParent(parent, false);
+            rect.anchorMin = new Vector2(0.5f, 0.5f);
+            rect.anchorMax = new Vector2(0.5f, 0.5f);
+            rect.pivot = new Vector2(0.5f, 0.5f);
+            var feedRect = _text.GetComponent<RectTransform>();
+            var leftEdge = feedRect.anchoredPosition.x - feedRect.sizeDelta.x * 0.5f;
+            rect.anchoredPosition = new Vector2(leftEdge - 1.7f, centerY);
+            rect.sizeDelta = new Vector2(3.2f, 3.2f);
+            var image = iconObject.GetComponent<Image>();
+            image.sprite = sprite;
+            image.preserveAspect = true;
+            image.color = Color.white;
+            image.raycastTarget = false;
+            iconObject.SetActive(true);
+            _messageLogoImages.Add(image);
         }
 
         private void RenderFeed(string? json)
@@ -1135,14 +1307,14 @@ namespace RiftPulse.Pcvr
             if (_text == null) return;
             _text.gameObject.SetActive(true);
             _text.enabled = true;
+            ClearMessageLogoImages();
             if (!_chatEnabled) return;
 
             var total = "-";
             var viewerMatch = Regex.Match(json, "\\\"total\\\"\\s*:\\s*(null|[0-9]+)");
             if (viewerMatch.Success && viewerMatch.Groups[1].Value != "null")
                 total = viewerMatch.Groups[1].Value;
-            if (_headerText != null)
-                _headerText.text = "RIFTPULSE  /  LIVE CHAT\nCOMBINED VIEWERS  " + total;
+            if (_headerText != null) _headerText.text = "RiftPulse";
 
             var output = new StringBuilder();
 
@@ -1152,7 +1324,7 @@ namespace RiftPulse.Pcvr
             if (arrayStart >= 0 && arrayEnd > arrayStart)
             {
                 var cursor = arrayStart + 1;
-                var chatEntries = new List<KeyValuePair<DateTime, string>>();
+                var chatEntries = new List<Tuple<DateTime, string, string, int>>();
                 while (cursor < arrayEnd)
                 {
                     while (cursor < arrayEnd && (char.IsWhiteSpace(json[cursor]) || json[cursor] == ','))
@@ -1176,25 +1348,58 @@ namespace RiftPulse.Pcvr
                         messageTime = DateTime.UtcNow; // display ordering only; never discard chat due to device clock drift
                     var provider = ReadString(item, "provider");
                     var eventKind = ReadString(item, "eventKind");
-                    var entry = FormatFeedEntry(provider, eventKind, sender, message, messageTime);
-                    chatEntries.Add(new KeyValuePair<DateTime, string>(messageTime, entry));
+                    var isModerator = Regex.IsMatch(item, "\"moderator\"\\s*:\\s*true", RegexOptions.IgnoreCase);
+                    var entry = FormatFeedEntry(provider, eventKind, sender, message, isModerator);
+                    var feedWidth = Mathf.Max(22f, RiftPulseChatPanelPreferences.Width
+                        - RiftPulseChatPanelPreferences.Padding * 2f - 3.4f);
+                    var charsPerLine = Mathf.Max(22f, feedWidth * 0.62f
+                        / Mathf.Max(1f, RiftPulseChatPanelPreferences.TextSize / 3.5f));
+                    var contentLength = sender.Length + message.Length + 22 + eventKind.Length + (isModerator ? 5 : 0);
+                    var estimatedLines = Mathf.Max(1, Mathf.CeilToInt(contentLength / charsPerLine));
+                    chatEntries.Add(Tuple.Create(messageTime, provider, entry, estimatedLines));
                 }
-                chatEntries.Sort((left, right) => left.Key.CompareTo(right.Key));
-                var innerWidth = Mathf.Max(24f, RiftPulseChatPanelPreferences.Width - RiftPulseChatPanelPreferences.Padding * 2f);
+                chatEntries.Sort((left, right) => left.Item1.CompareTo(right.Item1));
+                // Show only the ten newest complete chat messages/events; long
+                // messages wrap instead of being clipped or cut to fit one row.
+                if (chatEntries.Count > 10) chatEntries.RemoveRange(0, chatEntries.Count - 10);
+                var innerWidth = Mathf.Max(24f, RiftPulseChatPanelPreferences.Width - RiftPulseChatPanelPreferences.Padding * 2f - 3.4f);
                 var charsPerMessageLine = Mathf.Max(24f, innerWidth * 0.62f / Mathf.Max(1f, RiftPulseChatPanelPreferences.TextSize / 3.5f));
-                var messageLines = 1f + Mathf.CeilToInt(180f / charsPerMessageLine);
-                var innerHeight = Mathf.Max(1f, RiftPulseChatPanelPreferences.Height - 22f - RiftPulseChatPanelPreferences.Padding * 2f);
+                var innerHeight = Mathf.Max(1f, RiftPulseChatPanelPreferences.Height - 16f - RiftPulseChatPanelPreferences.Padding * 2f);
                 var availableLines = Mathf.Max(1f, innerHeight / Mathf.Max(1.4f, RiftPulseChatPanelPreferences.TextSize * 1.2f));
-                // Keep older entries out of view while allowing taller panels to use
-                // their actual available height. The bound prevents pathological feeds.
-                var visibleMessageCapacity = Mathf.Clamp(Mathf.FloorToInt(availableLines / messageLines), 1, 30);
-                if (chatEntries.Count > visibleMessageCapacity)
-                    chatEntries.RemoveRange(0, chatEntries.Count - visibleMessageCapacity);
+                // Keep the newest complete messages based on their own wrapped-line
+                // estimates, trimming old messages from the top of the feed.
+                var usedLines = 0;
+                var firstVisible = chatEntries.Count;
+                for (var i = chatEntries.Count - 1; i >= 0; i--)
+                {
+                    var entryLines = Math.Max(1, chatEntries[i].Item4);
+                    if (usedLines > 0 && usedLines + entryLines > availableLines) break;
+                    usedLines += entryLines;
+                    firstVisible = i;
+                }
+                if (firstVisible > 0) chatEntries.RemoveRange(0, firstVisible);
                 // Bottom-anchored feed: keep chronological order so newest entries sit at the bottom.
                 // Capacity trimming above removes the oldest messages from the top.
                 foreach (var entry in chatEntries)
-                    output.Append(entry.Value);
-                if (chatEntries.Count == 0) output.AppendLine("Waiting for live messages...");
+                    output.Append(entry.Item3);
+                if (chatEntries.Count == 0)
+                {
+                    output.AppendLine("Waiting for live messages...");
+                }
+                else if (_panel != null)
+                {
+                    var feedRect = _text.GetComponent<RectTransform>();
+                    var bottomY = feedRect.anchoredPosition.y - feedRect.sizeDelta.y * 0.5f;
+                    var lineHeight = Mathf.Max(1.25f, RiftPulseChatPanelPreferences.TextSize * 1.2f);
+                    var linesBelow = 0;
+                    var root = _panel.GetComponent<RectTransform>();
+                    foreach (var entry in chatEntries)
+                    {
+                        var iconY = bottomY + (linesBelow + entry.Item4 - 0.5f) * lineHeight;
+                        CreateMessageLogo(root, entry.Item2, iconY);
+                        linesBelow += entry.Item4;
+                    }
+                }
             }
             else
             {

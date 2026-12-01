@@ -43,6 +43,7 @@ static System::Object* BoxWorldAudioValue(int32_t value) {
 #endif
 static std::string worldAudioConfigJson;
 static std::string worldAudioEntitlementLabel;
+static bool worldAudioModuleEnabled = true;
 static bool worldAudioConfigRequestInFlight = false;
 static bool worldAudioFeedBaseline = false;
 static float worldAudioNextConfigRefresh = 0.0f;
@@ -58,6 +59,12 @@ static std::vector<std::string> worldAudioPendingMessages;
 static std::unordered_map<std::string, UnityEngine::AudioClip*> worldAudioClipCache;
 static std::unordered_set<std::string> worldAudioAssetLoads;
 static std::unordered_map<std::string, std::vector<float>> worldAudioPendingVolumes;
+static bool worldTtsFeatureEnabled = false;
+static bool worldSoundAlertsFeatureEnabled = false;
+static bool worldAudioPreloadRunning = false;
+static std::vector<std::string> worldAudioPreloadQueue;
+static void DownloadNextWorldAudioAsset();
+static float GetWorldTtsSetting(const std::string& field, float fallback);
 
 static std::string AudioJsonObject(const std::string& json, const std::string& key) {
   const auto marker = "\"" + key + "\"";
@@ -320,6 +327,7 @@ static void SpeakWorldAudioText(const std::string& message, const std::string& l
 }
 
 static void ProcessWorldAudioMessage(const std::string& object) {
+  if (!worldAudioModuleEnabled) return;
   const auto provider = ReadJsonStringField(object, "provider");
   auto sender = ReadJsonStringField(object, "senderName");
   if (sender.empty()) sender = ReadJsonStringField(object, "displayName");
@@ -327,26 +335,8 @@ static void ProcessWorldAudioMessage(const std::string& object) {
   const auto eventKind = ReadJsonStringField(object, "eventKind");
   const bool isEvent = !eventKind.empty();
 
-  const auto tts = AudioProfileJson(provider, "tts");
-  if (!tts.empty() && AudioJsonBool(tts, "enabled", false)
-      && AudioJsonBool(tts, isEvent ? "speakEvents" : "speakChat", false)) {
-    const auto now = UnityEngine::Time::get_realtimeSinceStartup();
-    const float cooldown = std::clamp(JsonNumber(tts, "cooldownMs", 1800.0f), 500.0f, 15000.0f) / 1000.0f;
-    if (now >= worldAudioNextSpeechAt && !WorldAudioBlockedWord(tts, text)) {
-      worldAudioNextSpeechAt = now + cooldown;
-      auto spoken = sender.empty() ? text : sender + (isEvent ? " " : " says ") + text;
-      const auto maximum = static_cast<size_t>(
-          std::clamp(JsonNumber(tts, "maxChars", 160.0f), 40.0f, 240.0f));
-      if (spoken.size() > maximum) spoken = spoken.substr(0, maximum);
-      EnsureWorldAudioSource(worldAudioTtsSource, "RiftPulse Text To Speech");
-      SpeakWorldAudioText(spoken,
-          ReadJsonStringField(tts, "language").empty() ? "en-US" : ReadJsonStringField(tts, "language"),
-          AudioJsonFloat(tts, "rate", 1.0f),
-          AudioJsonFloat(tts, "pitch", 1.0f),
-          std::clamp(JsonNumber(tts, "volume", 0.8f), 0.0f, 1.0f));
-    }
-  }
-
+  // Live TTS is spoken by the RiftPulse website from the account chat feed.
+  // Quest only handles downloaded sound alerts locally.
   if (!isEvent) return;
   const auto sounds = AudioProfileJson(provider, "soundAlerts");
   if (sounds.empty() || !AudioJsonBool(sounds, "enabled", false)) return;
@@ -474,6 +464,11 @@ static void RefreshWorldAudioConfig() {
             (status >= 200 && status < 300 ? 60.0f : 20.0f);
         if (status < 200 || status >= 300 || body.find("\"config\"") == std::string::npos) return;
         worldAudioConfigJson = body;
+        worldAudioModuleEnabled = AudioJsonBool(body, "moduleEnabled", true);
+        const auto config = AudioJsonObject(body, "config");
+        const auto defaults = AudioJsonObject(config, "defaults");
+        worldTtsFeatureEnabled = AudioJsonBool(AudioJsonObject(defaults, "tts"), "enabled", false);
+        worldSoundAlertsFeatureEnabled = AudioJsonBool(AudioJsonObject(defaults, "soundAlerts"), "enabled", false);
         const auto tier = ReadJsonStringField(body, "tier");
         const bool hasTtsPass = AudioJsonBool(body, "hasTtsPass", false);
         const std::string planLabel = tier == "premium" ? "ACCOUNT PLAN: PREMIUM"
@@ -496,4 +491,278 @@ static void UpdateWorldAudioRuntime() {
   // refresh is much slower, and clips are stored locally after their first R2 read.
   if (UnityEngine::Time::get_realtimeSinceStartup() >= worldAudioNextConfigRefresh)
     RefreshWorldAudioConfig();
+  if (worldAudioPreloadRunning && !requestInFlight)
+    DownloadNextWorldAudioAsset();
+}
+
+static void ForceRefreshWorldAudioConfig() {
+  worldAudioNextConfigRefresh = 0.0f;
+  RefreshWorldAudioConfig();
+}
+
+static void TestWorldAudioTtsPreview() {
+  if (!worldTtsFeatureEnabled) {
+    SetStatus("Enable TTS in the in-game module settings before testing the preview.");
+    return;
+  }
+  const auto ttsJson = AudioProfileJson("twitch", "tts");
+  const auto language = ReadJsonStringField(ttsJson, "language");
+  SpeakWorldAudioText("This is a RiftPulse TTS preview",
+      language.empty() ? "en-US" : language,
+      GetWorldTtsSetting("rate", 1.0f),
+      GetWorldTtsSetting("pitch", 1.0f),
+      GetWorldTtsSetting("volume", 0.8f));
+  SetStatus("Playing the RiftPulse TTS preview in Beat Saber.");
+}
+
+static void DownloadNextWorldAudioAsset() {
+  if (!worldAudioPreloadRunning || requestInFlight) return;
+  while (!worldAudioPreloadQueue.empty()) {
+    const auto assetId = worldAudioPreloadQueue.front();
+    worldAudioPreloadQueue.erase(worldAudioPreloadQueue.begin());
+    if (worldAudioClipCache.contains(assetId)) continue;
+    const auto path = WorldAudioCachePath(assetId);
+    {
+      std::ifstream input(path, std::ios::binary);
+      if (input) {
+        std::vector<uint8_t> bytes((std::istreambuf_iterator<char>(input)), std::istreambuf_iterator<char>());
+        auto* clip = MakeWorldAudioClip("RiftPulse " + assetId, bytes);
+        if (clip) {
+          worldAudioClipCache[assetId] = clip;
+          continue;
+        }
+      }
+    }
+    if (worldAudioAssetLoads.contains(assetId)) continue;
+    worldAudioAssetLoads.insert(assetId);
+    requestInFlight = true;
+    auto* request = CreateGetRequest(
+        std::string(API_BASE) + "/device/audio/assets/" + assetId + "?encoding=base64",
+        deviceCredential);
+    if (!request || !SendAsync(request, [assetId, path](int64_t status, const std::string& body) {
+          requestInFlight = false;
+          worldAudioAssetLoads.erase(assetId);
+          if (status >= 200 && status < 300) {
+            auto bytes = DecodeWorldAudioBase64(ReadJsonStringField(body, "contentBase64"));
+            if (!bytes.empty()) {
+              std::ofstream output(path, std::ios::binary | std::ios::trunc);
+              if (output) {
+                output.write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
+                output.close();
+                auto* clip = MakeWorldAudioClip("RiftPulse " + assetId, bytes);
+                if (clip) worldAudioClipCache[assetId] = clip;
+              }
+            }
+          }
+          DownloadNextWorldAudioAsset();
+        })) {
+      requestInFlight = false;
+      worldAudioAssetLoads.erase(assetId);
+      DownloadNextWorldAudioAsset();
+    }
+    return;
+  }
+  worldAudioPreloadRunning = false;
+  SetStatus("Your uploaded RiftPulse sounds are cached on this device.");
+}
+
+static void PreloadWorldAudioAssets() {
+  if (!isPaired || !worldAudioModuleEnabled) return;
+  if (worldAudioConfigJson.empty()) {
+    ForceRefreshWorldAudioConfig();
+    SetStatus("Refreshing your sound list. Press Download Sounds again when it appears.");
+    return;
+  }
+  const auto assetsMarker = worldAudioConfigJson.find("\"assets\"");
+  const auto arrayStart = assetsMarker == std::string::npos
+      ? std::string::npos : worldAudioConfigJson.find('[', assetsMarker);
+  const auto arrayEnd = FindMatchingJsonArrayEnd(worldAudioConfigJson, arrayStart);
+  if (arrayStart == std::string::npos || arrayEnd == std::string::npos) {
+    SetStatus("No uploaded RiftPulse sounds were found.");
+    return;
+  }
+  const auto assetsJson = worldAudioConfigJson.substr(arrayStart, arrayEnd - arrayStart + 1);
+  const std::regex idPattern("\"id\"\\s*:\\s*\"([0-9a-fA-F-]{36})\"");
+  worldAudioPreloadQueue.clear();
+  for (std::sregex_iterator it(assetsJson.begin(), assetsJson.end(), idPattern), last; it != last; ++it)
+    worldAudioPreloadQueue.push_back((*it)[1].str());
+  worldAudioPreloadRunning = !worldAudioPreloadQueue.empty();
+  if (!worldAudioPreloadRunning) {
+    SetStatus("No uploaded sounds need to be downloaded.");
+    return;
+  }
+  SetStatus("Downloading your uploaded RiftPulse sounds to this device...");
+  DownloadNextWorldAudioAsset();
+}
+
+static void SaveWorldAudioFeatureSetting(const std::string& feature, bool enabled) {
+  if (!isPaired || requestInFlight || (feature != "tts" && feature != "soundAlerts")) return;
+  requestInFlight = true;
+  const std::string body = "{\"feature\":\"" + feature + "\",\"enabled\":" +
+      (enabled ? "true" : "false") + "}";
+  auto* request = CreateHttpRequest(
+      "PATCH", std::string(API_BASE) + "/device/audio/config", body, deviceCredential);
+  if (!request || !SendAsync(request, [feature, enabled](int64_t status, const std::string& response) {
+        requestInFlight = false;
+        if (status < 200 || status >= 300) {
+          const auto message = ReadJsonStringField(response, "message");
+          SetStatus("Could not save audio settings. " + (message.empty() ? requestDiagnostic : message));
+          return;
+        }
+        if (feature == "tts") worldTtsFeatureEnabled = enabled;
+        else worldSoundAlertsFeatureEnabled = enabled;
+        ForceRefreshWorldAudioConfig();
+        SetStatus(feature == "tts"
+            ? (enabled ? "Text-to-speech enabled." : "Text-to-speech disabled.")
+            : (enabled ? "Sound alerts enabled." : "Sound alerts disabled."));
+        if (audioSettingsModal) audioSettingsModal->Hide();
+      })) {
+    requestInFlight = false;
+    SetStatus("Could not start the audio settings update. " + requestDiagnostic);
+  }
+}
+
+static void TestWorldAudioSoundPreview(const std::string& eventKind) {
+  if (!isPaired || !worldAudioModuleEnabled || !worldSoundAlertsFeatureEnabled ||
+      worldAudioConfigJson.empty()) return;
+  if (eventKind.empty()) return;
+  const auto preview = std::string("{\"provider\":\"twitch\",\"senderName\":\"RiftPulse\",") +
+      "\"displayName\":\"RiftPulse\",\"text\":\"RiftPulse sound alert preview\"," +
+      "\"eventKind\":\"" + eventKind + "\"}";
+  ProcessWorldAudioMessage(preview);
+}
+
+static float GetWorldTtsSetting(const std::string& field, float fallback) {
+  return AudioJsonFloat(AudioProfileJson("twitch", "tts"), field, fallback);
+}
+
+static float GetWorldAlertVolume(const std::string& eventKind = {}) {
+  const auto soundJson = AudioProfileJson("twitch", "soundAlerts");
+  if (eventKind.empty()) return std::clamp(AudioJsonFloat(soundJson, "volume", 0.8f), 0.0f, 1.0f);
+  const auto events = AudioJsonObject(soundJson, "events");
+  const auto mapping = AudioJsonObject(events, eventKind);
+  return std::clamp(AudioJsonFloat(mapping, "volume", 1.0f), 0.0f, 1.0f);
+}
+
+static void SaveWorldAudioNumericSetting(const std::string& feature, const std::string& field,
+    float value, const std::string& eventKind = {}) {
+  if (!isPaired || requestInFlight ||
+      (feature != "tts" && feature != "soundAlerts") ||
+      (feature == "tts" && field != "rate" && field != "pitch" && field != "volume") ||
+      (feature == "soundAlerts" && field != "volume")) return;
+  value = std::clamp(value, 0.0f, 2.0f);
+  requestInFlight = true;
+  std::string body = "{\"feature\":\"" + feature + "\",\"settings\":{\"" +
+      field + "\":" + std::to_string(value) + "}";
+  if (!eventKind.empty()) body += ",\"event\":\"" + eventKind + "\"";
+  body += "}";
+  auto* request = CreateHttpRequest(
+      "PATCH", std::string(API_BASE) + "/device/audio/config", body, deviceCredential);
+  if (!request || !SendAsync(request, [feature, eventKind](int64_t status, const std::string& response) {
+        requestInFlight = false;
+        if (status < 200 || status >= 300) {
+          const auto message = ReadJsonStringField(response, "message");
+          SetStatus("Could not save audio volume or voice settings. " + (message.empty() ? requestDiagnostic : message));
+          return;
+        }
+        ForceRefreshWorldAudioConfig();
+        SetStatus(eventKind.empty() ? "Audio settings saved to your RiftPulse account."
+                                   : "Sound alert volume saved.");
+      })) {
+    requestInFlight = false;
+    SetStatus("Could not start the audio setting update. " + requestDiagnostic);
+  }
+}
+
+static void ShowAudioSettingsModal() {
+  if (!mainMenuRoot || !isPaired) return;
+  if (audioSettingsModal) {
+    audioSettingsModal->Show();
+    return;
+  }
+  audioSettingsModal = BSML::Lite::CreateModal(
+      mainMenuRoot, UnityEngine::Vector2(0.0f, 0.0f),
+      UnityEngine::Vector2(66.0f, 49.0f), []() {}, true);
+  if (!audioSettingsModal) return;
+  ApplyQuestDarkBackground(audioSettingsModal->get_gameObject(),
+      UnityEngine::Color(0.0f, 0.0f, 0.0f, 0.25f));
+  auto* container = BSML::Lite::CreateScrollableModalContainer(audioSettingsModal);
+  if (!container) { audioSettingsModal->Hide(); audioSettingsModal = nullptr; return; }
+  ApplyQuestDarkBackground(container, UnityEngine::Color(0.0f, 0.0f, 0.0f, 0.25f));
+  BSML::Lite::CreateText(container, "RIFTPULSE  /  TTS + SOUND ALERTS", 3.5f,
+      {0.0f, 19.0f}, {60.0f, 4.0f});
+  auto* sections = CreateQuestHorizontalLayout(
+      container->GetComponent<UnityEngine::RectTransform*>(), "Audio Feature Sections", 60.0f, 36.0f,
+      1.0f, UnityEngine::Color(0.0f, 0.0f, 0.0f, 0.0f), false, 0);
+  if (sections) {
+    auto* ttsSection = CreateQuestVerticalLayout(
+        sections, "TTS Feature Card", 29.5f, 35.0f, 0.7f,
+        UnityEngine::Color(0.0f, 0.0f, 0.0f, 0.25f), true, 1);
+    auto* soundSection = CreateQuestVerticalLayout(
+        sections, "Sound Alerts Feature Card", 29.5f, 35.0f, 0.7f,
+        UnityEngine::Color(0.0f, 0.0f, 0.0f, 0.25f), true, 1);
+    if (ttsSection) {
+      CreateQuestLayoutText(ttsSection, "TEXT TO SPEECH", 3.0f, 27.0f, 3.0f,
+          TMPro::TextAlignmentOptions::Center);
+      CreateQuestLayoutText(ttsSection,
+          "Reads stream chat and supported events using your saved voice settings.",
+          2.1f, 27.0f, 6.0f, TMPro::TextAlignmentOptions::Center);
+      CreateQuestLayoutButton(ttsSection,
+          worldTtsFeatureEnabled ? "DISABLE TTS" : "ENABLE TTS", 26.5f, 3.6f,
+          []() { SaveWorldAudioFeatureSetting("tts", !worldTtsFeatureEnabled); },
+          UnityEngine::Color(0.88f, 0.30f, 0.37f, 1.0f));
+      CreateQuestLayoutButton(ttsSection, "TEST", 26.5f, 3.6f,
+          []() { TestWorldAudioTtsPreview(); },
+          UnityEngine::Color(0.35f, 0.42f, 0.52f, 1.0f));
+      BSML::Lite::CreateSliderSetting(ttsSection, "SPEECH RATE", 0.05f,
+          GetWorldTtsSetting("rate", 1.0f), 0.5f, 2.0f,
+          [](float value) { SaveWorldAudioNumericSetting("tts", "rate", value); });
+      BSML::Lite::CreateSliderSetting(ttsSection, "PITCH", 0.05f,
+          GetWorldTtsSetting("pitch", 1.0f), 0.5f, 2.0f,
+          [](float value) { SaveWorldAudioNumericSetting("tts", "pitch", value); });
+      BSML::Lite::CreateSliderSetting(ttsSection, "TTS VOLUME", 0.05f,
+          GetWorldTtsSetting("volume", 0.8f), 0.0f, 1.0f,
+          [](float value) { SaveWorldAudioNumericSetting("tts", "volume", value); });
+
+    }
+    if (soundSection) {
+      CreateQuestLayoutText(soundSection, "SOUND ALERTS", 3.0f, 27.0f, 3.0f,
+          TMPro::TextAlignmentOptions::Center);
+      CreateQuestLayoutText(soundSection,
+          "Follow, subscription, gift, bits, Super Chat, raid, like, share, and donation alerts.",
+          2.0f, 27.0f, 7.0f, TMPro::TextAlignmentOptions::Center);
+      CreateQuestLayoutButton(soundSection,
+          worldSoundAlertsFeatureEnabled ? "DISABLE ALERTS" : "ENABLE ALERTS", 26.5f, 3.6f,
+          []() { SaveWorldAudioFeatureSetting("soundAlerts", !worldSoundAlertsFeatureEnabled); },
+          UnityEngine::Color(0.88f, 0.30f, 0.37f, 1.0f));
+      CreateQuestLayoutButton(soundSection, "DOWNLOAD SOUNDS", 26.5f, 3.6f,
+          []() { PreloadWorldAudioAssets(); },
+          UnityEngine::Color(0.22f, 0.48f, 0.92f, 1.0f));
+      BSML::Lite::CreateSliderSetting(soundSection, "MASTER ALERT VOLUME", 0.05f,
+          GetWorldAlertVolume(), 0.0f, 1.0f,
+          [](float value) { SaveWorldAudioNumericSetting("soundAlerts", "volume", value); });
+      struct QuestSoundRow { const char* key; const char* label; };
+      const QuestSoundRow soundRows[] = {
+          {"follow", "FOLLOW"}, {"subscription", "SUBSCRIPTION"}, {"gift", "GIFT"},
+          {"bits", "BITS"}, {"super_chat", "SUPER CHAT"}, {"super_sticker", "SUPER STICKER"},
+          {"raid", "RAID"}, {"like", "LIKE"}, {"share", "SHARE"},
+          {"member_join", "MEMBER JOIN"}, {"donation", "DONATION"}
+      };
+      for (const auto& row : soundRows) {
+        BSML::Lite::CreateSliderSetting(soundSection, std::string(row.label) + " VOLUME", 0.05f,
+            GetWorldAlertVolume(row.key), 0.0f, 1.0f,
+            [eventKind = std::string(row.key)](float value) {
+              SaveWorldAudioNumericSetting("soundAlerts", "volume", value, eventKind);
+            });
+        CreateQuestLayoutButton(soundSection, std::string("PREVIEW ") + row.label, 26.5f, 3.0f,
+            [eventKind = std::string(row.key)]() { TestWorldAudioSoundPreview(eventKind); },
+            UnityEngine::Color(0.22f, 0.30f, 0.42f, 1.0f));
+      }
+
+    }
+  }
+  BSML::Lite::CreateUIButton(container->get_transform(), "CLOSE", "PracticeButton",
+      UnityEngine::Vector2(0.0f, 0.0f), UnityEngine::Vector2(24.0f, 3.6f),
+      []() { if (audioSettingsModal) audioSettingsModal->Hide(); });
+  audioSettingsModal->Show();
 }

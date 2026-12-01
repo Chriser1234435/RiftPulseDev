@@ -22,6 +22,11 @@
 .chat-empty p{margin:0;color:#8490a5;font-size:10px;line-height:1.7}
 .chat-message-list{padding:5px 16px}
 .chat-message-row{display:flex;align-items:flex-start;gap:10px;padding:13px 0;border-bottom:1px solid #202737}
+.chat-message-row>.provider-brand-mark{width:30px;height:30px;flex:0 0 30px;margin-top:1px}
+.chat-message-row>.provider-brand-mark img{width:100%;height:100%;object-fit:contain}
+.chat-message-row.twitch .chat-sender-name,.chat-message-row.twitch .chat-message-text,
+.chat-message-row.youtube .chat-sender-name,.chat-message-row.youtube .chat-message-text,
+.chat-message-row.tiktok .chat-sender-name,.chat-message-row.tiktok .chat-message-text{-webkit-text-stroke:0;color:#e5eaf5;text-shadow:none}
 .chat-message-row:last-child{border-bottom:0}
 .chat-provider-icon{width:32px;height:32px;border-radius:9px;font-size:14px}
 .chat-message-copy{flex:1;min-width:0}
@@ -543,26 +548,19 @@ body{background:radial-gradient(ellipse at 78% -10%,#7b69aa35,transparent 42%),r
 .chat-empty-icon{background:#394360;border-color:#75649f;color:#d9caff}
 
 /* Custom platform marks and platform-coloured chat identities. */
-.provider-brand-mark{display:inline-grid;place-items:center;flex:0 0 25px;width:25px;height:25px;border-radius:8px;overflow:hidden}
-.provider-brand-mark svg{display:block;width:23px;height:23px}
-.provider-brand-mark.twitch{background:#384b80;border:1px solid #91a9ff}
-.provider-brand-mark.youtube{background:#6c3545;border:1px solid #ffd4d9}
-.provider-brand-mark.tiktok{background:#202a39;border:1px solid #dfe5ec}
+.provider-brand-mark{display:inline-flex;align-items:center;justify-content:center;flex:0 0 28px;width:28px;height:28px;overflow:hidden;background:transparent;border:0;border-radius:0}
+.provider-brand-mark img{display:block;width:100%;height:100%;object-fit:contain}
+.provider-brand-mark.twitch img{width:100%;height:100%}
+.provider-brand-mark.youtube img{width:100%;height:100%}
+.provider-brand-mark.tiktok img{width:100%;height:100%}
 .chat-message-meta{gap:9px}
 .chat-sender-name{font-size:11px;font-weight:850;letter-spacing:.01em}
 .chat-message-text{font-size:11px;line-height:1.65}
-.chat-message-row.twitch .chat-sender-name,.chat-message-row.twitch .chat-message-text{-webkit-text-stroke:.28px #ffffff;color:#88a6ff;text-shadow:0 0 9px #6588ff30}
-.chat-message-row.youtube .chat-sender-name,.chat-message-row.youtube .chat-message-text{-webkit-text-stroke:.28px #ffffff;color:#ff6675;text-shadow:0 0 9px #ff50632c}
-.chat-message-row.tiktok .chat-sender-name,.chat-message-row.tiktok .chat-message-text{-webkit-text-stroke:.32px #172233;color:#ffffff;text-shadow:0 1px 2px #121a28}
-.chat-event-row{margin:10px 2px;padding:13px 12px;border:1px solid #7284a5;border-radius:12px;background:#32455f;box-shadow:inset 0 0 0 1px #dce7ff0b,0 4px 16px #0c17262e}
-.chat-event-row.twitch{border-color:#819bff;background:linear-gradient(120deg,#334a7c,#2d405d);box-shadow:inset 0 0 0 1px #b7c7ff20,0 0 16px #6989ff2b}
-.chat-event-row.youtube{border-color:#ff909b;background:linear-gradient(120deg,#633c4c,#38435b);box-shadow:inset 0 0 0 1px #ffdce020,0 0 16px #ef56692b}
-.chat-event-row.tiktok{border-color:#dce5ee;background:linear-gradient(120deg,#425066,#303f54);box-shadow:inset 0 0 0 1px #ffffff20,0 0 16px #d4e0ee25}
+.chat-message-row .chat-sender-name,.chat-message-row .chat-message-text{-webkit-text-stroke:0;color:#e5eaf5;text-shadow:none}
+.chat-event-row{margin:10px 2px;padding:13px 12px;border:1px solid #52627d;border-radius:12px;background:linear-gradient(120deg,#26344a,#1e2a3d);box-shadow:inset 0 0 0 1px #dce7ff0b,0 4px 16px #0c17262e}
 .chat-event-row .chat-message-text{font-weight:750;letter-spacing:.01em}
 .chat-event-kind{font-size:8px;font-weight:850;letter-spacing:.08em;text-transform:uppercase;padding:4px 7px;border-radius:6px;background:#edf3ff18;border:1px solid #d8e3f34d;color:#f5f7fb}
-.chat-event-row.twitch .chat-event-kind{background:#708cff36;border-color:#c1ceff;color:#ffffff}
-.chat-event-row.youtube .chat-event-kind{background:#ed65783b;border-color:#ffc0c7;color:#ffffff}
-.chat-event-row.tiktok .chat-event-kind{background:#ffffff28;border-color:#e5ebf3;color:#ffffff}
+.chat-event-kind{background:#7e8eab24;border-color:#91a5c84d;color:#f5f7fb}
 
 /* Provider Health reconnect controls. */
 .provider-health-panel{padding:16px;background:#2a3c53;border-left:1px solid #506580;min-width:0}
@@ -1206,11 +1204,15 @@ body{
 .audio-range input{grid-column:1/-1;width:100%;accent-color:#63c9a2}
 .audio-hint{margin:12px 0 0;color:#b9cec2;font-size:10px;line-height:1.6}
 .audio-event-list{display:flex;flex-direction:column;gap:7px;margin-top:15px}
-.audio-event-row{display:grid;grid-template-columns:minmax(115px,1fr) minmax(110px,1.25fr) minmax(65px,.8fr);gap:8px;align-items:center;padding:8px 0;border-top:1px solid #ffffff15}
+.audio-event-row{display:grid;grid-template-columns:minmax(115px,1fr) minmax(110px,1.25fr) minmax(65px,.8fr) auto;gap:8px;align-items:center;padding:8px 0;border-top:1px solid #ffffff15}
 .audio-event-row select{min-width:0;min-height:32px!important;padding:5px 7px!important;font-size:10px!important}
 .audio-event-row input[type=range]{width:100%;accent-color:#63c9a2}
 .audio-event-enable{min-width:0}
 .audio-event-enable span{font-size:10px;line-height:1.3}
+.audio-event-preview-button,.audio-tts-preview-button{display:inline-flex;align-items:center;justify-content:center;gap:6px;min-height:31px;padding:6px 9px;border:1px solid #6d9c85;border-radius:8px;background:#1b3b30;color:#e8fff2;font-size:10px;font-weight:800;white-space:nowrap;cursor:pointer}
+.audio-event-preview-button:disabled,.audio-tts-preview-button:disabled{opacity:.4;cursor:not-allowed}
+.audio-tts-preview-button{margin:0 0 12px;background:#214b3b;border-color:#78bfa0;padding:8px 12px;font-size:11px}
+.audio-event-preview-button svg,.audio-tts-preview-button svg{flex:none}
 .audio-assets-card{margin-top:13px}
 .audio-upload-row{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
 .audio-upload-row input[type=file]{max-width:100%;color:#dcebe2;font-size:11px}
@@ -1234,7 +1236,7 @@ body{
 .audio-premium-note{margin-top:11px}
 .audio-settings-section :disabled{opacity:.55}
 @media(max-width:800px){.audio-settings-grid{grid-template-columns:1fr}.audio-quota-strip{grid-template-columns:repeat(2,minmax(0,1fr))}}
-@media(max-width:480px){.audio-settings-footer{align-items:stretch;flex-direction:column}.audio-settings-footer>div{display:grid;grid-template-columns:1fr 1fr}.audio-event-row{grid-template-columns:minmax(92px,1fr) minmax(100px,1.1fr) 55px;gap:5px}.audio-event-row select{font-size:9px!important}.audio-field-grid{grid-template-columns:1fr}}
+@media(max-width:480px){.audio-settings-footer{align-items:stretch;flex-direction:column}.audio-settings-footer>div{display:grid;grid-template-columns:1fr 1fr}.audio-event-row{grid-template-columns:minmax(0,1fr) auto;gap:6px}.audio-event-enable{grid-column:1;grid-row:1}.audio-event-row select{grid-column:1;grid-row:2;min-width:0;font-size:9px!important}.audio-event-row input[type=range]{grid-column:2;grid-row:2;width:68px}.audio-event-preview-button{grid-column:2;grid-row:1}.audio-field-grid{grid-template-columns:1fr}}
 .audio-plan-action{display:inline-flex;align-items:center;justify-content:center;min-height:34px;border:1px solid #78bfa0;border-radius:9px;padding:8px 12px;background:#245a45;color:#effff5;font-size:10px;font-weight:850;cursor:pointer;white-space:nowrap}
 .audio-plan-action:disabled{opacity:.5;cursor:not-allowed}
 
@@ -1309,3 +1311,78 @@ body{
 @media(max-width:1050px){.pricing-offers{grid-template-columns:repeat(2,minmax(0,1fr))}.pricing-offer-card.pricing-pass-card{grid-column:1/-1}.pricing-offer-card.pricing-pass-card .pricing-benefits{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media(max-width:780px){.pricing-page{gap:14px}.pricing-hero{padding:26px 22px}.pricing-current-state{align-items:flex-start;flex-direction:column}.pricing-current-actions{width:100%}.pricing-offers{grid-template-columns:1fr}.pricing-offer-card.pricing-pass-card{grid-column:auto}.pricing-offer-card.pricing-pass-card .pricing-benefits{grid-template-columns:1fr}.pricing-promo{grid-template-columns:1fr;gap:17px}.pricing-comparison,.pricing-promo{padding:17px}}
 @media(max-width:520px){.pricing-hero{padding:23px 17px}.pricing-hero h1{font-size:31px}.pricing-trust-points{gap:9px 13px}.pricing-offer-card{padding:17px}.pricing-recommended{margin:-17px -17px 15px}.pricing-current-state{padding:15px}.pricing-current-actions{display:grid;grid-template-columns:1fr 1fr}.pricing-secondary-button{font-size:9px;padding:8px 6px}.pricing-table th,.pricing-table td{padding:10px}.pricing-footnote{padding:12px}}
+
+/* Account plan and pricing access, in desktop header and mobile header. */
+.topbar-leading{display:flex;align-items:center;gap:14px;min-width:0}
+.top-pricing-button{display:inline-flex;align-items:center;justify-content:center;gap:7px;min-height:36px;padding:8px 11px;border:1px solid #638271;border-radius:8px;background:#304b43;color:#e6f5ec;font-size:11px;font-weight:700;white-space:nowrap;transition:background .18s,border-color .18s}
+.top-pricing-button:hover,.top-pricing-button.active{border-color:#91c6a9;background:#365c4b}
+.account-plan-chip,.profile-plan-indicator{display:inline-flex;align-items:center;gap:5px;width:max-content;max-width:100%;padding:5px 7px;border:1px solid #536f63;border-radius:6px;background:#203a31;color:#cae9d6;font:9px ui-monospace,Consolas,monospace;white-space:nowrap}
+.account-plan-chip.premium,.profile-plan-indicator.premium{border-color:#8d75c6;background:#34284f;color:#e2d2ff}
+.footer-profile{gap:4px}
+@media(max-width:900px){
+  .topbar-leading{gap:8px}
+  .top-pricing-button{min-height:34px;padding:7px 9px;font-size:10px}
+  .account-plan-chip{font-size:8px;padding:5px 6px}
+}
+@media(max-width:520px){
+  .topbar-leading{gap:0;flex:1;min-width:0}
+  .topbar-leading .breadcrumbs{display:none}
+  .top-pricing-button{min-height:34px;padding:7px 10px}
+  .account-plan-chip{padding:5px 6px;font-size:8px}
+  html.is-mobile-device .topbar-actions{gap:6px}
+}
+
+
+/* Small-screen pricing: prevent cramped offers and convert comparison rows into cards. */
+@media(max-width:640px){
+  .pricing-page{width:100%;max-width:100%;min-width:0;gap:13px}
+  .pricing-hero{padding:22px 16px;border-radius:13px}
+  .pricing-hero h1{font-size:clamp(27px,7.5vw,34px);line-height:1.12;letter-spacing:-1px;overflow-wrap:anywhere}
+  .pricing-hero>p{font-size:12px;line-height:1.65}
+  .pricing-trust-points{display:grid;grid-template-columns:minmax(0,1fr);gap:9px;margin-top:17px}
+  .pricing-trust-points span{font-size:11px}
+  .pricing-current-state{width:100%;min-width:0;padding:14px;gap:13px}
+  .pricing-current-state>div:first-child{width:100%;min-width:0}
+  .pricing-current-state small{font-size:11px;overflow-wrap:anywhere}
+  .pricing-current-actions{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));width:100%;gap:7px}
+  .pricing-secondary-button{min-width:0;min-height:40px;padding:8px 6px;font-size:10px;white-space:normal;line-height:1.35}
+  .pricing-offers{grid-template-columns:minmax(0,1fr);gap:12px;width:100%;min-width:0}
+  .pricing-offer-card{min-width:0;padding:17px;overflow-wrap:anywhere}
+  .pricing-recommended{margin:-17px -17px 15px;padding:9px 12px;font-size:8px}
+  .pricing-offer-top{align-items:flex-start;flex-wrap:wrap}
+  .pricing-plan-status{font-size:10px;max-width:60%;white-space:normal}
+  .pricing-offer-card h2{font-size:19px}
+  .pricing-offer-copy{min-height:0;font-size:12px;line-height:1.6}
+  .pricing-price{gap:6px;margin:15px 0 13px}
+  .pricing-price b{font-size:29px}
+  .pricing-price span{font-size:11px;overflow-wrap:anywhere}
+  .pricing-benefits{gap:11px;margin-bottom:17px}
+  .pricing-benefits li{font-size:11px;line-height:1.55}
+  .pricing-free-button,.pricing-primary-button,.pricing-pass-button{min-height:44px;font-size:11px;white-space:normal;line-height:1.35}
+  .pricing-fine-print{font-size:9px;line-height:1.55}
+  .pricing-comparison,.pricing-promo{width:100%;min-width:0;padding:15px;border-radius:12px}
+  .pricing-section-heading h2,.pricing-promo h2{font-size:19px}
+  .pricing-section-heading p,.pricing-promo p{font-size:11px;line-height:1.6}
+  .pricing-table-wrap{width:100%;overflow:visible;border:0;border-radius:0}
+  .pricing-table{width:100%;min-width:0;table-layout:fixed;border-collapse:separate;border-spacing:0 9px;background:transparent}
+  .pricing-table thead{display:none}
+  .pricing-table tbody tr{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));overflow:hidden;border:1px solid #334057;border-radius:9px;background:#0d141e}
+  .pricing-table tbody th{grid-column:1/-1;width:auto;padding:10px 11px;border:0;border-bottom:1px solid #293346;background:#171f2d;color:#e3e8f2;font-size:11px;line-height:1.4;overflow-wrap:anywhere}
+  .pricing-table tbody td{display:flex;flex-direction:column;align-items:flex-start;justify-content:flex-start;gap:6px;min-width:0;padding:9px 10px;border:0;color:#bac5d7;font-size:10px;line-height:1.45;overflow-wrap:anywhere;white-space:normal}
+  .pricing-table tbody td+td{border-left:1px solid #293346}
+  .pricing-table tbody td::before{content:attr(data-label);color:#b9a8ef;font:9px ui-monospace,Consolas,monospace;letter-spacing:.7px}
+  .pricing-table tbody td svg{flex-shrink:0}
+  .pricing-promo{grid-template-columns:minmax(0,1fr);gap:14px}
+  .pricing-promo label{font-size:11px;min-width:0}
+  .pricing-promo label small{font-size:9px;line-height:1.55}
+  .pricing-footnote{padding:12px;gap:8px}
+  .pricing-footnote p{font-size:10px;line-height:1.6;overflow-wrap:anywhere}
+  .pricing-setup-note{font-size:10px;overflow-wrap:anywhere}
+}
+@media(max-width:380px){
+  .pricing-current-actions{grid-template-columns:minmax(0,1fr)}
+  .pricing-offer-card{padding:15px}
+  .pricing-recommended{margin:-15px -15px 14px}
+  .pricing-table tbody th{font-size:10px}
+  .pricing-table tbody td{padding:8px;font-size:9px}
+}

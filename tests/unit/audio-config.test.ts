@@ -87,7 +87,7 @@ test("WAV validator accepts bounded PCM 16-bit mono/stereo files", () => {
   assert.equal(inspectWav(makeWav(100, 1, 24000, 16, 3), 8000), null);
 });
 
-test("Free plan applies server-side TTS and sound mapping caps", () => {
+test("Free plan keeps TTS settings configurable while enforcing server-side limits", () => {
   const config = sanitizeAudioConfig({
     version: 1,
     defaults: {
@@ -98,7 +98,7 @@ test("Free plan applies server-side TTS and sound mapping caps", () => {
   });
   assert.ok(config);
   const limited = applyAudioTierLimits(config, "free");
-  assert.equal(limited.defaults.tts.voice, "default");
+  assert.equal(limited.defaults.tts.voice, "custom");
   assert.equal(limited.defaults.tts.maxChars, 120);
   assert.equal(limited.defaults.tts.cooldownMs, 2500);
   assert.equal(limited.defaults.tts.rate, 1.25);

@@ -24,6 +24,19 @@ test("configured BSR command matches only a whole command prefix", () => {
   assert.equal(parseSongRequestCommand("!play ABC123", "!bsr").matched, false);
 });
 
+test("custom BSR commands match without regard to capitalization and preserve configured spelling", () => {
+  assert.deepEqual(parseSongRequestCommand("!bSr ABC123", "!BSR"), {
+    matched: true, mapKey: "abc123", rawInput: "ABC123", error: null,
+  });
+  assert.deepEqual(parseSongRequestCommand("!pLaY ABC123", "!Play"), {
+    matched: true, mapKey: "abc123", rawInput: "ABC123", error: null,
+  });
+  assert.deepEqual(parseSongRequestCommand("!PLAY ABC123", "!play"), {
+    matched: true, mapKey: "abc123", rawInput: "ABC123", error: null,
+  });
+  assert.equal(parseSongRequestCommand("!playing ABC123", "!Play").matched, false);
+});
+
 test("matched commands distinguish missing and invalid map IDs", () => {
   assert.deepEqual(parseSongRequestCommand("!bsr", "!bsr"), {
     matched: true, mapKey: null, rawInput: "", error: "missing_map_id",

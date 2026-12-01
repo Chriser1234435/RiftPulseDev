@@ -1,11 +1,11 @@
 RiftPulse Quest Standalone Downloads
 
 Beat Saber 1.40.8:
-- Download RiftPulse-Quest-1.40.8-0.3.48-Alpha.qmod.
+- Download RiftPulse-Quest-1.40.8-0.4.1.qmod.
 - Import the .qmod in ModsBeforeFriday (MBF).
 
 Beat Saber 1.45.3:
-- Download RiftPulse-Quest-1.45.3-0.3.48-Alpha.qmod.
+- Download RiftPulse-Quest-1.45.3-0.4.1.qmod.
 - Install it with a Quest mod installer that supports Beat Saber 1.45.3 and its matching dependencies.
 
 Audio:
