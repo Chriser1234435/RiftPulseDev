@@ -20,7 +20,7 @@ namespace RiftPulse.Pcvr
     {
         private const string ApiBase = "https://app.riftpulse.me/api/v1";
         private const string GameVersion = "1.40.8_7379";
-        private const string ModVersion = "0.4.2";
+        private const string ModVersion = "0.4.3";
         private static readonly HttpClient Http = new HttpClient { Timeout = TimeSpan.FromSeconds(12) };
         private bool _connecting;
 
@@ -111,8 +111,34 @@ namespace RiftPulse.Pcvr
                 StatusText = "A RiftPulse menu control could not initialize. Reinstall the PCVR package and check the BSML dependency.";
             }
 
+            if (_connectButton != null)
+            {
+                TintDarkPanel(_connectButton.transform.parent);
+                var connectLayout = _connectButton.GetComponent<LayoutElement>();
+                if (connectLayout == null) connectLayout = _connectButton.gameObject.AddComponent<LayoutElement>();
+                connectLayout.minHeight = 7.0f;
+                connectLayout.preferredHeight = 7.0f;
+            }
+            if (_chatToggleButton != null)
+            {
+                var chatCard = _chatToggleButton.transform.parent;
+                TintDarkPanel(chatCard);
+                if (chatCard != null && chatCard.parent != null && chatCard.parent.parent != null)
+                    TintDarkPanel(chatCard.parent.parent);
+            }
+            if (_bsrToggleButton != null) TintDarkPanel(_bsrToggleButton.transform.parent);
+            if (_audioOpenButton != null) TintDarkPanel(_audioOpenButton.transform.parent);
+
             RefreshUi();
             _ = ResumeDevicePairing();
+        }
+
+        private static void TintDarkPanel(Transform panel)
+        {
+            if (panel == null) return;
+            var image = panel.GetComponent<Image>();
+            if (image != null)
+                image.color = new Color(0.008f, 0.018f, 0.036f, 0.66f);
         }
 
         private static void TintButton(Button button, Color color)

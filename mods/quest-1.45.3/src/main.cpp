@@ -112,7 +112,7 @@ using RequestCompletion = std::function<void(int64_t, const std::string&)>;
 static modloader::ModInfo modInfo{MOD_ID, VERSION, 0};
 static constexpr const char* API_BASE = "https://app.riftpulse.me/api/v1";
 static constexpr const char* GAME_VERSION = "1.45.3_30054";
-static constexpr const char* MOD_VERSION = "0.4.2";
+static constexpr const char* MOD_VERSION = "0.4.3";
 
 static HMUI::CurvedTextMeshPro* heading = nullptr;
 static HMUI::CurvedTextMeshPro* instructions = nullptr;
@@ -161,6 +161,7 @@ static UnityEngine::UI::Button* CreateQuestLayoutButton(
     UnityEngine::Component* parent, StringW text, float width, float height,
     std::function<void()> onClick, UnityEngine::Color tint);
 
+static void StartQuestMenuRuntime();
 static void ShowModuleSettingsModal();
 static void ShowAudioSettingsModal();
 static std::string bsrCommand = "!BSR";
@@ -1296,12 +1297,12 @@ static void ShowModuleSettingsModal() {
       UnityEngine::Vector2(65.0f, 50.0f), []() {}, true);
   if (!moduleSettingsModal) return;
   ApplyQuestDarkBackground(moduleSettingsModal->get_gameObject(),
-      UnityEngine::Color(0.0f, 0.0f, 0.0f, 0.25f));
+      UnityEngine::Color(0.008f, 0.018f, 0.036f, 0.66f));
   auto* container = BSML::Lite::CreateScrollableModalContainer(moduleSettingsModal);
   if (!container) { moduleSettingsModal->Hide(); moduleSettingsModal = nullptr; return; }
-  ApplyQuestDarkBackground(container, UnityEngine::Color(0.0f, 0.0f, 0.0f, 0.25f));
+  ApplyQuestDarkBackground(container, UnityEngine::Color(0.008f, 0.018f, 0.036f, 0.66f));
   const auto clear = UnityEngine::Color(0.0f, 0.0f, 0.0f, 0.0f);
-  const auto cardBackground = UnityEngine::Color(0.0f, 0.0f, 0.0f, 0.25f);
+  const auto cardBackground = UnityEngine::Color(0.008f, 0.018f, 0.036f, 0.66f);
   const auto enabledColor = UnityEngine::Color(0.13f, 0.48f, 0.29f, 1.0f);
   const auto disabledColor = UnityEngine::Color(0.55f, 0.17f, 0.20f, 1.0f);
   BSML::Lite::CreateText(container, "RIFTPULSE  /  MODULE SETTINGS", 3.6f,
@@ -1388,8 +1389,15 @@ static void DisconnectDevice() {
 }
 
 static void PairingButtonClicked() {
-  if (isPaired) DisconnectDevice();
-  else GeneratePairingCode();
+  if (isPaired) {
+    DisconnectDevice();
+    return;
+  }
+  if (requestInFlight) {
+    SetStatus("RiftPulse is finishing a device-link check. Try again in a moment.");
+    return;
+  }
+  GeneratePairingCode();
 }
 
 static void UpdatePairingAutoPoll() {
@@ -1564,8 +1572,12 @@ static void CheckPairingStatus() {
 
 static void GeneratePairingCode() {
   RecoverStaleHttpRequest();
-  if (requestInFlight) return;
+  if (requestInFlight) {
+    SetStatus("RiftPulse is finishing the previous request. Try again in a moment.");
+    return;
+  }
   requestInFlight = true;
+  SetStatus("Preparing a secure five-digit pairing code...");
   challengeId.clear();
   isPaired = false;
   if (checkButton) BSML::Lite::SetButtonText(checkButton, "CHECK LINK STATUS");
@@ -1712,6 +1724,7 @@ static void BuildRiftPulseMenu(HMUI::ViewController* viewController,
     for (auto* object : mainMenuObjects)
       if (object && object->get_gameObject()) object->get_gameObject()->SetActive(true);
     pairingResumePending = true;
+    StartQuestMenuRuntime();
     return;
   }
 
@@ -1727,6 +1740,7 @@ static void BuildRiftPulseMenu(HMUI::ViewController* viewController,
 
   BuildRiftPulseMenuQuestLayout(root);
   pairingResumePending = true;
+  StartQuestMenuRuntime();
   return;
 
 
@@ -3373,14 +3387,7 @@ MOD_EXTERN_FUNC void late_load() noexcept {
   BSML::Register::RegisterMainMenuViewControllerMethod(
       "RiftPulse", "RiftPulse", "Connect Quest to RiftPulse",
       BuildRiftPulseMenu);
-  // Start the non-visual BSR driver at game launch. It recreates the transient
-  // RiftPulse Requests level pack and restores its ordered contents from history.
-  try {
-    custom_types::Register::AutoRegister();
-    EnsureBsrPanelDriver();
-  } catch (...) {
-    // Keep the main mod menu available if optional playlist startup cannot run.
-  }
+
   // Panel settings now open from a button inside RiftPulse itself; no separate
   // extra mod-menu entry is registered for customization.
 }

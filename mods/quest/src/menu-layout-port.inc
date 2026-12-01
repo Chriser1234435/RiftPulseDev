@@ -174,7 +174,7 @@ static UnityEngine::UI::Button* CreateQuestLayoutButton(
 
 static void BuildRiftPulseMenuQuestLayout(UnityEngine::Transform* root) {
   const auto clear = UnityEngine::Color(0.0f, 0.0f, 0.0f, 0.0f);
-  const auto blackGlass = UnityEngine::Color(0.0f, 0.0f, 0.0f, 0.25f);
+  const auto blackGlass = UnityEngine::Color(0.008f, 0.018f, 0.036f, 0.66f);
   const auto redButton = UnityEngine::Color(0.94f, 0.30f, 0.36f, 0.98f);
   const auto blueButton = UnityEngine::Color(0.22f, 0.48f, 0.92f, 0.98f);
   const auto neutralButton = UnityEngine::Color(0.35f, 0.39f, 0.47f, 0.98f);
@@ -201,23 +201,23 @@ static void BuildRiftPulseMenuQuestLayout(UnityEngine::Transform* root) {
   if (pairing) {
     CreateQuestLayoutText(pairing, "DEVICE LINK", 2.25f, 14.5f, 2.2f,
         TMPro::TextAlignmentOptions::Center);
+    overview = CreateQuestLayoutText(
+        pairing, "Generate a code, then enter it on app.riftpulse.me",
+        1.55f, 14.5f, 3.2f, TMPro::TextAlignmentOptions::Center);
+    codeButton = CreateQuestLayoutButton(
+        pairing, isPaired ? StringW("DISCONNECT") : StringW("GENERATE PAIRING CODE"),
+        14.2f, 4.0f, []() { PairingButtonClicked(); }, blueButton);
     CreateQuestLayoutText(pairing, "PAIRING CODE", 1.8f, 14.5f, 1.8f,
         TMPro::TextAlignmentOptions::Center);
     pairingCodeLabel = CreateQuestLayoutText(
         pairing, pairingCode.empty() ? StringW("-----") : StringW(pairingCode),
         4.0f, 14.5f, 4.0f, TMPro::TextAlignmentOptions::Center);
-    overview = CreateQuestLayoutText(
-        pairing, "Enter this on app.riftpulse.me",
-        1.65f, 14.5f, 3.8f, TMPro::TextAlignmentOptions::Center);
     accountPlanLabel = CreateQuestLayoutText(
         pairing, accountPlanStatusText, 1.45f, 14.5f, 2.4f,
         TMPro::TextAlignmentOptions::Center);
     premiumRefreshButton = CreateQuestLayoutButton(
         pairing, "REFRESH", 14.2f, 2.6f,
         []() { ForceRefreshWorldAudioConfig(); }, blueButton);
-    codeButton = CreateQuestLayoutButton(
-        pairing, isPaired ? StringW("DISCONNECT") : StringW("GENERATE PAIRING CODE"),
-        14.2f, 3.2f, []() { PairingButtonClicked(); }, blueButton);
     checkButton = nullptr;
   }
 

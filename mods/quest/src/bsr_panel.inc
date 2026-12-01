@@ -2145,6 +2145,34 @@ static void EnsureBsrPanelDriver() {
   worldBsrDriverObject = driverObject;
 }
 
+static void StartQuestMenuRuntime() {
+  if (!pairingResumePending) return;
+  try {
+    // Register optional Unity types and create the pairing response driver
+    // only after the player opens RiftPulse, not during mod-loader startup.
+    custom_types::Register::AutoRegister();
+    EnsureBsrPanelDriver();
+    if (!worldBsrDriverObject) {
+      pairingResumePending = false;
+      SetStatus("Could not start the RiftPulse device-link service. Reopen the menu to retry.");
+      return;
+    }
+    // A fresh install has no saved pairing challenge to recover. Skipping the
+    // resume POST keeps the shared HTTP slot free so Generate works immediately.
+    std::string savedCode;
+    std::string savedChallengeId;
+    if (!LoadPairingState(savedCode, savedChallengeId)) {
+      pairingResumePending = false;
+      SetStatus("Generate a five-digit code to connect this headset.");
+      return;
+    }
+    ResumePairing();
+  } catch (...) {
+    pairingResumePending = false;
+    SetStatus("The RiftPulse device-link service could not start. The main menu is still available.");
+  }
+}
+
 static void ShowBsrQueuePanel() {
   try {
     custom_types::Register::AutoRegister();
@@ -2209,6 +2237,7 @@ void RiftPulse::ShowBsrQueuePanel() {
 
 void RiftPulse::BsrPanelDriver::Update() {
   SwitchBsrPlacementProfileIfNeeded();
+  UpdatePairingAutoPoll();
   // Chat and BSR share the device HTTP client; always drain completed callbacks
   // before either module checks its own in-flight state.
   DispatchPendingHttpResponse(nullptr);

@@ -2,13 +2,13 @@
   <horizontal child-expand-height="false" spacing="3" pad-left="5" pad-right="5" pad-top="4" pad-bottom="4">
     <vertical id="pairingRail" bg="round-rect-panel" child-expand-height="false" spacing="2" pad-left="4" pad-right="4" pad-top="3" pad-bottom="3">
       <text text="DEVICE LINK" font-size="3.2" align="Center"/>
+      <text text="Generate a code, then enter it on app.riftpulse.me" font-size="2.2" align="Center"/>
+      <button id="connectButton" text="GENERATE PAIRING CODE" on-click="connect-click"/>
       <text text="PAIRING CODE" font-size="2.4" align="Center"/>
       <text id="pairingCodeText" text="-----" font-size="6.5" align="Center"/>
-      <text text="Enter this on app.riftpulse.me" font-size="2.4" align="Center"/>
-      <text id="statusText" text="Generate a code to connect this installation." font-size="2.0" align="Center"/>
+      <text id="statusText" text="Your code will appear above." font-size="2.0" align="Center"/>
       <text id="accountPlanStatusText" text="ACCOUNT PLAN: CHECKING" font-size="2.3" align="Center"/>
       <button id="premiumRefreshButton" text="REFRESH" on-click="refresh-premium"/>
-      <button id="connectButton" text="GENERATE PAIRING CODE" on-click="connect-click"/>
     </vertical>
     <vertical id="moduleHub" bg="round-rect-panel" child-expand-height="false" spacing="2" pad-left="4" pad-right="4" pad-top="3" pad-bottom="3">
       <horizontal child-expand-height="false" spacing="2">

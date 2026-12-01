@@ -685,10 +685,10 @@ static void ShowAudioSettingsModal() {
       UnityEngine::Vector2(66.0f, 49.0f), []() {}, true);
   if (!audioSettingsModal) return;
   ApplyQuestDarkBackground(audioSettingsModal->get_gameObject(),
-      UnityEngine::Color(0.0f, 0.0f, 0.0f, 0.25f));
+      UnityEngine::Color(0.008f, 0.018f, 0.036f, 0.66f));
   auto* container = BSML::Lite::CreateScrollableModalContainer(audioSettingsModal);
   if (!container) { audioSettingsModal->Hide(); audioSettingsModal = nullptr; return; }
-  ApplyQuestDarkBackground(container, UnityEngine::Color(0.0f, 0.0f, 0.0f, 0.25f));
+  ApplyQuestDarkBackground(container, UnityEngine::Color(0.008f, 0.018f, 0.036f, 0.66f));
   BSML::Lite::CreateText(container, "RIFTPULSE  /  TTS + SOUND ALERTS", 3.5f,
       {0.0f, 19.0f}, {60.0f, 4.0f});
   auto* sections = CreateQuestHorizontalLayout(
@@ -697,10 +697,10 @@ static void ShowAudioSettingsModal() {
   if (sections) {
     auto* ttsSection = CreateQuestVerticalLayout(
         sections, "TTS Feature Card", 29.5f, 35.0f, 0.7f,
-        UnityEngine::Color(0.0f, 0.0f, 0.0f, 0.25f), true, 1);
+        UnityEngine::Color(0.008f, 0.018f, 0.036f, 0.66f), true, 1);
     auto* soundSection = CreateQuestVerticalLayout(
         sections, "Sound Alerts Feature Card", 29.5f, 35.0f, 0.7f,
-        UnityEngine::Color(0.0f, 0.0f, 0.0f, 0.25f), true, 1);
+        UnityEngine::Color(0.008f, 0.018f, 0.036f, 0.66f), true, 1);
     if (ttsSection) {
       CreateQuestLayoutText(ttsSection, "TEXT TO SPEECH", 3.0f, 27.0f, 3.0f,
           TMPro::TextAlignmentOptions::Center);
