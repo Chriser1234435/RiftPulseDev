@@ -5,7 +5,7 @@
     "id":  "riftpulse",
     "modloader":  "Scotland2",
     "author":  "RiftPulseDev",
-    "version":  "0.4.4",
+    "version":  "0.4.5",
     "packageId":  "com.beatgames.beatsaber",
     "packageVersion":  "1.45.3_30054",
     "description":  "RiftPulse Quest Standalone client with secure pairing, Chat and Song Request, movable floating panels, TTS and custom Sound Alerts for Beat Saber 1.45.3.",

@@ -1805,7 +1805,7 @@ function App() {
                   <li>Start Beat Saber once to complete the installation.</li>
                 </ol>
                 <p className="download-platform-note">Quest Standalone only - QMOD - Beat Saber 1.45.3</p>
-                <a className="primary-button download-link" href="/downloads/RiftPulse-Quest-1.45.3-0.4.4.qmod" download="RiftPulse-Quest-1.45.3-0.4.4.qmod"><Download size={15} /> Download Quest 1.45.3 QMOD</a>
+                <a className="primary-button download-link" href="/downloads/RiftPulse-Quest-1.45.3-0.4.5.qmod" download="RiftPulse-Quest-1.45.3-0.4.5.qmod"><Download size={15} /> Download Quest 1.45.3 QMOD</a>
               </article>
             </div>
           </section>
@@ -1953,7 +1953,7 @@ function App() {
               <div className="field-group"><label htmlFor="bsr-cooldown">Requester cooldown (seconds)</label><input id="bsr-cooldown" type="number" min="0" max="30" step="1" value={requesterCooldownSeconds} onChange={e => setRequesterCooldownSeconds(Math.max(0, Math.min(30, Number(e.target.value))))} /><small>Set to 0 to disable per-viewer cooldown.</small></div>
               <div className="field-group"><label htmlFor="bsr-queue-limit">Maximum songs per viewer</label><input id="bsr-queue-limit" type="number" min="1" max="10" step="1" value={queueLimit} onChange={e => setQueueLimit(Math.max(1, Math.min(10, Number(e.target.value))))} /><small>Each viewer may have 1–10 active requests.</small></div>
             </div>
-            <div className="settings-option"><div><b>Reduced motion</b><small>Respect your device's motion preference.</small></div><span className="settings-badge">PCVR 0.4.3 / Quest 0.4.3</span></div>
+            <div className="settings-option"><div><b>Reduced motion</b><small>Respect your device's motion preference.</small></div><span className="settings-badge">PCVR 0.4.4 | Quest 1.40.8 0.4.3 | Quest 1.45.3 0.4.5</span></div>
             <button className="primary-button modal-submit" onClick={() => void saveSettings()}>Save settings to account <Check size={15} /></button>
           </>}
           {modal === "help" && <><div className="modal-icon purple-modal"><Headphones size={22} /></div><div className="modal-eyebrow">RIFTPULSE GUIDE</div><h2 id="modal-title">Ready when you are.</h2><p className="modal-copy">RiftPulse connects your livestream community with Beat Saber. V1 is focused on two modules: in-game Chat and BSR Song Request.</p><div className="help-list"><div><MessageCircle size={18} /><span><b>Chat</b><small>Bring supported live messages into your game.</small></span></div><div><Music2 size={18} /><span><b>BSR Song Request</b><small>Queue viewer song requests with configurable commands.</small></span></div><div><Gamepad2 size={18} /><span><b>Pair your game</b><small>Use the in-game five-digit pairing flow once the mod is installed.</small></span></div></div><button className="primary-button modal-submit" onClick={() => { setModal(null); startPairing(); setModal("pair"); }}>Connect a device <ArrowUpRight size={15} /></button></>}

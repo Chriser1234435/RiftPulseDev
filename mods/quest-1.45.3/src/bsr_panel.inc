@@ -2153,50 +2153,16 @@ static void EnsureBsrPanelDriver() {
   worldBsrDriverObject = driverObject;
 }
 
-static void StartQuestMenuRuntime() {
-  if (!pairingResumePending) return;
-  try {
-    // Register optional Unity types and create the pairing response driver
-    // only after the player requests pairing or opens the song-request panel.
-    EnsureQuestCustomTypesRegistered();
-    EnsureBsrPanelDriver();
-    if (!worldBsrDriverObject) {
-      pairingResumePending = false;
-      SetStatus("Could not start the RiftPulse device-link service. Reopen the menu to retry.");
-      return;
-    }
-    // A fresh install has no saved pairing challenge to recover. Skipping the
-    // resume POST keeps the shared HTTP slot free so Generate works immediately.
-    std::string savedCode;
-    std::string savedChallengeId;
-    if (!LoadPairingState(savedCode, savedChallengeId)) {
-      pairingResumePending = false;
-      SetStatus("Generate a five-digit code to connect this headset.");
-      return;
-    }
-    ResumePairing();
-  } catch (...) {
-    pairingResumePending = false;
-    SetStatus("The RiftPulse device-link service could not start. The main menu is still available.");
-  }
-}
-
 static void ShowBsrQueuePanel() {
-  try {
-    EnsureQuestCustomTypesRegistered();
-    worldBsrShowingHistory = false;
-    worldBsrPanelRequested = true;
-    EnsureBsrPanelDriver();
-    if (!worldBsrDriverObject) {
-      SetStatus("Could not start the 3D song queue on this headset.");
-      return;
-    }
-    if (worldBsrPanel) worldBsrPanel->get_gameObject()->SetActive(bsrEnabled);
-    SetStatus("Song request queue opened. Grab the top handle to move it.");
-    if (isPaired) worldBsrNextPoll = 0.0f;
-  } catch (...) {
-    SetStatus("The 3D song queue could not start. The RiftPulse menu remains available.");
+  if (!worldBsrDriverObject) {
+    SetStatus("The song-request runtime did not initialize during mod startup. Restart Beat Saber and check the mod log.");
+    return;
   }
+  worldBsrShowingHistory = false;
+  worldBsrPanelRequested = true;
+  if (worldBsrPanel) worldBsrPanel->get_gameObject()->SetActive(bsrEnabled);
+  SetStatus("Song request queue opened. Grab the top handle to move it.");
+  if (isPaired) worldBsrNextPoll = 0.0f;
 }
 
 static void RecenterBsrQueuePanel() {
@@ -2249,6 +2215,9 @@ void RiftPulse::BsrPanelDriver::Update() {
   // Chat and BSR share the device HTTP client; always drain completed callbacks
   // before either module checks its own in-flight state.
   DispatchPendingHttpResponse(nullptr);
+
+  // The persistent BSR driver also services chat and audio; buttons only set request flags.
+  UpdateWorldChatRuntime();
 
   const float now = UnityEngine::Time::get_realtimeSinceStartup();
   PollBsrInstallTask();

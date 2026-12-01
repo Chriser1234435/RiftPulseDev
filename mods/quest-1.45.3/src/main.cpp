@@ -112,7 +112,7 @@ using RequestCompletion = std::function<void(int64_t, const std::string&)>;
 static modloader::ModInfo modInfo{MOD_ID, VERSION, 0};
 static constexpr const char* API_BASE = "https://app.riftpulse.me/api/v1";
 static constexpr const char* GAME_VERSION = "1.45.3_30054";
-static constexpr const char* MOD_VERSION = "0.4.3";
+static constexpr const char* MOD_VERSION = "0.4.5";
 
 static HMUI::CurvedTextMeshPro* heading = nullptr;
 static HMUI::CurvedTextMeshPro* instructions = nullptr;
@@ -161,7 +161,7 @@ static UnityEngine::UI::Button* CreateQuestLayoutButton(
     UnityEngine::Component* parent, StringW text, float width, float height,
     std::function<void()> onClick, UnityEngine::Color tint);
 
-static void StartQuestMenuRuntime();
+
 static void ShowModuleSettingsModal();
 static void ShowAudioSettingsModal();
 static std::string bsrCommand = "!BSR";
@@ -802,7 +802,7 @@ static bool SendAsync(System::Net::Http::HttpRequestMessage* request,
       return false;
     }
 
-    // Store the managed Task directly. ChatPanelDriver and BsrPanelDriver both
+    // Store the managed Task directly. The persistent BsrPanelDriver
     // poll it from Unity's main thread and invoke the native completion there.
     // This avoids CustomTypes MakeDelegate<Action<Task<T>>> on the 1.45.3 ABI.
     {
@@ -1393,19 +1393,27 @@ static void PairingButtonClicked() {
     DisconnectDevice();
     return;
   }
-  if (requestInFlight) {
-    SetStatus("RiftPulse is finishing a device-link check. Try again in a moment.");
+  if (pairingResumePending) {
+    SetStatus("Restoring the saved device link. Try again in a moment.");
     return;
   }
-  // Start the native pairing service only after the player explicitly requests
-  // pairing. Menu activation must remain UI-only on Quest 1.45.3.
-  pairingResumePending = true;
-  StartQuestMenuRuntime();
-  if (requestInFlight) return;
+  // Runtime drivers are initialized once during mod startup, never from a button.
   GeneratePairingCode();
 }
 
+static void ResumePairing();
 static void UpdatePairingAutoPoll() {
+  if (pairingResumePending) {
+    pairingResumePending = false;
+    std::string savedCode;
+    std::string savedChallengeId;
+    if (!LoadPairingState(savedCode, savedChallengeId)) {
+      SetStatus("Generate a five-digit code to connect this headset.");
+      return;
+    }
+    ResumePairing();
+    return;
+  }
   if (isPaired || challengeId.empty() || pairingPollInFlight) return;
   const float now = UnityEngine::Time::get_realtimeSinceStartup();
   if (now < pairingNextPollAt) return;
@@ -1728,6 +1736,7 @@ static void BuildRiftPulseMenu(HMUI::ViewController* viewController,
   if (existingPageIsAlive) {
     for (auto* object : mainMenuObjects)
       if (object && object->get_gameObject()) object->get_gameObject()->SetActive(true);
+    pairingResumePending = true;
     return;
   }
 
@@ -1742,6 +1751,7 @@ static void BuildRiftPulseMenu(HMUI::ViewController* viewController,
   LoadWorldChatSettings();
 
   BuildRiftPulseMenuQuestLayout(root);
+  pairingResumePending = true;
   return;
 
 
@@ -1903,6 +1913,7 @@ static bool worldChatLocked = false;
 static bool worldChatRequestInFlight = false;
 static float worldChatRequestStartedAt = 0.0f;
 static bool worldChatNeedsReposition = false;
+static bool worldChatPanelRequested = false;
 static bool worldChatModuleEnabled = true;
 static bool worldChatPairingPromptVisible = false;
 // worldChatNextPoll is declared with the other shared chat state above.
@@ -1911,7 +1922,6 @@ static bool worldChatHasSavedPanelPose = false;
 static UnityEngine::Vector3 worldChatLastSavedPanelPosition;
 static UnityEngine::Quaternion worldChatLastSavedPanelRotation = UnityEngine::Quaternion(0.0f, 0.0f, 0.0f, 1.0f);
 
-static bool EnsureWorldChatDriver();
 
 static bool IsRiftPulseGameplayScene() {
   try {
@@ -3169,11 +3179,19 @@ static void PollWorldChatPanel() {
   }
 }
 
+static void UpdateWorldChatRuntime();
+
 #include "bsr_panel.inc"
 
 void RiftPulse::ChatPanelDriver::Update() {
-  UpdatePairingAutoPoll();
+  // The BSR driver now owns the shared chat/audio update loop.
+}
+
+
+
+static void UpdateWorldChatRuntime() {
   UpdateWorldAudioRuntime();
+  if (!worldChatPanelRequested) return;
   InitializeWorldChatPlacementProfile();
   const bool gameplayProfile = worldChatProfileEditMode
       ? worldChatProfileEditTarget : IsRiftPulseGameplayScene();
@@ -3193,7 +3211,6 @@ void RiftPulse::ChatPanelDriver::Update() {
 
   // Pump completed HTTPS callbacks directly from Unity's main thread. This is
   // the reliable fallback when SynchronizationContext.Post is not serviced.
-  DispatchPendingHttpResponse(nullptr);
   // Keep the floating chat module visible while the RiftPulse dashboard is open.
   // Its world-space surface is translucent and can still be grabbed/repositioned.
   if (worldChatNeedsReposition) {
@@ -3254,36 +3271,16 @@ void RiftPulse::RequestChatPanelReposition() {
   worldChatNeedsReposition = true;
 }
 
-static UnityEngine::GameObject* worldChatDriverObject = nullptr;
 
-static bool EnsureWorldChatDriver() {
-  if (worldChatDriverObject) return true;
-  auto* driverObject = UnityEngine::GameObject::New_ctor(StringW("RiftPulse World Chat Driver"));
-  if (!driverObject) return false;
-  auto* driver = driverObject->AddComponent<RiftPulse::ChatPanelDriver*>();
-  if (!driver) {
-    UnityEngine::Object::Destroy(driverObject);
-    return false;
-  }
-  UnityEngine::Object::DontDestroyOnLoad(driverObject);
-  worldChatDriverObject = driverObject;
-  return true;
-}
 
 static void ShowWorldChatPanel() {
-  try {
-    // Defer optional custom-type registration and Unity object creation until
-    // the user requests the panel; panel startup must not block menu startup.
-    EnsureQuestCustomTypesRegistered();
-    if (!EnsureWorldChatDriver()) {
-      SetStatus("Could not start the 3D chat panel. The RiftPulse menu is still available; check the mod log.");
-      return;
-    }
-    RiftPulse::RequestChatPanelReposition();
-    SetStatus("The movable 3D chat panel is appearing in front of you. Grab its top handle to move it.");
-  } catch (...) {
-    SetStatus("The 3D chat panel could not start. The RiftPulse menu remains available.");
+  if (!worldBsrDriverObject) {
+    SetStatus("The chat runtime did not initialize. Restart Beat Saber and check the mod log.");
+    return;
   }
+  worldChatPanelRequested = true;
+  RiftPulse::RequestChatPanelReposition();
+  SetStatus("The movable 3D chat panel is appearing in front of you. Grab its top handle to move it.");
 }
 
 static void ChatPanelSettings_DidActivate(
@@ -3389,6 +3386,15 @@ MOD_EXTERN_FUNC void late_load() noexcept {
       "RiftPulse", "RiftPulse", "Connect Quest to RiftPulse",
       BuildRiftPulseMenu);
 
-  // Panel settings now open from a button inside RiftPulse itself; no separate
-  // extra mod-menu entry is registered for customization.
+  // Register and attach persistent Unity drivers once during mod initialization.
+  // Dashboard buttons only request actions; they never register types or AddComponent.
+  try {
+    EnsureQuestCustomTypesRegistered();
+    EnsureBsrPanelDriver();
+
+  } catch (...) {
+    // Keep the dashboard available if an optional runtime cannot initialize.
+  }
+
+  // Panel settings open from buttons inside RiftPulse; no extra mod-menu entry.
 }
