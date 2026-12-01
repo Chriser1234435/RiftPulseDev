@@ -181,6 +181,46 @@ async function call(path: string, init: RequestInit = {}, bindings: Env = env())
   return worker.fetch(new Request(`https://riftpulse.test${path}`, init), bindings);
 }
 
+test("serves current PCVR and Quest releases plus legacy Quest QMODs as binary downloads", async () => {
+  const payload = "riftpulse-test-package";
+  const requestedPaths: string[] = [];
+  const bindings: Env = {
+    ASSETS: {
+      fetch: async request => {
+        requestedPaths.push(new URL(request.url).pathname);
+        return new Response(payload);
+      },
+    },
+  };
+  const filenames = [
+    "RiftPulse.Pcvr-0.4.3.zip",
+    "RiftPulse.Pcvr.zip",
+    "RiftPulse.Pcvr.dll",
+    "RiftPulse-Quest-1.40.8-0.4.3.qmod",
+    "RiftPulse-Quest-1.45.3-0.4.3.qmod",
+    "RiftPulse.Quest.qmod",
+    "RiftPulse-Quest-1.40.8-0.3.49-Alpha.qmod",
+    "RiftPulse-Quest-0.3.46-Alpha.qmod",
+  ];
+
+  for (const filename of filenames) {
+    const response = await worker.fetch(
+      new Request("https://riftpulse.test/downloads/" + filename),
+      bindings,
+    );
+    assert.equal(response.status, 200, filename);
+    assert.equal(response.headers.get("content-type"), "application/octet-stream", filename);
+    assert.equal(
+      response.headers.get("content-disposition"),
+      "attachment; filename=\"" + filename + "\"",
+      filename,
+    );
+    assert.equal(response.headers.get("x-content-type-options"), "nosniff", filename);
+    assert.equal(await response.text(), payload, filename);
+  }
+
+  assert.deepEqual(requestedPaths, filenames.map(filename => "/downloads/" + filename));
+});
 test("health and version routes identify the V1 API and supported modules", async () => {
   const health = await call("/api/v1/health");
   assert.equal(health.status, 200);

@@ -425,13 +425,13 @@ export default {
     // A QMOD uses a ZIP container internally, but must be saved and imported as
     // a .qmod file. The static asset response has no MIME/disposition metadata,
     // so some mobile browsers relabel it as .zip based on its archive signature.
-    const questQmodMatch = /^\/downloads\/(RiftPulse-Quest-(?:\d+\.\d+\.\d+-)?\d+\.\d+\.\d+-Alpha\.qmod|RiftPulse\.Quest\.qmod)$/i.exec(url.pathname);
-    if (questQmodMatch && (request.method === "GET" || request.method === "HEAD") && env.ASSETS) {
+    const modDownloadMatch = /^\/downloads\/(RiftPulse\.Pcvr(?:-\d+\.\d+\.\d+)?\.(?:zip|dll)|RiftPulse-Quest-(?:\d+\.\d+\.\d+-)?\d+\.\d+\.\d+(?:-[A-Za-z0-9.-]+)?\.qmod|RiftPulse\.Quest\.qmod)$/i.exec(url.pathname);
+    if (modDownloadMatch && (request.method === "GET" || request.method === "HEAD") && env.ASSETS) {
       const assetResponse = await env.ASSETS.fetch(request);
       if (!assetResponse.ok) return assetResponse;
       const headers = new Headers(assetResponse.headers);
       headers.set("content-type", "application/octet-stream");
-      headers.set("content-disposition", `attachment; filename="${questQmodMatch[1]}"`);
+      headers.set("content-disposition", `attachment; filename="${modDownloadMatch[1]}"`);
       headers.set("x-content-type-options", "nosniff");
       return new Response(assetResponse.body, {
         status: assetResponse.status,
