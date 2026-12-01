@@ -2132,6 +2132,14 @@ static void PollBsrInstallTask() {
   });
 }
 
+static bool questCustomTypesRegistered = false;
+
+static void EnsureQuestCustomTypesRegistered() {
+  if (questCustomTypesRegistered) return;
+  custom_types::Register::AutoRegister();
+  questCustomTypesRegistered = true;
+}
+
 static void EnsureBsrPanelDriver() {
   if (worldBsrDriverObject) return;
   auto* driverObject = UnityEngine::GameObject::New_ctor(StringW("RiftPulse BSR Queue Driver"));
@@ -2149,8 +2157,8 @@ static void StartQuestMenuRuntime() {
   if (!pairingResumePending) return;
   try {
     // Register optional Unity types and create the pairing response driver
-    // only after the player opens RiftPulse, not during mod-loader startup.
-    custom_types::Register::AutoRegister();
+    // only after the player requests pairing or opens the song-request panel.
+    EnsureQuestCustomTypesRegistered();
     EnsureBsrPanelDriver();
     if (!worldBsrDriverObject) {
       pairingResumePending = false;
@@ -2175,7 +2183,7 @@ static void StartQuestMenuRuntime() {
 
 static void ShowBsrQueuePanel() {
   try {
-    custom_types::Register::AutoRegister();
+    EnsureQuestCustomTypesRegistered();
     worldBsrShowingHistory = false;
     worldBsrPanelRequested = true;
     EnsureBsrPanelDriver();

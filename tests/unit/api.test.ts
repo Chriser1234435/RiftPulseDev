@@ -198,6 +198,7 @@ test("serves current PCVR and Quest releases plus legacy Quest QMODs as binary d
     "RiftPulse.Pcvr.dll",
     "RiftPulse-Quest-1.40.8-0.4.3.qmod",
     "RiftPulse-Quest-1.45.3-0.4.3.qmod",
+    "RiftPulse-Quest-1.45.3-0.4.4.qmod",
     "RiftPulse.Quest.qmod",
     "RiftPulse-Quest-1.40.8-0.3.49-Alpha.qmod",
     "RiftPulse-Quest-0.3.46-Alpha.qmod",

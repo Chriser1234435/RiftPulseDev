@@ -1769,7 +1769,7 @@ function App() {
           </section>
 
           <section className="section-block downloads-block" id="downloads" data-tour-target="downloads">
-            <div className="section-heading"><div><div className="section-overline">LATEST MOD BUILDS</div><h3>Beat Saber downloads <span className="subtle-count">03</span></h3><p>Choose the package that matches your Beat Saber platform and game version.</p></div><span className="settings-badge">PCVR + Quest / v0.4.3</span></div>
+            <div className="section-heading"><div><div className="section-overline">LATEST MOD BUILDS</div><h3>Beat Saber downloads <span className="subtle-count">03</span></h3><p>Choose the package that matches your Beat Saber platform and game version.</p></div><span className="settings-badge">PCVR + Quest / v0.4.3–0.4.4</span></div>
             <div className="downloads-grid">
               <article className="panel-card download-card">
                 <div className="download-card-head"><div className="download-platform-icon pcvr-download"><Monitor size={20} /></div><div><b>PCVR</b><small>Windows / Beat Saber 1.40.8</small></div><span className="download-state">v0.4.3 | ZIP</span></div>
@@ -1796,7 +1796,7 @@ function App() {
                 <a className="primary-button download-link" href="/downloads/RiftPulse-Quest-1.40.8-0.4.3.qmod" download="RiftPulse-Quest-1.40.8-0.4.3.qmod"><Download size={15} /> Download Quest 1.40.8 QMOD</a>
               </article>
               <article className="panel-card download-card">
-                <div className="download-card-head"><div className="download-platform-icon quest-download"><Gamepad2 size={20} /></div><div><b>Quest Standalone</b><small>Meta Quest / Beat Saber 1.45.3</small></div><span className="download-state">v0.4.3 | QMOD</span></div>
+                <div className="download-card-head"><div className="download-platform-icon quest-download"><Gamepad2 size={20} /></div><div><b>Quest Standalone</b><small>Meta Quest / Beat Saber 1.45.3</small></div><span className="download-state">v0.4.4 | QMOD</span></div>
                 <p className="download-step-title">Install Quest 1.45.3</p>
                 <ol className="download-steps">
                   <li>Make sure standalone Beat Saber 1.45.3 is installed on the headset.</li>
@@ -1805,7 +1805,7 @@ function App() {
                   <li>Start Beat Saber once to complete the installation.</li>
                 </ol>
                 <p className="download-platform-note">Quest Standalone only - QMOD - Beat Saber 1.45.3</p>
-                <a className="primary-button download-link" href="/downloads/RiftPulse-Quest-1.45.3-0.4.3.qmod" download="RiftPulse-Quest-1.45.3-0.4.3.qmod"><Download size={15} /> Download Quest 1.45.3 QMOD</a>
+                <a className="primary-button download-link" href="/downloads/RiftPulse-Quest-1.45.3-0.4.4.qmod" download="RiftPulse-Quest-1.45.3-0.4.4.qmod"><Download size={15} /> Download Quest 1.45.3 QMOD</a>
               </article>
             </div>
           </section>

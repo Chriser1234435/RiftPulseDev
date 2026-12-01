@@ -1397,6 +1397,11 @@ static void PairingButtonClicked() {
     SetStatus("RiftPulse is finishing a device-link check. Try again in a moment.");
     return;
   }
+  // Start the native pairing service only after the player explicitly requests
+  // pairing. Menu activation must remain UI-only on Quest 1.45.3.
+  pairingResumePending = true;
+  StartQuestMenuRuntime();
+  if (requestInFlight) return;
   GeneratePairingCode();
 }
 
@@ -1723,8 +1728,6 @@ static void BuildRiftPulseMenu(HMUI::ViewController* viewController,
   if (existingPageIsAlive) {
     for (auto* object : mainMenuObjects)
       if (object && object->get_gameObject()) object->get_gameObject()->SetActive(true);
-    pairingResumePending = true;
-    StartQuestMenuRuntime();
     return;
   }
 
@@ -1739,8 +1742,6 @@ static void BuildRiftPulseMenu(HMUI::ViewController* viewController,
   LoadWorldChatSettings();
 
   BuildRiftPulseMenuQuestLayout(root);
-  pairingResumePending = true;
-  StartQuestMenuRuntime();
   return;
 
 
@@ -3273,7 +3274,7 @@ static void ShowWorldChatPanel() {
   try {
     // Defer optional custom-type registration and Unity object creation until
     // the user requests the panel; panel startup must not block menu startup.
-    custom_types::Register::AutoRegister();
+    EnsureQuestCustomTypesRegistered();
     if (!EnsureWorldChatDriver()) {
       SetStatus("Could not start the 3D chat panel. The RiftPulse menu is still available; check the mod log.");
       return;
