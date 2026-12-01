@@ -1,6 +1,7 @@
+param([switch]$SkipBuild)
 $ErrorActionPreference = 'Stop'
 $root = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
-$version = '0.4.1'
+$version = '0.4.2'
 $project = Join-Path $root 'mods\pcvr\RiftPulse.Pcvr.csproj'
 $manifestPath = Join-Path $root 'mods\pcvr\manifest.json'
 $built = Join-Path $root 'mods\pcvr\bin\Release\net472\RiftPulse.Pcvr.dll'
@@ -12,9 +13,22 @@ foreach ($legacyFile in @('manifest.json', 'RiftPulse.Pcvr.manifest.json', 'Rift
 }
 $install = 'C:\Users\chris\BSManager\BSInstances\1.40.8\Plugins'
 
-# Build the exact source that will be packaged.
-dotnet build $project -c Release
-if ($LASTEXITCODE -ne 0) { throw 'PCVR build failed.' }
+# Build the exact source that will be packaged. SkipBuild is a guarded
+# packaging-only path for when the game holds the intermediate compiler output
+# open; it accepts only a prebuilt DLL whose embedded product version matches
+# the package manifest version.
+if ($SkipBuild) {
+    if (-not (Test-Path $built)) { throw 'Cannot skip PCVR build: the Release DLL is missing.' }
+    $fileInfo = [Diagnostics.FileVersionInfo]::GetVersionInfo($built)
+    if ([string]::IsNullOrWhiteSpace($fileInfo.ProductVersion) -or
+        -not $fileInfo.ProductVersion.StartsWith($version, [StringComparison]::Ordinal)) {
+        throw "Cannot skip PCVR build: DLL ProductVersion '$($fileInfo.ProductVersion)' does not match $version."
+    }
+    Write-Output "Using prebuilt PCVR DLL $($fileInfo.ProductVersion)."
+} else {
+    dotnet build $project -c Release -p:UseSharedCompilation=false
+    if ($LASTEXITCODE -ne 0) { throw 'PCVR build failed.' }
+}
 
 $manifest = Get-Content $manifestPath -Raw | ConvertFrom-Json
 if ($manifest.version -ne $version) { throw "Manifest version $($manifest.version) does not match $version." }
@@ -41,7 +55,7 @@ foreach ($actionId in $mainActions) {
 }
 $chatSettingsBsmlPath = Join-Path $root 'mods\pcvr\chatsettings.bsml'
 $chatSettingsText = Get-Content $chatSettingsBsmlPath -Raw
-$chatActions = @('chat-text-small', 'chat-text-normal', 'chat-text-big', 'open-twitch-color-picker', 'open-tiktok-color-picker', 'open-youtube-color-picker', 'toggle-name-color-mode', 'move-chat-panel', 'open-chat-module-settings')
+$chatActions = @('chat-text-small', 'chat-text-normal', 'chat-text-big', 'open-twitch-color-picker', 'open-tiktok-color-picker', 'open-youtube-color-picker', 'toggle-name-color-mode', 'move-chat-panel', 'open-chat-module-settings', 'edit-lobby-profile', 'edit-game-profile')
 foreach ($actionId in $chatActions) {
     if ($chatSettingsText -notmatch ('on-click="' + [regex]::Escape($actionId) + '"') -or
         $controllerText -notmatch ('UIAction\("' + [regex]::Escape($actionId) + '"\)')) {
@@ -50,7 +64,7 @@ foreach ($actionId in $chatActions) {
 }
 $bsrSettingsBsmlPath = Join-Path $root 'mods\pcvr\bsrsettings.bsml'
 $bsrSettingsText = Get-Content $bsrSettingsBsmlPath -Raw
-$bsrActions = @('save-bsr-settings', 'open-bsr-panel', 'recenter-bsr-panel')
+$bsrActions = @('save-bsr-settings', 'open-bsr-panel', 'recenter-bsr-panel', 'bsr-edit-lobby-profile', 'bsr-edit-game-profile')
 foreach ($actionId in $bsrActions) {
     if ($bsrSettingsText -notmatch ('on-click="' + [regex]::Escape($actionId) + '"') -or
         $controllerText -notmatch ('UIAction\("' + [regex]::Escape($actionId) + '"\)')) {

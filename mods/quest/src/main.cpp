@@ -113,7 +113,7 @@ using RequestCompletion = std::function<void(int64_t, const std::string&)>;
 static modloader::ModInfo modInfo{MOD_ID, VERSION, 0};
 static constexpr const char* API_BASE = "https://app.riftpulse.me/api/v1";
 static constexpr const char* GAME_VERSION = "1.40.8_7379";
-static constexpr const char* MOD_VERSION = "0.4.1";
+static constexpr const char* MOD_VERSION = "0.4.2";
 
 static HMUI::CurvedTextMeshPro* heading = nullptr;
 static HMUI::CurvedTextMeshPro* instructions = nullptr;
@@ -140,6 +140,8 @@ static UnityEngine::UI::Button* worldChatTwitchColorButton = nullptr;
 static UnityEngine::UI::Button* worldChatTikTokColorButton = nullptr;
 static UnityEngine::UI::Button* worldChatYouTubeColorButton = nullptr;
 static BSML::ModalView* bsrSettingsModal = nullptr;
+static TMPro::TextMeshProUGUI* bsrProfileLabelText = nullptr;
+static bool bsrProfileSwitchingModal = false;
 static BSML::ModalView* moduleSettingsModal = nullptr;
 static BSML::ModalView* audioSettingsModal = nullptr;
 static UnityEngine::UI::VerticalLayoutGroup* CreateQuestVerticalLayout(
@@ -199,6 +201,10 @@ static bool worldChatSettingsLoaded = false;
 static bool worldChatRotationSettingChanged = false;
 static bool worldChatActiveGameplayProfile = false;
 static bool worldChatProfileInitialized = false;
+static bool worldChatProfileEditMode = false;
+static bool worldChatProfileEditTarget = false;
+static bool worldChatProfileSwitchingModal = false;
+static TMPro::TextMeshProUGUI* worldChatProfileLabelText = nullptr;
 static float worldChatNextPoll = 0.0f;
 // Snapshot headset pose when settings opens. Slider callbacks use this fixed frame,
 // so turning the headset while adjusting values cannot drag the panel along.
@@ -215,6 +221,9 @@ static void LoadWorldChatSettings();
 static void SaveWorldChatSettings();
 static void SetWorldChatPanelSetting(int field, float value);
 static void ShowChatPanelSettingsModal();
+static void SelectWorldChatProfileForSettings(bool gameplay);
+static void FinishWorldChatProfileEdit();
+static void DestroyWorldChatPanel(bool savePlacement);
 static void ApplyQuestDarkBackground(UnityEngine::GameObject* object, UnityEngine::Color color);
 
 // Keep the panel at eye level regardless of HMD pitch. Z follows headset yaw,
@@ -794,9 +803,15 @@ static UnityEngine::UI::HorizontalLayoutGroup* CreateQuestHorizontalLayout(
 static void ShowBsrSettingsModal();
 static void ShowBsrQueuePanel();
 static void SaveBsrSettings();
+static void BeginBsrProfileEdit();
+static void SelectBsrProfileForSettings(bool gameplay);
+static void FinishBsrProfileEdit();
+static void SwitchBsrPlacementProfileIfNeeded();
+static const char* BsrProfileLabel();
 static void LoadBsrPanelPose();
 static float GetBsrPanelSetting(int field);
 static void SetBsrPanelSetting(int field, float value);
+static const char* BsrProfileLabel();
 
 static void TintQuestModuleButton(UnityEngine::UI::Button* button, bool enabled) {
   if (!button) return;
@@ -1060,6 +1075,8 @@ static void SaveBsrSettings() {
 
 static void ShowBsrSettingsModal() {
   if (!mainMenuRoot) return;
+  BeginBsrProfileEdit();
+  SwitchBsrPlacementProfileIfNeeded();
   LoadBsrPanelPose();
   if (bsrSettingsModal) {
     ApplyQuestDarkBackground(bsrSettingsModal->get_gameObject(),
@@ -1069,7 +1086,9 @@ static void ShowBsrSettingsModal() {
   }
   bsrSettingsModal = BSML::Lite::CreateModal(
       mainMenuRoot, UnityEngine::Vector2(0.0f, 0.0f), UnityEngine::Vector2(58.0f, 47.0f),
-      []() {}, true);
+      []() {
+        if (!bsrProfileSwitchingModal) FinishBsrProfileEdit();
+      }, true);
   if (!bsrSettingsModal) return;
   ApplyQuestDarkBackground(bsrSettingsModal->get_gameObject(),
       UnityEngine::Color(0.018f, 0.028f, 0.060f, 0.98f));
@@ -1078,8 +1097,17 @@ static void ShowBsrSettingsModal() {
   ApplyQuestDarkBackground(container, UnityEngine::Color(0.025f, 0.038f, 0.075f, 0.98f));
   BSML::Lite::CreateText(container, "RIFTPULSE  /  BSR SETTINGS", 3.0f, {0.0f, 19.0f}, {52.0f, 3.8f});
   BSML::Lite::CreateText(container, "VIEWER COMMAND AND QUEUE PROTECTION", 2.2f, {0.0f, 15.7f}, {52.0f, 2.8f});
+  const auto profileLabel = BsrProfileLabel();
+  bsrProfileLabelText = BSML::Lite::CreateText(container, profileLabel, 2.35f,
+      {0.0f, 12.7f}, {52.0f, 2.6f});
+  BSML::Lite::CreateUIButton(container->get_transform(), "EDIT LOBBY", "PracticeButton",
+      UnityEngine::Vector2(-13.0f, 9.5f), UnityEngine::Vector2(23.0f, 3.0f),
+      []() { SelectBsrProfileForSettings(false); });
+  BSML::Lite::CreateUIButton(container->get_transform(), "EDIT IN-GAME", "PracticeButton",
+      UnityEngine::Vector2(13.0f, 9.5f), UnityEngine::Vector2(23.0f, 3.0f),
+      []() { SelectBsrProfileForSettings(true); });
   BSML::Lite::CreateStringSetting(container, "CHAT COMMAND", StringW(bsrCommand),
-      UnityEngine::Vector2(0.0f, 11.8f), [](StringW value) {
+      UnityEngine::Vector2(0.0f, 5.6f), [](StringW value) {
         bsrCommand = static_cast<std::string>(value);
       });
   BSML::Lite::CreateSliderSetting(container, "REQUESTER COOLDOWN  /  SECONDS (0–30)", 1.0f,
@@ -2476,7 +2504,11 @@ static void ShowWorldChatColorPicker(int provider) {
     worldChatColorPickerModal = nullptr;
   }
   const std::string providerName = provider == 0 ? "TWITCH" : provider == 1 ? "TIKTOK" : "YOUTUBE";
-  if (worldChatSettingsModal) worldChatSettingsModal->Hide();
+  if (worldChatSettingsModal) {
+    worldChatProfileSwitchingModal = true;
+    worldChatSettingsModal->Hide();
+    worldChatProfileSwitchingModal = false;
+  }
   worldChatColorPickerModal = BSML::Lite::CreateModal(
       mainMenuRoot, UnityEngine::Vector2(0.0f, 0.0f), UnityEngine::Vector2(58.0f, 48.0f),
       []() {}, true);
@@ -2526,6 +2558,48 @@ static void ShowWorldChatColorPicker(int provider) {
   worldChatColorPickerModal->Show();
 }
 
+static void FinishWorldChatProfileEdit() {
+  worldChatSettingsPoseCaptured = false;
+  worldChatProfileLabelText = nullptr;
+  if (!worldChatProfileEditMode) return;
+  SaveWorldChatPlacement();
+  SaveWorldChatSettings();
+  worldChatProfileEditMode = false;
+  const bool actualGameplay = IsRiftPulseGameplayScene();
+  if (actualGameplay != worldChatActiveGameplayProfile) {
+    worldChatActiveGameplayProfile = actualGameplay;
+    worldChatSettings = WorldChatPanelSettings{};
+    worldChatSettingsLoaded = false;
+    LoadWorldChatSettings();
+    DestroyWorldChatPanel(false);
+    worldChatNextPoll = 0.0f;
+  }
+}
+
+static void SelectWorldChatProfileForSettings(bool gameplay) {
+  InitializeWorldChatPlacementProfile();
+  SaveWorldChatPlacement();
+  SaveWorldChatSettings();
+  worldChatProfileEditMode = true;
+  worldChatProfileEditTarget = gameplay;
+  if (worldChatActiveGameplayProfile != gameplay) {
+    worldChatActiveGameplayProfile = gameplay;
+    worldChatSettings = WorldChatPanelSettings{};
+    worldChatSettingsLoaded = false;
+    LoadWorldChatSettings();
+    DestroyWorldChatPanel(false);
+    worldChatNextPoll = 0.0f;
+  }
+  worldChatProfileSwitchingModal = true;
+  if (worldChatSettingsModal) {
+    auto* oldModal = worldChatSettingsModal;
+    worldChatSettingsModal = nullptr;
+    worldChatProfileLabelText = nullptr;
+    UnityEngine::Object::Destroy(oldModal->get_gameObject());
+  }
+  worldChatProfileSwitchingModal = false;
+  ShowChatPanelSettingsModal();
+}
 static void ShowChatPanelSettingsModal() {
   if (!mainMenuRoot) return;
   if (worldChatSettingsModal) {
@@ -2557,7 +2631,7 @@ static void ShowChatPanelSettingsModal() {
   }
   worldChatSettingsModal = BSML::Lite::CreateModal(
       mainMenuRoot, UnityEngine::Vector2(0.0f, 0.0f), UnityEngine::Vector2(58.0f, 48.0f),
-      []() { worldChatSettingsPoseCaptured = false; }, true);
+      []() { if (!worldChatProfileSwitchingModal) FinishWorldChatProfileEdit(); worldChatSettingsPoseCaptured = false; }, true);
   if (!worldChatSettingsModal) return;
   ApplyQuestDarkBackground(worldChatSettingsModal->get_gameObject(),
       UnityEngine::Color(0.018f, 0.028f, 0.060f, 0.98f));
@@ -2572,6 +2646,16 @@ static void ShowChatPanelSettingsModal() {
       UnityEngine::Color(0.025f, 0.038f, 0.075f, 0.98f));
   auto* displayLabTitle = BSML::Lite::CreateText(container, "RIFTPULSE  /  DISPLAY LAB", 3.1f, {0.0f, 19.5f}, {52.0f, 3.8f});
   auto* displayLabSubtitle = BSML::Lite::CreateText(container, "POSITION  •  DISTANCE  •  SURFACE SIZE", 2.25f, {0.0f, 16.0f}, {52.0f, 2.8f});
+  const bool editingGameplayProfile = worldChatProfileEditMode ? worldChatProfileEditTarget : worldChatActiveGameplayProfile;
+  const auto profileLabel = editingGameplayProfile ? "EDITING: IN-GAME PROFILE" : "EDITING: LOBBY PROFILE";
+  worldChatProfileLabelText = BSML::Lite::CreateText(container, profileLabel, 2.35f,
+      {0.0f, 12.7f}, {52.0f, 2.6f});
+  BSML::Lite::CreateUIButton(container->get_transform(), "EDIT LOBBY", "PracticeButton",
+      UnityEngine::Vector2(-13.0f, 9.5f), UnityEngine::Vector2(23.0f, 3.0f),
+      []() { SelectWorldChatProfileForSettings(false); });
+  BSML::Lite::CreateUIButton(container->get_transform(), "EDIT IN-GAME", "PracticeButton",
+      UnityEngine::Vector2(13.0f, 9.5f), UnityEngine::Vector2(23.0f, 3.0f),
+      []() { SelectWorldChatProfileForSettings(true); });
   BSML::Lite::CreateSliderSetting(container, "LEFT / RIGHT  •  X", 0.05f,
       worldChatSettings.x, -5.0f, 5.0f,
       [](float value) { SetWorldChatPanelSetting(0, value); });
@@ -3079,7 +3163,8 @@ void RiftPulse::ChatPanelDriver::Update() {
   UpdatePairingAutoPoll();
   UpdateWorldAudioRuntime();
   InitializeWorldChatPlacementProfile();
-  const bool gameplayProfile = IsRiftPulseGameplayScene();
+  const bool gameplayProfile = worldChatProfileEditMode
+      ? worldChatProfileEditTarget : IsRiftPulseGameplayScene();
   if (gameplayProfile != worldChatActiveGameplayProfile) {
     // Save the active menu/game pose to its own profile before changing paths.
     SaveWorldChatPlacement();
@@ -3210,6 +3295,16 @@ static void ChatPanelSettings_DidActivate(
   auto* container = BSML::Lite::CreateScrollableSettingsContainer(self);
   auto* displayLabTitle = BSML::Lite::CreateText(container, "RIFTPULSE  /  DISPLAY LAB", 3.1f, {0.0f, 19.5f}, {52.0f, 3.8f});
   auto* displayLabSubtitle = BSML::Lite::CreateText(container, "POSITION  •  DISTANCE  •  SURFACE SIZE", 2.25f, {0.0f, 16.0f}, {52.0f, 2.8f});
+  const bool editingGameplayProfile = worldChatProfileEditMode ? worldChatProfileEditTarget : worldChatActiveGameplayProfile;
+  const auto profileLabel = editingGameplayProfile ? "EDITING: IN-GAME PROFILE" : "EDITING: LOBBY PROFILE";
+  worldChatProfileLabelText = BSML::Lite::CreateText(container, profileLabel, 2.35f,
+      {0.0f, 12.7f}, {52.0f, 2.6f});
+  BSML::Lite::CreateUIButton(container->get_transform(), "EDIT LOBBY", "PracticeButton",
+      UnityEngine::Vector2(-13.0f, 9.5f), UnityEngine::Vector2(23.0f, 3.0f),
+      []() { SelectWorldChatProfileForSettings(false); });
+  BSML::Lite::CreateUIButton(container->get_transform(), "EDIT IN-GAME", "PracticeButton",
+      UnityEngine::Vector2(13.0f, 9.5f), UnityEngine::Vector2(23.0f, 3.0f),
+      []() { SelectWorldChatProfileForSettings(true); });
   BSML::Lite::CreateSliderSetting(container, "LEFT / RIGHT  •  X", 0.05f,
       worldChatSettings.x, -5.0f, 5.0f,
       [](float value) { SetWorldChatPanelSetting(0, value); });

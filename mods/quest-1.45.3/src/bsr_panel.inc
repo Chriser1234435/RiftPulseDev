@@ -117,6 +117,13 @@ struct BsrPanelPose {
 static BsrPanelPose worldBsrPose;
 static bool worldBsrActiveGameplayProfile = false;
 static bool worldBsrProfileInitialized = false;
+static bool worldBsrProfileEditMode = false;
+static bool worldBsrProfileEditTarget = false;
+static const char* BsrProfileLabel() {
+  const bool gameplay = worldBsrProfileEditMode
+      ? worldBsrProfileEditTarget : worldBsrActiveGameplayProfile;
+  return gameplay ? "EDITING: IN-GAME PROFILE" : "EDITING: LOBBY PROFILE";
+}
 static UnityEngine::Vector3 worldBsrLastSavedPosition;
 static UnityEngine::Quaternion worldBsrLastSavedRotation = UnityEngine::Quaternion(0.0f, 0.0f, 0.0f, 1.0f);
 static bool worldBsrHasSavedPose = false;
@@ -216,7 +223,8 @@ static bool IsBsrGameplayScene() {
 }
 
 static void SwitchBsrPlacementProfileIfNeeded() {
-  const bool gameplay = IsBsrGameplayScene();
+  const bool gameplay = worldBsrProfileEditMode
+      ? worldBsrProfileEditTarget : IsBsrGameplayScene();
   if (!worldBsrProfileInitialized) {
     worldBsrActiveGameplayProfile = gameplay;
     worldBsrProfileInitialized = true;
@@ -259,6 +267,39 @@ static void SwitchBsrPlacementProfileIfNeeded() {
   worldBsrRows.clear();
   worldBsrHasSavedPose = false;
   worldBsrNextPoll = 0.0f;
+}
+
+static void SaveBsrPanelPose();
+
+static void BeginBsrProfileEdit() {
+  if (worldBsrProfileEditMode) return;
+  SwitchBsrPlacementProfileIfNeeded();
+  worldBsrProfileEditMode = true;
+  worldBsrProfileEditTarget = worldBsrActiveGameplayProfile;
+}
+
+static void SelectBsrProfileForSettings(bool gameplay) {
+  BeginBsrProfileEdit();
+  SaveBsrPanelPose();
+  worldBsrProfileEditTarget = gameplay;
+  SwitchBsrPlacementProfileIfNeeded();
+  bsrProfileSwitchingModal = true;
+  if (bsrSettingsModal) {
+    auto* oldModal = bsrSettingsModal;
+    bsrSettingsModal = nullptr;
+    bsrProfileLabelText = nullptr;
+    UnityEngine::Object::Destroy(oldModal->get_gameObject());
+  }
+  bsrProfileSwitchingModal = false;
+  ShowBsrSettingsModal();
+}
+
+static void FinishBsrProfileEdit() {
+  if (!worldBsrProfileEditMode) return;
+  SaveBsrPanelPose();
+  worldBsrProfileEditMode = false;
+  SwitchBsrPlacementProfileIfNeeded();
+  bsrProfileLabelText = nullptr;
 }
 
 static void SaveBsrPanelPose() {
