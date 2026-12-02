@@ -130,7 +130,7 @@ type SongRequestQueueRow = {
   id: string;
   provider: string;
   requesterName: string;
-  beatsaverKey: string;
+  beatsaverKey: string | null;
   songName: string | null;
   status: "queued" | "playing" | "downloaded" | "played" | "rejected" | "failed";
   resultCode: string | null;
@@ -158,7 +158,7 @@ async function listSongRequestQueue(db: NonNullable<Env["DB"]>, accountId: strin
 
 async function listSongRequestHistory(db: NonNullable<Env["DB"]>, accountId: string) {
   return db.prepare(
-    "SELECT id, provider, requester_name AS requesterName, beatsaver_key AS beatsaverKey, song_name AS songName, status, result_code AS resultCode, requested_at AS createdAt FROM song_requests WHERE account_id = ? AND status IN ('downloaded', 'played', 'rejected', 'failed') AND beatsaver_key IS NOT NULL ORDER BY requested_at DESC LIMIT 15",
+    "SELECT id, provider, requester_name AS requesterName, beatsaver_key AS beatsaverKey, song_name AS songName, status, result_code AS resultCode, requested_at AS createdAt FROM song_requests WHERE account_id = ? AND status IN ('downloaded', 'played', 'rejected', 'failed') ORDER BY requested_at DESC LIMIT 15",
   ).bind(accountId).all<SongRequestQueueRow>();
 }
 

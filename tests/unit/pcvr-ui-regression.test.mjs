@@ -7,7 +7,7 @@ import { fileURLToPath } from "node:url";
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 const read = (path) => readFile(resolve(root, path), "utf8");
 
-const [pairing, chatBsml, bsrBsml, audioBsml, flow, chat, song, plugin] =
+const [pairing, chatBsml, bsrBsml, audioBsml, flow, chat, song, plugin, config] =
   await Promise.all([
     read("mods/pcvr/pairing.bsml"),
     read("mods/pcvr/chatsettings.bsml"),
@@ -17,17 +17,20 @@ const [pairing, chatBsml, bsrBsml, audioBsml, flow, chat, song, plugin] =
     read("mods/pcvr/RiftPulseChatPanel.cs"),
     read("mods/pcvr/RiftPulseSongRequestPanel.cs"),
     read("mods/pcvr/Plugin.cs"),
+    read("mods/pcvr/RiftPulsePcvrConfig.cs"),
   ]);
 
-test("PCVR main menu uses one curved RiftPulse surface with device link and modules", () => {
-  for (const id of ["riftPulseRoot", "deviceLinkColumn", "moduleHub"]) {
+test("PCVR main menu uses separate curved Device Link and module panels", () => {
+  for (const id of ["riftPulseRoot", "deviceLinkColumn", "moduleHub", "moduleCards", "moduleHeader"]) {
     assert.match(pairing, new RegExp('id="' + id + '"'));
   }
   assert.doesNotMatch(pairing, /poweredByPanel|POWERED BY|INFORMATION/);
-  assert.equal((pairing.match(/bg="round-rect-panel"/g) || []).length, 1);
+  assert.equal((pairing.match(/bg="round-rect-panel"/g) || []).length, 2);
   assert.match(flow, /SetColumnLayout\(_deviceLinkColumn/);
   assert.match(flow, /SetColumnLayout\(_moduleHub/);
-  assert.match(flow, /TintDarkPanel\(_rootPanel\)/);
+  assert.match(flow, /TintDarkPanel\(_deviceLinkColumn\)/);
+  assert.match(flow, /TintDarkPanel\(_moduleHub\)/);
+  assert.doesNotMatch(flow, /SetTitle\("RiftPulse"\)/);
 });
 
 test("chat settings expose working spatial and rotation controls in a scrollable dark column", () => {
@@ -67,6 +70,8 @@ test("chat, BSR, and audio settings normalize slider rows inside one panel", () 
   }
   assert.equal((chatBsml.match(/bg="round-rect-panel"/g) || []).length, 1);
   assert.equal((bsrBsml.match(/bg="round-rect-panel"/g) || []).length, 1);
+  assert.doesNotMatch(chatBsml, /CHAT PANEL SETTINGS/);
+  assert.doesNotMatch(bsrBsml, /SONG REQUEST SETTINGS/);
 });
 test("BSR queue keeps detail actions closed until a viewer row is selected", () => {
   assert.match(song, /private void SetDetailPaneVisible\(bool visible\)/);
@@ -79,6 +84,18 @@ test("BSR queue keeps detail actions closed until a viewer row is selected", () 
 
 test("audio event settings can render before event defaults are loaded", async () => {
   assert.match((await read("mods/pcvr/RiftPulseAudioRuntime.cs")), /if \(events == null\) return null;/);
+});
+test("PCVR settings and both panel poses are consolidated in config.json", () => {
+  assert.match(config, /public int version = 1/);
+  for (const key of ["chatLobby", "chatInGame", "bsrLobby", "bsrInGame", "modules"]) {
+    assert.match(config, new RegExp("public RiftPulse.* " + key + " ="));
+  }
+  assert.match(config, /JsonUtility\.ToJson\(_data, true\)/);
+  assert.match(config, /CleanupMigratedFiles\(\)/);
+  assert.match(config, /credential deliberately remain separate/);
+  assert.match(chat, /SaveChatPlacement/);
+  assert.match(song, /SaveBsrPlacement/);
+  assert.match(flow, /SaveModules/);
 });
 test("every PCVR BSML click action and bound value is registered", () => {
   const views = [pairing, chatBsml, bsrBsml, audioBsml];
@@ -99,11 +116,12 @@ test("fresh PCVR installs start chat and BSR at their new default positions", ()
   assert.match(plugin, /RiftPulseChatPanel\.Initialize\(\);\s*RiftPulseSongRequestPanel\.Initialize\(\);/);
   assert.match(chat, /private static float _y = 2\.05f;/);
   assert.match(chat, /private static float _z = 2\.35f;/);
-  assert.match(song, /new Vector3\(2\.1f, 1\.55f, 2\.4f\)/);
+  assert.match(song, /new Vector3\(0\.25f, 3\.15f, 3\.5f\)/);
   assert.match(chat, /private bool _chatEnabled = true;/);
   assert.match(song, /private bool _moduleEnabled = true;/);
-  assert.match(chat, /Mathf\.Abs\(_y - 1\.1f\)[\s\S]*SavePlacementProfile\(\)/);
-  assert.match(song, /Mathf\.Abs\(_panelOffset\.y - 1\.1f\)[\s\S]*SavePanelPose\(\)/);
+  assert.match(config, /legacyDefault/);
+  assert.match(config, /new Vector3\(0f, 2\.05f, 2\.35f\)/);
+  assert.match(config, /new Vector3\(0\.25f, 3\.15f, 3\.5f\)/);
 });
 
 test("SongCore map state and hash lookup use static API members", () => {

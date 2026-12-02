@@ -153,77 +153,34 @@ namespace RiftPulse.Pcvr
 
         private static void SavePlacementProfile()
         {
-            try
-            {
-                File.WriteAllLines(ProfilePath(_activeGameplayProfile), new[] {
-                    _x.ToString("R", CultureInfo.InvariantCulture), _y.ToString("R", CultureInfo.InvariantCulture),
-                    _z.ToString("R", CultureInfo.InvariantCulture),
-                    _savedRotationOffset.x.ToString("R", CultureInfo.InvariantCulture),
-                    _savedRotationOffset.y.ToString("R", CultureInfo.InvariantCulture),
-                    _savedRotationOffset.z.ToString("R", CultureInfo.InvariantCulture),
-                    _savedRotationOffset.w.ToString("R", CultureInfo.InvariantCulture),
-                    _hasSavedRotationOffset ? "1" : "0",
-                    _rotationX.ToString("R", CultureInfo.InvariantCulture),
-                    _rotationY.ToString("R", CultureInfo.InvariantCulture),
-                    _rotationZ.ToString("R", CultureInfo.InvariantCulture),
-                    _width.ToString("R", CultureInfo.InvariantCulture),
-                    _height.ToString("R", CultureInfo.InvariantCulture)
-                });
-            }
-            catch { }
+            RiftPulsePcvrConfigStore.SaveChatPlacement(_activeGameplayProfile,
+                new Vector3(_x, _y, _z), _savedRotationOffset, _hasSavedRotationOffset,
+                new Vector3(_rotationX, _rotationY, _rotationZ), _width, _height);
         }
 
         private static void LoadPlacementProfile()
         {
-            var path = ProfilePath(_activeGameplayProfile);
-            if (!File.Exists(path)) { SavePlacementProfile(); return; }
-            try
+            var saved = RiftPulsePcvrConfigStore.GetChatPlacement(_activeGameplayProfile);
+            if (saved.initialized)
             {
-                var values = File.ReadAllLines(path);
-                float parsed;
-                if (values.Length >= 3)
-                {
-                    if (float.TryParse(values[0], NumberStyles.Float, CultureInfo.InvariantCulture, out parsed)) _x = Mathf.Clamp(parsed, -5f, 5f);
-                    if (float.TryParse(values[1], NumberStyles.Float, CultureInfo.InvariantCulture, out parsed)) _y = Mathf.Clamp(parsed, -4f, 4f);
-                    if (float.TryParse(values[2], NumberStyles.Float, CultureInfo.InvariantCulture, out parsed)) _z = Mathf.Clamp(parsed, 0.3f, 8f);
-                }
-                if (values.Length >= 8 && float.TryParse(values[3], NumberStyles.Float, CultureInfo.InvariantCulture, out var qx) &&
-                    float.TryParse(values[4], NumberStyles.Float, CultureInfo.InvariantCulture, out var qy) &&
-                    float.TryParse(values[5], NumberStyles.Float, CultureInfo.InvariantCulture, out var qz) &&
-                    float.TryParse(values[6], NumberStyles.Float, CultureInfo.InvariantCulture, out var qw))
-                {
-                    _savedRotationOffset = new Quaternion(qx, qy, qz, qw);
-                    _hasSavedRotationOffset = values[7] == "1";
-                }
-                if (values.Length >= 11)
-                {
-                    if (float.TryParse(values[8], NumberStyles.Float, CultureInfo.InvariantCulture, out parsed)) _rotationX = Mathf.Clamp(parsed, -180f, 180f);
-                    if (float.TryParse(values[9], NumberStyles.Float, CultureInfo.InvariantCulture, out parsed)) _rotationY = Mathf.Clamp(parsed, 0f, 360f);
-                    if (float.TryParse(values[10], NumberStyles.Float, CultureInfo.InvariantCulture, out parsed)) _rotationZ = Mathf.Clamp(parsed, -180f, 180f);
-                }
-                if (values.Length >= 13)
-                {
-                    if (float.TryParse(values[11], NumberStyles.Float, CultureInfo.InvariantCulture, out parsed)) _width = Mathf.Clamp(parsed, 60f, 240f);
-                    if (float.TryParse(values[12], NumberStyles.Float, CultureInfo.InvariantCulture, out parsed)) _height = Mathf.Clamp(parsed, 40f, 180f);
-                }
-
-                // Migrate only untouched legacy defaults. Custom positions, sizes, and rotations survive.
-                var legacyDefault =
-                    (Mathf.Abs(_x) < 0.0001f && Mathf.Abs(_y - 1.1f) < 0.0001f && Mathf.Abs(_z - 2.25f) < 0.0001f) ||
-                    (Mathf.Abs(_x) < 0.0001f && Mathf.Abs(_y) < 0.0001f && Mathf.Abs(_z - 2.15f) < 0.0001f) ||
-                    (Mathf.Abs(_x - 0.72f) < 0.0001f && Mathf.Abs(_y + 0.12f) < 0.0001f && Mathf.Abs(_z - 2.15f) < 0.0001f);
-                var defaultRotation = Mathf.Abs(_rotationX) < 0.001f &&
-                    Mathf.Abs(_rotationY - 180f) < 0.001f && Mathf.Abs(_rotationZ) < 0.001f &&
-                    !_hasSavedRotationOffset;
-                if (legacyDefault && defaultRotation)
-                {
-                    _x = 0f;
-                    _y = 2.05f;
-                    _z = 2.35f;
-                    SavePlacementProfile();
-                }
+                _x = Mathf.Clamp(saved.position.x, -5f, 5f);
+                _y = Mathf.Clamp(saved.position.y, -4f, 4f);
+                _z = Mathf.Clamp(saved.position.z, 0.3f, 8f);
+                _savedRotationOffset = saved.rotationOffset;
+                _hasSavedRotationOffset = saved.hasSavedRotationOffset;
+                _rotationX = Mathf.Clamp(saved.rotation.x, -180f, 180f);
+                _rotationY = Mathf.Clamp(saved.rotation.y, 0f, 360f);
+                _rotationZ = Mathf.Clamp(saved.rotation.z, -180f, 180f);
+                _width = Mathf.Clamp(saved.width, 60f, 240f);
+                _height = Mathf.Clamp(saved.height, 40f, 180f);
+                return;
             }
-            catch { }
+            _x = 0f; _y = 2.05f; _z = 2.35f;
+            _width = 116f; _height = 100f;
+            _rotationX = 0f; _rotationY = 180f; _rotationZ = 0f;
+            _savedRotationOffset = Quaternion.identity;
+            _hasSavedRotationOffset = false;
+            SavePlacementProfile();
         }
         private static bool SwitchPlacementProfile(bool gameplay)
         {
@@ -306,89 +263,21 @@ namespace RiftPulse.Pcvr
         {
             if (_loaded) return;
             _loaded = true;
+            RiftPulsePcvrConfigStore.EnsureLoaded();
             if (!_profileInitialized)
             {
                 _activeGameplayProfile = IsGameplayScene();
                 _profileInitialized = true;
             }
-            try
-            {
-                if (!File.Exists(SettingsPath)) { LoadPlacementProfile(); return; }
-                var values = File.ReadAllLines(SettingsPath);
-                if (values.Length >= 5)
-                {
-                    float parsed;
-                    if (float.TryParse(values[0], NumberStyles.Float, CultureInfo.InvariantCulture, out parsed)) _x = Mathf.Clamp(parsed, -5f, 5f);
-                    if (float.TryParse(values[1], NumberStyles.Float, CultureInfo.InvariantCulture, out parsed)) _y = Mathf.Clamp(parsed, -4f, 4f);
-                    if (float.TryParse(values[2], NumberStyles.Float, CultureInfo.InvariantCulture, out parsed)) _z = Mathf.Clamp(parsed, 0.3f, 8f);
-                    if (float.TryParse(values[3], NumberStyles.Float, CultureInfo.InvariantCulture, out parsed)) _width = Mathf.Clamp(parsed, 60f, 240f);
-                    if (float.TryParse(values[4], NumberStyles.Float, CultureInfo.InvariantCulture, out parsed)) _height = Mathf.Clamp(parsed, 40f, 180f);
-                    if (values.Length >= 11 && (values[10] == "2" || values[10] == "3" || values[10] == "4"))
-                    {
-                        var rotationValues = new float[4];
-                        var validRotation = true;
-                        for (var i = 0; i < 4; i++)
-                            validRotation &= float.TryParse(values[i + 5], NumberStyles.Float, CultureInfo.InvariantCulture, out rotationValues[i]);
-                        if (validRotation)
-                        {
-                            _savedRotationOffset = new Quaternion(rotationValues[0], rotationValues[1], rotationValues[2], rotationValues[3]);
-                            _hasSavedRotationOffset = values[9] == "1";
-                            // Frame 2 stored offsets relative to headset yaw. Frame 3
-                            // adds a default 180-degree visible-face correction.
-                            if (values[10] == "2" && _hasSavedRotationOffset)
-                                _savedRotationOffset = Quaternion.Inverse(Quaternion.Euler(0f, 180f, 0f)) * _savedRotationOffset;
-                        }
-                    }
-                    else
-                    {
-                        _savedRotationOffset = Quaternion.identity;
-                        _hasSavedRotationOffset = false;
-                    }
-                    if (values.Length >= 17)
-                    {
-                        if (float.TryParse(values[11], NumberStyles.Float, CultureInfo.InvariantCulture, out parsed)) _textSize = Mathf.Clamp(parsed, 1.5f, 7f);
-                        if (float.TryParse(values[12], NumberStyles.Float, CultureInfo.InvariantCulture, out parsed)) _padding = Mathf.Clamp(parsed, 0f, 18f);
-                        if (int.TryParse(values[13], out var mode)) _nameColorMode = Mathf.Clamp(mode, 0, 1);
-                        if (float.TryParse(values[14], NumberStyles.Float, CultureInfo.InvariantCulture, out parsed)) _rotationX = Mathf.Clamp(parsed, -180f, 180f);
-                        if (float.TryParse(values[15], NumberStyles.Float, CultureInfo.InvariantCulture, out parsed)) _rotationY = Mathf.Clamp(parsed, 0f, 360f);
-                        if (float.TryParse(values[16], NumberStyles.Float, CultureInfo.InvariantCulture, out parsed)) _rotationZ = Mathf.Clamp(parsed, -180f, 180f);
-                    }
-                    if (values.Length >= 26 && values[10] == "4")
-                    {
-                        if (float.TryParse(values[17], NumberStyles.Float, CultureInfo.InvariantCulture, out parsed)) _twitchColor.r = Mathf.Clamp01(parsed);
-                        if (float.TryParse(values[18], NumberStyles.Float, CultureInfo.InvariantCulture, out parsed)) _twitchColor.g = Mathf.Clamp01(parsed);
-                        if (float.TryParse(values[19], NumberStyles.Float, CultureInfo.InvariantCulture, out parsed)) _twitchColor.b = Mathf.Clamp01(parsed);
-                        if (float.TryParse(values[20], NumberStyles.Float, CultureInfo.InvariantCulture, out parsed)) _tiktokColor.r = Mathf.Clamp01(parsed);
-                        if (float.TryParse(values[21], NumberStyles.Float, CultureInfo.InvariantCulture, out parsed)) _tiktokColor.g = Mathf.Clamp01(parsed);
-                        if (float.TryParse(values[22], NumberStyles.Float, CultureInfo.InvariantCulture, out parsed)) _tiktokColor.b = Mathf.Clamp01(parsed);
-                        if (float.TryParse(values[23], NumberStyles.Float, CultureInfo.InvariantCulture, out parsed)) _youtubeColor.r = Mathf.Clamp01(parsed);
-                        if (float.TryParse(values[24], NumberStyles.Float, CultureInfo.InvariantCulture, out parsed)) _youtubeColor.g = Mathf.Clamp01(parsed);
-                        if (float.TryParse(values[25], NumberStyles.Float, CultureInfo.InvariantCulture, out parsed)) _youtubeColor.b = Mathf.Clamp01(parsed);
-                    }
-                    // 0.3.1's initial defaults were slightly off-centre. Migrate only
-                    // that untouched legacy default; preserve any other saved user pose.
-                    if ((Mathf.Abs(_x - 0.72f) < 0.0001f &&
-                         Mathf.Abs(_y + 0.12f) < 0.0001f &&
-                         Mathf.Abs(_z - 2.15f) < 0.0001f) ||
-                        (Mathf.Abs(_x) < 0.0001f &&
-                         Mathf.Abs(_y) < 0.0001f &&
-                         Mathf.Abs(_z - 2.15f) < 0.0001f))
-                    {
-                        _x = 0f;
-                        _y = 2.05f;
-                        _z = 2.35f;
-                        _rotationX = 0f;
-                        _rotationY = 180f;
-                        _rotationZ = 0f;
-                        _hasSavedRotationOffset = false;
-                        SaveFile();
-                    }
-                }
-                LoadPlacementProfile();
-            }
-            catch (Exception) { LoadPlacementProfile(); /* Keep safe defaults when settings cannot be read. */ }
+            var saved = RiftPulsePcvrConfigStore.Data.chat;
+            _textSize = Mathf.Clamp(saved.textSize, 1.5f, 7f);
+            _padding = Mathf.Clamp(saved.padding, 0f, 18f);
+            _nameColorMode = Mathf.Clamp(saved.nameColorMode, 0, 1);
+            _twitchColor = saved.twitchColor;
+            _tiktokColor = saved.tiktokColor;
+            _youtubeColor = saved.youtubeColor;
+            LoadPlacementProfile();
         }
-
         internal static void SetX(float value) { Load(); _x = Mathf.Clamp(value, -5f, 5f); SaveAndApply(); }
         internal static void SetY(float value) { Load(); _y = Mathf.Clamp(value, -4f, 4f); SaveAndApply(); }
         internal static void SetZ(float value) { Load(); _z = Mathf.Clamp(value, 0.3f, 8f); SaveAndApply(); }
@@ -511,40 +400,9 @@ namespace RiftPulse.Pcvr
 
         private static void SaveFile()
         {
-            try
-            {
-                File.WriteAllLines(SettingsPath, new[] {
-                    _x.ToString("R", CultureInfo.InvariantCulture),
-                    _y.ToString("R", CultureInfo.InvariantCulture),
-                    _z.ToString("R", CultureInfo.InvariantCulture),
-                    _width.ToString("R", CultureInfo.InvariantCulture),
-                    _height.ToString("R", CultureInfo.InvariantCulture),
-                    _savedRotationOffset.x.ToString("R", CultureInfo.InvariantCulture),
-                    _savedRotationOffset.y.ToString("R", CultureInfo.InvariantCulture),
-                    _savedRotationOffset.z.ToString("R", CultureInfo.InvariantCulture),
-                    _savedRotationOffset.w.ToString("R", CultureInfo.InvariantCulture),
-                    _hasSavedRotationOffset ? "1" : "0",
-                    "4",
-                    _textSize.ToString("R", CultureInfo.InvariantCulture),
-                    _padding.ToString("R", CultureInfo.InvariantCulture),
-                    _nameColorMode.ToString(CultureInfo.InvariantCulture),
-                    _rotationX.ToString("R", CultureInfo.InvariantCulture),
-                    _rotationY.ToString("R", CultureInfo.InvariantCulture),
-                    _rotationZ.ToString("R", CultureInfo.InvariantCulture),
-                    _twitchColor.r.ToString("R", CultureInfo.InvariantCulture),
-                    _twitchColor.g.ToString("R", CultureInfo.InvariantCulture),
-                    _twitchColor.b.ToString("R", CultureInfo.InvariantCulture),
-                    _tiktokColor.r.ToString("R", CultureInfo.InvariantCulture),
-                    _tiktokColor.g.ToString("R", CultureInfo.InvariantCulture),
-                    _tiktokColor.b.ToString("R", CultureInfo.InvariantCulture),
-                    _youtubeColor.r.ToString("R", CultureInfo.InvariantCulture),
-                    _youtubeColor.g.ToString("R", CultureInfo.InvariantCulture),
-                    _youtubeColor.b.ToString("R", CultureInfo.InvariantCulture)
-                });
-            }
-            catch (Exception) { }
+            RiftPulsePcvrConfigStore.SaveChatSettings(_textSize, _padding, _nameColorMode,
+                _twitchColor, _tiktokColor, _youtubeColor);
         }
-
         private static void SaveAndApply()
         {
             SaveFile();
@@ -1057,7 +915,10 @@ namespace RiftPulse.Pcvr
                 rotation = new Quaternion(parsed[3], parsed[4], parsed[5], parsed[6]);
                 var camera = Camera.main;
                 if (camera != null)
+                {
                     RiftPulseChatPanelPreferences.SyncPositionFromWorld(position, camera.transform);
+                    RiftPulsePcvrConfigStore.CleanupLegacyChatWorldPose();
+                }
                 // Migrate the saved world position into the editable headset-relative X/Y/Z values.
             }
             catch { }

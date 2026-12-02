@@ -46,6 +46,7 @@ namespace RiftPulse.Pcvr
             public string Requester = "";
             public string Provider = "";
             public string Status = "";
+            public string ResultCode = "";
         }
 
         private FloatingScreen? _panel;
@@ -68,7 +69,6 @@ namespace RiftPulse.Pcvr
         private Button? _yesButton;
         private Button? _noButton;
         private Button? _refreshButton;
-        private Button? _queueTabButton;
         private Button? _historyTabButton;
         private Button? _clearQueueButton;
         private Button? _queueToggleButton;
@@ -78,7 +78,6 @@ namespace RiftPulse.Pcvr
         private Button? _previousPageButton;
         private Button? _nextPageButton;
         private int _selectedIndex = -1;
-        private int _currentPage;
         private bool _showingHistory;
         private bool _showingBlocklist;
         private bool _queueOpen = true;
@@ -88,7 +87,7 @@ namespace RiftPulse.Pcvr
         private bool _polling;
         private bool _moduleEnabled = true;
         private bool _actionInProgress;
-        private Vector3 _panelOffset = new Vector3(2.1f, 1.55f, 2.4f);
+        private Vector3 _panelOffset = new Vector3(0.25f, 3.15f, 3.5f);
         private Quaternion _panelRotationOffset = Quaternion.identity;
         private Vector3 _panelEulerRotation = new Vector3(0f, 180f, 0f);
         private float _panelWidth = 142f;
@@ -137,7 +136,7 @@ namespace RiftPulse.Pcvr
             _activeGameplayProfile = gameplay;
             _profileInitialized = true;
             if (panel == null) return;
-            panel._panelOffset = new Vector3(2.1f, 1.55f, 2.4f);
+            panel._panelOffset = new Vector3(0.25f, 3.15f, 3.5f);
             panel._panelEulerRotation = new Vector3(0f, 180f, 0f);
             panel._panelRotationOffset = Quaternion.identity;
             panel._panelWidth = 142f;
@@ -165,9 +164,9 @@ namespace RiftPulse.Pcvr
             _settingsProfileOverride = null;
         }
 
-        public static float PanelX { get { Initialize(); return _instance != null ? _instance._panelOffset.x : 0f; } set { UpdatePanelPreference(panel => panel._panelOffset.x = Mathf.Clamp(value, -5f, 5f)); } }
-        public static float PanelY { get { Initialize(); return _instance != null ? _instance._panelOffset.y : 1.1f; } set { UpdatePanelPreference(panel => panel._panelOffset.y = Mathf.Clamp(value, -4f, 4f)); } }
-        public static float PanelZ { get { Initialize(); return _instance != null ? _instance._panelOffset.z : 2.25f; } set { UpdatePanelPreference(panel => panel._panelOffset.z = Mathf.Clamp(value, 0.3f, 8f)); } }
+        public static float PanelX { get { Initialize(); return _instance != null ? _instance._panelOffset.x : 0.25f; } set { UpdatePanelPreference(panel => panel._panelOffset.x = Mathf.Clamp(value, -5f, 5f)); } }
+        public static float PanelY { get { Initialize(); return _instance != null ? _instance._panelOffset.y : 3.15f; } set { UpdatePanelPreference(panel => panel._panelOffset.y = Mathf.Clamp(value, -4f, 4f)); } }
+        public static float PanelZ { get { Initialize(); return _instance != null ? _instance._panelOffset.z : 3.5f; } set { UpdatePanelPreference(panel => panel._panelOffset.z = Mathf.Clamp(value, 0.3f, 8f)); } }
         public static float PanelWidth { get { Initialize(); return _instance != null ? _instance._panelWidth : 142f; } set { UpdatePanelPreference(panel => panel._panelWidth = Mathf.Clamp(value, 60f, 240f)); } }
         public static float PanelHeight { get { Initialize(); return _instance != null ? _instance._panelHeight : 88f; } set { UpdatePanelPreference(panel => panel._panelHeight = Mathf.Clamp(value, 40f, 180f)); } }
         public static float PanelRotationX { get { Initialize(); return _instance != null ? _instance._panelEulerRotation.x : 0f; } set { UpdatePanelPreference(panel => panel._panelEulerRotation.x = Mathf.Clamp(value, -180f, 180f)); } }
@@ -217,7 +216,6 @@ namespace RiftPulse.Pcvr
             _instance._showingHistory = false;
             _instance._showingBlocklist = false;
             _instance._clearConfirmation = false;
-            _instance._currentPage = 0;
             _instance._selectedIndex = -1;
             _instance.RenderQueue();
             _instance._nextPollAt = 0f;
@@ -228,7 +226,7 @@ namespace RiftPulse.Pcvr
         {
             Initialize();
             if (_instance == null) return;
-            _instance._panelOffset = new Vector3(2.1f, 1.55f, 2.4f);
+            _instance._panelOffset = new Vector3(0f, 3.15f, 3.5f);
             _instance._panelEulerRotation = new Vector3(0f, 180f, 0f);
             _instance._panelRotationOffset = Quaternion.identity;
             _instance.SavePanelPose();
@@ -249,7 +247,7 @@ namespace RiftPulse.Pcvr
                 PersistDraggedPose();
                 SavePanelPose();
                 _activeGameplayProfile = gameplayProfile;
-                _panelOffset = new Vector3(2.1f, 1.55f, 2.4f);
+                _panelOffset = new Vector3(0.25f, 3.15f, 3.5f);
                 _panelEulerRotation = new Vector3(0f, 180f, 0f);
                 _panelRotationOffset = Quaternion.identity;
                 _panelWidth = 142f;
@@ -279,84 +277,34 @@ namespace RiftPulse.Pcvr
 
         private void LoadPanelPose()
         {
-            try
+            var saved = RiftPulsePcvrConfigStore.GetBsrPlacement(_activeGameplayProfile);
+            if (saved.initialized)
             {
-                if (!File.Exists(PanelPosePath)) return;
-                var values = File.ReadAllText(PanelPosePath).Split(new[] { " ", "\r", "\n", "\t" }, StringSplitOptions.RemoveEmptyEntries);
-                if (values.Length < 7) return;
-                var parsed = new float[7];
-                for (var i = 0; i < parsed.Length; i++)
-                    if (!float.TryParse(values[i], NumberStyles.Float, CultureInfo.InvariantCulture, out parsed[i])) return;
                 _panelOffset = new Vector3(
-                    Mathf.Clamp(parsed[0], -5f, 5f),
-                    Mathf.Clamp(parsed[1], -4f, 4f),
-                    Mathf.Clamp(parsed[2], 0.3f, 8f));
-                _panelRotationOffset = new Quaternion(parsed[3], parsed[4], parsed[5], parsed[6]);
-                var hasEulerFrame = values.Length >= 13 && values[9] == "3";
-                if (hasEulerFrame)
-                {
-                    if (float.TryParse(values[10], NumberStyles.Float, CultureInfo.InvariantCulture, out var rx)) _panelEulerRotation.x = Mathf.Clamp(rx, -180f, 180f);
-                    if (float.TryParse(values[11], NumberStyles.Float, CultureInfo.InvariantCulture, out var ry)) _panelEulerRotation.y = Mathf.Clamp(ry, 0f, 360f);
-                    if (float.TryParse(values[12], NumberStyles.Float, CultureInfo.InvariantCulture, out var rz)) _panelEulerRotation.z = Mathf.Clamp(rz, -180f, 180f);
-                }
-                else
-                {
-                    // Legacy files stored a camera-relative quaternion.
-                    if (Quaternion.Angle(_panelRotationOffset, Quaternion.identity) < 0.01f)
-                        _panelRotationOffset = Quaternion.identity;
-                    else
-                        _panelRotationOffset = Quaternion.Inverse(Quaternion.Euler(_panelEulerRotation)) * _panelRotationOffset;
-                }
-                if (values.Length >= 9)
-                {
-                    if (float.TryParse(values[7], NumberStyles.Float, CultureInfo.InvariantCulture, out var width))
-                        _panelWidth = Mathf.Clamp(width, 60f, 240f);
-                    if (float.TryParse(values[8], NumberStyles.Float, CultureInfo.InvariantCulture, out var height))
-                        _panelHeight = Mathf.Clamp(height, 40f, 180f);
-                }
+                    Mathf.Clamp(saved.position.x, -5f, 5f),
+                    Mathf.Clamp(saved.position.y, -4f, 4f),
+                    Mathf.Clamp(saved.position.z, 0.3f, 8f));
+                _panelRotationOffset = saved.rotationOffset;
+                _panelEulerRotation = new Vector3(
+                    Mathf.Clamp(saved.rotation.x, -180f, 180f),
+                    Mathf.Clamp(saved.rotation.y, 0f, 360f),
+                    Mathf.Clamp(saved.rotation.z, -180f, 180f));
+                _panelWidth = Mathf.Clamp(saved.width, 60f, 240f);
+                _panelHeight = Mathf.Clamp(saved.height, 40f, 180f);
+                return;
+            }
 
-                // Migrate only the old untouched default; custom dragged poses remain unchanged.
-                var legacyDefault = Mathf.Abs(_panelOffset.x) < 0.0001f &&
-                    Mathf.Abs(_panelOffset.y - 1.1f) < 0.0001f &&
-                    Mathf.Abs(_panelOffset.z - 2.25f) < 0.0001f;
-                var defaultRotation = Mathf.Abs(_panelEulerRotation.x) < 0.001f &&
-                    Mathf.Abs(_panelEulerRotation.y - 180f) < 0.001f &&
-                    Mathf.Abs(_panelEulerRotation.z) < 0.001f &&
-                    Quaternion.Angle(_panelRotationOffset, Quaternion.identity) < 0.01f;
-                if (legacyDefault && defaultRotation)
-                {
-                    _panelOffset = new Vector3(2.1f, 1.55f, 2.4f);
-                    SavePanelPose();
-                }
-            }
-            catch
-            {
-                _panelOffset = new Vector3(2.1f, 1.55f, 2.4f);
-                _panelEulerRotation = new Vector3(0f, 180f, 0f);
-                _panelRotationOffset = Quaternion.identity;
-            }
+            _panelOffset = new Vector3(0.25f, 3.15f, 3.5f);
+            _panelEulerRotation = new Vector3(0f, 180f, 0f);
+            _panelRotationOffset = Quaternion.identity;
+            _panelWidth = 142f;
+            _panelHeight = 88f;
+            SavePanelPose();
         }
         private void SavePanelPose()
         {
-            try
-            {
-                File.WriteAllText(PanelPosePath, string.Join(" ", new[] {
-                    _panelOffset.x.ToString("R", CultureInfo.InvariantCulture),
-                    _panelOffset.y.ToString("R", CultureInfo.InvariantCulture),
-                    _panelOffset.z.ToString("R", CultureInfo.InvariantCulture),
-                    _panelRotationOffset.x.ToString("R", CultureInfo.InvariantCulture),
-                    _panelRotationOffset.y.ToString("R", CultureInfo.InvariantCulture),
-                    _panelRotationOffset.z.ToString("R", CultureInfo.InvariantCulture),
-                    _panelRotationOffset.w.ToString("R", CultureInfo.InvariantCulture),
-                    _panelWidth.ToString("R", CultureInfo.InvariantCulture),
-                    _panelHeight.ToString("R", CultureInfo.InvariantCulture),
-                    "3",
-                    _panelEulerRotation.x.ToString("R", CultureInfo.InvariantCulture),
-                    _panelEulerRotation.y.ToString("R", CultureInfo.InvariantCulture),
-                    _panelEulerRotation.z.ToString("R", CultureInfo.InvariantCulture)
-                }));
-            }
-            catch { }
+            RiftPulsePcvrConfigStore.SaveBsrPlacement(_activeGameplayProfile, _panelOffset,
+                _panelRotationOffset, _panelEulerRotation, _panelWidth, _panelHeight);
         }
 
         private void PersistDraggedPose()
@@ -457,15 +405,14 @@ namespace RiftPulse.Pcvr
             _detailArtwork.preserveAspect = true;
             _detailArtwork.raycastTarget = false;
             _detailArtwork.enabled = false;
-            _detail = CreateText(root, "♫  SELECT A REQUEST\n\nChoose a song to review it.", new Vector2(_panelWidth * 0.255f, -_panelHeight * 0.005f), new Vector2(_panelWidth * 0.405f, _panelHeight * 0.24f), 1.9f, TextAlignmentOptions.TopLeft);
+            _detail = CreateText(root, "â™«  SELECT A REQUEST\n\nChoose a song to review it.", new Vector2(_panelWidth * 0.255f, -_panelHeight * 0.005f), new Vector2(_panelWidth * 0.405f, _panelHeight * 0.24f), 1.9f, TextAlignmentOptions.TopLeft);
 
-            _queueTabButton = null;
             _clearQueueButton = CreateButton(root, "BSR Clear Queue", "CLEAR QUEUE", new Vector2(-_panelWidth * 0.36f, _panelHeight * 0.34f), new Vector2(_panelWidth * 0.205f, _panelHeight * 0.075f), RequestClearQueueConfirmation);
             _historyTabButton = CreateButton(root, "BSR Recent Songs", "RECENT SONGS", new Vector2(-_panelWidth * 0.12f, _panelHeight * 0.34f), new Vector2(_panelWidth * 0.205f, _panelHeight * 0.075f), ShowHistoryTab);
             _queueToggleButton = CreateButton(root, "BSR Queue Toggle", "CLOSE QUEUE", new Vector2(_panelWidth * 0.12f, _panelHeight * 0.34f), new Vector2(_panelWidth * 0.205f, _panelHeight * 0.075f), () => { _ = ToggleQueueOpen(); });
             _blocklistButton = CreateButton(root, "BSR Blocklist", "BLOCKLIST", new Vector2(_panelWidth * 0.36f, _panelHeight * 0.34f), new Vector2(_panelWidth * 0.205f, _panelHeight * 0.075f), ShowBlocklistTab);
-            _previousPageButton = CreateButton(root, "BSR Previous Page", "‹  PREVIOUS", new Vector2(-_panelWidth * 0.36f, -_panelHeight * 0.34f), new Vector2(_panelWidth * 0.20f, _panelHeight * 0.075f), () => ChangePage(-1));
-            _nextPageButton = CreateButton(root, "BSR Next Page", "NEXT  ›", new Vector2(-_panelWidth * 0.145f, -_panelHeight * 0.34f), new Vector2(_panelWidth * 0.20f, _panelHeight * 0.075f), () => ChangePage(1));
+            _previousPageButton = CreateButton(root, "BSR Previous Page", "â€¹  PREVIOUS", new Vector2(-_panelWidth * 0.36f, -_panelHeight * 0.34f), new Vector2(_panelWidth * 0.20f, _panelHeight * 0.075f), () => ChangePage(-1));
+            _nextPageButton = CreateButton(root, "BSR Next Page", "NEXT  â€º", new Vector2(-_panelWidth * 0.145f, -_panelHeight * 0.34f), new Vector2(_panelWidth * 0.20f, _panelHeight * 0.075f), () => ChangePage(1));
             CreateQueueScrollView(root);
             _yesButton = CreateButton(root, "BSR Approve", "YES  /  DOWNLOAD", new Vector2(_panelWidth * 0.246f, -_panelHeight * 0.125f), new Vector2(_panelWidth * 0.338f, _panelHeight * 0.075f), () => { _ = ApproveSelected(); });
             _noButton = CreateButton(root, "BSR Reject", "NO  /  REMOVE", new Vector2(_panelWidth * 0.246f, -_panelHeight * 0.225f), new Vector2(_panelWidth * 0.338f, _panelHeight * 0.075f), () => { _ = RejectSelected(); });
@@ -552,7 +499,7 @@ namespace RiftPulse.Pcvr
             // long scrolling list, matching the Quest queue navigation.
             _queueScroll.vertical = true;
             _queueScroll.movementType = ScrollRect.MovementType.Clamped;
-            _queueScroll.scrollSensitivity = 12f;
+            _queueScroll.scrollSensitivity = 20f;
             _queueContent = contentRect;
         }
 
@@ -775,7 +722,6 @@ namespace RiftPulse.Pcvr
             var visible = VisibleRequests;
             if (index < 0 || index >= visible.Count) return;
             _selectedIndex = index;
-            _currentPage = 0;
             RenderQueue();
         }
 
@@ -785,7 +731,6 @@ namespace RiftPulse.Pcvr
             _showingBlocklist = false;
             _clearConfirmation = false;
             _blockConfirmation = false;
-            _currentPage = 0;
             _selectedIndex = -1;
             RenderQueue();
         }
@@ -796,7 +741,6 @@ namespace RiftPulse.Pcvr
             _showingBlocklist = false;
             _clearConfirmation = false;
             _blockConfirmation = false;
-            _currentPage = 0;
             _selectedIndex = -1;
             RenderQueue();
         }
@@ -807,17 +751,14 @@ namespace RiftPulse.Pcvr
             _showingBlocklist = true;
             _clearConfirmation = false;
             _blockConfirmation = false;
-            _currentPage = 0;
             _selectedIndex = -1;
             RenderQueue();
         }
 
         private void ChangePage(int delta)
         {
-            var visible = VisibleRequests;
-            var maxPage = visible.Count == 0 ? 0 : (visible.Count - 1) / 4;
-            _currentPage = Mathf.Clamp(_currentPage + delta, 0, maxPage);
-            _selectedIndex = visible.Count == 0 ? -1 : _currentPage * 4;
+            // The queue now uses one scrollable list rather than fixed four-row pages.
+            _selectedIndex = -1;
             RenderQueue();
         }
 
@@ -906,10 +847,8 @@ namespace RiftPulse.Pcvr
             _rowButtons.Clear();
 
             var visible = VisibleRequests;
-            const int pageSize = 100;
-            _currentPage = 0;
             var start = 0;
-            var end = Math.Min(visible.Count, pageSize);
+            var end = visible.Count;
 
             if (_header != null) _header.text = _showingHistory ? "RECENT SONGS" : _showingBlocklist ? "BLOCKLIST" : "RiftPulse";
             SetButtonLabel(_queueToggleButton, _queueOpen ? "CLOSE QUEUE" : "OPEN QUEUE");
@@ -940,7 +879,7 @@ namespace RiftPulse.Pcvr
                 SetDetailPaneVisible(false);
                 SetActionButtons(false);
                 if (_blockSelectedButton != null) { _blockSelectedButton.gameObject.SetActive(false); _blockSelectedButton.interactable = false; }
-                if (_status != null && !_actionInProgress) _status.text = visible.Count == 0 ? (_showingBlocklist ? "No blocked songs." : _showingHistory ? "No recent songs." : "Waiting for viewer requests") : "Select a song to review it";
+                if (_status != null && !_actionInProgress) _status.text = !_queueOpen && !_showingHistory && !_showingBlocklist ? "QUEUE CLOSED  /  OPEN QUEUE TO ACCEPT REQUESTS" : visible.Count == 0 ? (_showingBlocklist ? "No blocked songs." : _showingHistory ? "No recent songs." : "QUEUE OPEN  /  Waiting for viewer requests") : "Select a song to review it";
             }
             else if (visible.Count == 0)
             {
@@ -955,28 +894,26 @@ namespace RiftPulse.Pcvr
                 if (_blockSelectedButton != null) { _blockSelectedButton.gameObject.SetActive(false); _blockSelectedButton.interactable = false; }
                 if (_status != null && !_actionInProgress)
                     _status.text = _showingBlocklist ? "No blocked songs." :
-                        _showingHistory ? "No recent songs." : "Queue is clear  •  Waiting for viewer requests";
+                        _showingHistory ? "No recent songs." : !_queueOpen ? "QUEUE CLOSED  /  OPEN QUEUE TO ACCEPT REQUESTS" : "QUEUE OPEN  /  Waiting for viewer requests";
             }
             else
             {
                 SetDetailPaneVisible(true);
-                if (_selectedIndex < start || _selectedIndex >= end)
-                    _selectedIndex = start;
-
                 for (var i = start; i < end; i++)
                 {
                     var item = visible[i];
-                    var song = string.IsNullOrWhiteSpace(item.Song) ? "BeatSaver " + item.Key : item.Song;
+                    var song = string.IsNullOrWhiteSpace(item.Song) ? (string.IsNullOrWhiteSpace(item.Key) ? "Invalid song request" : "BeatSaver " + item.Key) : item.Song;
                     if (song.Length > 34) song = song.Substring(0, 31) + "...";
                     var stateLabel = _showingBlocklist ? "  /  BLOCKED" : _showingHistory
                         ? (item.Status == "downloaded" ? "  /  DOWNLOADED"
                             : item.Status == "played" ? "  /  PLAYED"
-                            : item.Status == "rejected" ? "  /  REMOVED" : "  /  " + item.Status.ToUpperInvariant())
+                            : item.Status == "rejected" ? "  /  " + (string.IsNullOrEmpty(item.ResultCode) ? "REJECTED" : item.ResultCode.Replace("_", " ").ToUpperInvariant())
+                            : item.Status == "failed" ? "  /  " + (string.IsNullOrEmpty(item.ResultCode) ? "FAILED" : item.ResultCode.Replace("_", " ").ToUpperInvariant()) : "  /  " + item.Status.ToUpperInvariant())
                         : (item.Status == "playing" ? "  /  READY" : "");
                     var rowIndex = i;
                     var selected = i == _selectedIndex;
                     var button = CreateButton(_queueContent!, "BSR Song Row " + i,
-                        (selected ? "▶  " : "♫  ") + (i + 1) + "  " + song + stateLabel,
+                        (selected ? "â–¶  " : "â™«  ") + (i + 1) + "  " + song + stateLabel,
                         Vector2.zero, new Vector2(_panelWidth * 0.425f, _panelHeight * 0.095f),
                         () => SelectRequest(rowIndex));
                     var layout = button.GetComponent<LayoutElement>();
@@ -998,13 +935,13 @@ namespace RiftPulse.Pcvr
                 _ = LoadSelectedArtwork(selectedRequest);
                 if (_detail != null)
                 {
-                    _detail.text = (_showingBlocklist ? "♫  BLOCKLIST" : _showingHistory ? "♫  RECENT SONGS" : "♫  SELECTED REQUEST") +
-                        "\n\n<b>" + Escape(selectedRequest.Song, 90) +
+                    _detail.text = (_showingBlocklist ? "â™«  BLOCKLIST" : _showingHistory ? "â™«  RECENT SONGS" : "â™«  SELECTED REQUEST") +
+                        "\n\n<b>" + Escape(string.IsNullOrEmpty(selectedRequest.Song) ? (string.IsNullOrEmpty(selectedRequest.Key) ? "Invalid song request" : "BeatSaver " + selectedRequest.Key) : selectedRequest.Song, 90) +
                         "</b>\n\nREQUESTED BY\n" + Escape(selectedRequest.Requester, 40) +
                         "\n\nPLATFORM  /  " + Escape(selectedRequest.Provider.ToUpperInvariant(), 18) +
                         "\nMAP KEY  /  " + Escape(selectedRequest.Key, 18) +
                         (_showingBlocklist ? "\n\nSTATUS  /  BLOCKED\nWOULD YOU LIKE TO UNBLOCK THIS SONG?"
-                            : _showingHistory ? "\n\nSTATUS  /  " + Escape(selectedRequest.Status.ToUpperInvariant(), 18) : "");
+                            : _showingHistory ? "\n\nSTATUS  /  " + Escape(selectedRequest.Status.ToUpperInvariant(), 18) + (string.IsNullOrEmpty(selectedRequest.ResultCode) ? "" : "\nREASON  /  " + Escape(selectedRequest.ResultCode.Replace("_", " ").ToUpperInvariant(), 40)) : "");
                 }
                 if (_showingBlocklist)
                 {
@@ -1022,7 +959,7 @@ namespace RiftPulse.Pcvr
                 }
                 if (_blockSelectedButton != null) { var showBlock = !_showingHistory && !_showingBlocklist && !_actionInProgress && selectedRequest.Status != "playing"; _blockSelectedButton.gameObject.SetActive(showBlock); _blockSelectedButton.interactable = showBlock; }
                 if (_status != null && !_actionInProgress)
-                    _status.text = "Showing " + (start + 1) + "–" + end + " of " + visible.Count +
+                    _status.text = "Showing " + (start + 1) + " to " + end + " of " + visible.Count +
                         (_showingHistory ? " saved songs" : " queued requests");
             }
 
@@ -1086,8 +1023,7 @@ namespace RiftPulse.Pcvr
                 {
                     _requests.Clear();
                     _selectedIndex = -1;
-                    _currentPage = 0;
-                    _clearConfirmation = false;
+                            _clearConfirmation = false;
                     _actionInProgress = false;
                     if (_status != null) _status.text = "All active song requests were cleared.";
                     RenderQueue();
@@ -1252,7 +1188,8 @@ namespace RiftPulse.Pcvr
                             var item = new SongRequest {
                                 Id = ReadString(json, "id"), Key = ReadString(json, "beatsaverKey"),
                                 Song = ReadString(json, "songName"), Requester = ReadString(json, "requesterName"),
-                                Provider = ReadString(json, "provider"), Status = ReadString(json, "status")
+                                Provider = ReadString(json, "provider"), Status = ReadString(json, "status"),
+                                ResultCode = ReadString(json, "resultCode")
                             };
                             if (!string.IsNullOrEmpty(item.Id)) next.Add(item);
                         }
@@ -1277,7 +1214,8 @@ namespace RiftPulse.Pcvr
                                 var item = new SongRequest {
                                     Id = ReadString(json, "id"), Key = ReadString(json, "beatsaverKey"),
                                     Song = ReadString(json, "songName"), Requester = ReadString(json, "requesterName"),
-                                    Provider = ReadString(json, "provider"), Status = ReadString(json, "status")
+                                    Provider = ReadString(json, "provider"), Status = ReadString(json, "status"),
+                                ResultCode = ReadString(json, "resultCode")
                                 };
                                 if (!string.IsNullOrEmpty(item.Id)) history.Add(item);
                             }
@@ -1324,8 +1262,7 @@ namespace RiftPulse.Pcvr
                             _queueOpen = queueOpen;
                             var visible = VisibleRequests;
                             _selectedIndex = string.IsNullOrEmpty(selectedId) ? -1 : visible.FindIndex(item => item.Id == selectedId);
-                            _currentPage = visible.Count == 0 ? 0 : Mathf.Clamp(_selectedIndex / 4, 0, (visible.Count - 1) / 4);
-                            RenderQueue();
+                                            RenderQueue();
                         });
                     }
                 }
@@ -1896,7 +1833,6 @@ namespace RiftPulse.Pcvr
             _yesButton = null;
             _noButton = null;
             _refreshButton = null;
-            _queueTabButton = null;
             _historyTabButton = null;
             _previousPageButton = null;
             _nextPageButton = null;

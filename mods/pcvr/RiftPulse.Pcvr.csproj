@@ -6,13 +6,14 @@
     <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
     <AssemblyName>RiftPulse.Pcvr</AssemblyName>
     <RootNamespace>RiftPulse.Pcvr</RootNamespace>
-    <Version>0.4.7</Version>
+    <Version>0.4.8</Version>
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="Plugin.cs" />
     <Compile Include="RiftPulseFlowCoordinator.cs" />
     <Compile Include="RiftPulseChatColorPicker.cs" />
     <Compile Include="RiftPulseChatPanel.cs" />
+    <Compile Include="RiftPulsePcvrConfig.cs" />
     <Compile Include="RiftPulseSongRequestPanel.cs" />
     <Compile Include="RiftPulseAudioRuntime.cs" />
     <EmbeddedResource Include="manifest.json">

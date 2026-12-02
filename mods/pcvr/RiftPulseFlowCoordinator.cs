@@ -20,7 +20,7 @@ namespace RiftPulse.Pcvr
     {
         private const string ApiBase = "https://app.riftpulse.me/api/v1";
         private const string GameVersion = "1.40.8_7379";
-        private const string ModVersion = "0.4.7";
+        private const string ModVersion = "0.4.8";
         private static readonly HttpClient Http = new HttpClient { Timeout = TimeSpan.FromSeconds(12) };
         private bool _connecting;
 
@@ -67,8 +67,17 @@ namespace RiftPulse.Pcvr
         [UIComponent("moduleHub")]
         private Transform _moduleHub = null!;
 
-        [UIComponent("riftPulseRoot")]
-        private Transform _rootPanel = null!;
+        [UIComponent("moduleCards")]
+        private Transform _moduleCards = null!;
+
+        [UIComponent("chatModuleCard")]
+        private Transform _chatModuleCard = null!;
+
+        [UIComponent("bsrModuleCard")]
+        private Transform _bsrModuleCard = null!;
+
+        [UIComponent("audioModuleCard")]
+        private Transform _audioModuleCard = null!;
 
         [UIComponent("mainTitleText")]
         private TextMeshProUGUI _mainTitleText = null!;
@@ -120,9 +129,42 @@ namespace RiftPulse.Pcvr
                 StatusText = "A RiftPulse menu control could not initialize. Reinstall the PCVR package and check the BSML dependency.";
             }
 
-            SetColumnLayout(_deviceLinkColumn, 27f, 24f, 0.65f);
-            SetColumnLayout(_moduleHub, 86f, 78f, 2.35f);
-            TintDarkPanel(_rootPanel);
+            SetColumnLayout(_deviceLinkColumn, 30f, 27f, 0.8f);
+            SetColumnLayout(_moduleHub, 90f, 84f, 2.2f);
+            if (_moduleCards != null)
+            {
+                var cardsLayout = _moduleCards.GetComponent<LayoutElement>();
+                if (cardsLayout == null) cardsLayout = _moduleCards.gameObject.AddComponent<LayoutElement>();
+                cardsLayout.minWidth = 80f;
+                cardsLayout.preferredWidth = 84f;
+                cardsLayout.flexibleWidth = 1f;
+                cardsLayout.flexibleHeight = 0f;
+            }
+            SetColumnLayout(_chatModuleCard, 27f, 24f, 1f);
+            SetColumnLayout(_bsrModuleCard, 27f, 24f, 1f);
+            SetColumnLayout(_audioModuleCard, 27f, 24f, 1f);
+            TintDarkPanel(_deviceLinkColumn);
+            TintDarkPanel(_moduleHub);
+
+            if (_mainTitleText != null)
+            {
+                var titleLayout = _mainTitleText.GetComponent<LayoutElement>();
+                if (titleLayout == null) titleLayout = _mainTitleText.gameObject.AddComponent<LayoutElement>();
+                titleLayout.minWidth = 45f;
+                titleLayout.preferredWidth = 58f;
+                titleLayout.flexibleWidth = 1f;
+                _mainTitleText.alignment = TextAlignmentOptions.Center;
+            }
+            if (_settingsButton != null)
+            {
+                var settingsLayout = _settingsButton.GetComponent<LayoutElement>();
+                if (settingsLayout == null) settingsLayout = _settingsButton.gameObject.AddComponent<LayoutElement>();
+                settingsLayout.minWidth = 18f;
+                settingsLayout.preferredWidth = 20f;
+                settingsLayout.flexibleWidth = 0f;
+                settingsLayout.minHeight = 6.5f;
+                settingsLayout.preferredHeight = 6.5f;
+            }
             if (_connectButton != null)
             {
                 var connectLayout = _connectButton.GetComponent<LayoutElement>();
@@ -267,32 +309,23 @@ namespace RiftPulse.Pcvr
 
         private void LoadModulePreviewSettings()
         {
-            try
-            {
-                if (!File.Exists(SettingsPath)) return;
-                var values = File.ReadAllLines(SettingsPath);
-                if (values.Length > 0) _chatPreviewEnabled = values[0] == "1";
-                if (values.Length > 1) _bsrPreviewEnabled = values[1] == "1";
-                if (values.Length > 2) _audioPreviewEnabled = values[2] == "1";
-            }
-            catch (IOException) { }
-            catch (UnauthorizedAccessException) { }
+            RiftPulsePcvrConfigStore.EnsureLoaded();
+            var saved = RiftPulsePcvrConfigStore.Data.modules;
+            if (!saved.initialized) return;
+            _chatPreviewEnabled = saved.chat;
+            _bsrPreviewEnabled = saved.bsr;
+            _audioPreviewEnabled = saved.audio;
         }
 
         private void SaveModulePreviewSettings()
         {
             try
             {
-                File.WriteAllLines(SettingsPath, new[] { _chatPreviewEnabled ? "1" : "0", _bsrPreviewEnabled ? "1" : "0", _audioPreviewEnabled ? "1" : "0" });
+                RiftPulsePcvrConfigStore.SaveModules(_chatPreviewEnabled, _bsrPreviewEnabled, _audioPreviewEnabled);
             }
-            catch (IOException)
+            catch (Exception)
             {
-                ModulePreviewStatus = "Could not save module settings in UserData/RiftPulse. Check folder permissions.";
-                RefreshUi();
-            }
-            catch (UnauthorizedAccessException)
-            {
-                ModulePreviewStatus = "Could not save module settings in UserData/RiftPulse. Check folder permissions.";
+                ModulePreviewStatus = "Could not save module settings in UserData/RiftPulse/config.json. Check folder permissions.";
                 RefreshUi();
             }
         }
@@ -716,44 +749,194 @@ namespace RiftPulse.Pcvr
         internal static void Apply(Transform root)
         {
             if (root == null) return;
+            var rootRect = root as RectTransform;
+            if (rootRect == null) return;
+
             var group = root.GetComponent<VerticalLayoutGroup>();
             if (group != null)
             {
-                group.spacing = 2.2f;
+                group.spacing = 2.0f;
                 group.childControlWidth = true;
                 group.childForceExpandWidth = true;
                 group.childControlHeight = true;
                 group.childForceExpandHeight = false;
             }
+
             var rootLayout = root.GetComponent<LayoutElement>();
             if (rootLayout == null) rootLayout = root.gameObject.AddComponent<LayoutElement>();
-            rootLayout.minWidth = 116f;
+            rootLayout.minWidth = 112f;
             rootLayout.preferredWidth = 116f;
             rootLayout.flexibleWidth = 1f;
+            rootLayout.flexibleHeight = 0f;
+
+            var scroll = root.GetComponentInParent<ScrollRect>();
+            if (scroll == null)
+                scroll = CreateScrollViewport(root, rootRect);
+
+            if (scroll != null)
+            {
+                scroll.horizontal = false;
+                scroll.vertical = true;
+                scroll.movementType = ScrollRect.MovementType.Clamped;
+                scroll.inertia = true;
+                scroll.scrollSensitivity = 26f;
+
+                var viewport = scroll.viewport != null ? scroll.viewport : scroll.transform as RectTransform;
+                if (viewport != null)
+                {
+                    scroll.viewport = viewport;
+                    var viewportImage = viewport.GetComponent<Image>();
+                    if (viewportImage == null) viewportImage = viewport.gameObject.AddComponent<Image>();
+                    var viewportMask = viewport.GetComponent<Mask>();
+                    if (viewportMask == null) viewportMask = viewport.gameObject.AddComponent<Mask>();
+                    viewportMask.showMaskGraphic = true;
+                    var rootImage = root.GetComponent<Image>();
+                    if (rootImage != null)
+                    {
+                        viewportImage.sprite = rootImage.sprite;
+                        viewportImage.type = rootImage.type;
+                        viewportImage.color = rootImage.color;
+                        rootImage.enabled = false;
+                    }
+                    if (viewportImage.sprite == null)
+                        viewportImage.color = new Color(0.008f, 0.018f, 0.036f, 0.66f);
+                    viewportImage.raycastTarget = true;
+                }
+
+                var content = scroll.content != null ? scroll.content : rootRect;
+                scroll.content = content;
+                var contentGroup = content.GetComponent<VerticalLayoutGroup>();
+                if (contentGroup == null) contentGroup = content.gameObject.AddComponent<VerticalLayoutGroup>();
+                contentGroup.childControlWidth = true;
+                contentGroup.childForceExpandWidth = true;
+                contentGroup.childControlHeight = true;
+                contentGroup.childForceExpandHeight = false;
+                var contentFitter = content.GetComponent<ContentSizeFitter>();
+                if (contentFitter == null) contentFitter = content.gameObject.AddComponent<ContentSizeFitter>();
+                contentFitter.horizontalFit = ContentSizeFitter.FitMode.Unconstrained;
+                contentFitter.verticalFit = ContentSizeFitter.FitMode.PreferredSize;
+                content.anchorMin = new Vector2(0f, 1f);
+                content.anchorMax = new Vector2(1f, 1f);
+                content.pivot = new Vector2(0.5f, 1f);
+                content.anchoredPosition = Vector2.zero;
+                content.sizeDelta = Vector2.zero;
+            }
+
             foreach (Transform child in root)
             {
                 var name = child.name ?? "";
-                if (name.IndexOf("slider", StringComparison.OrdinalIgnoreCase) < 0 &&
-                    name.IndexOf("string", StringComparison.OrdinalIgnoreCase) < 0) continue;
-                var layout = child.GetComponent<LayoutElement>();
-                if (layout == null) layout = child.gameObject.AddComponent<LayoutElement>();
-                layout.minHeight = 7.5f;
-                layout.preferredHeight = 7.5f;
-                layout.flexibleHeight = 0f;
-                layout.minWidth = 112f;
-                layout.flexibleWidth = 1f;
-                foreach (var label in child.GetComponentsInChildren<TextMeshProUGUI>(true))
+                if (name.IndexOf("slider", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                    name.IndexOf("string", StringComparison.OrdinalIgnoreCase) >= 0)
                 {
-                    label.enableAutoSizing = true;
-                    label.fontSizeMin = 1.8f;
-                    label.fontSizeMax = 2.8f;
+                    var layout = child.GetComponent<LayoutElement>();
+                    if (layout == null) layout = child.gameObject.AddComponent<LayoutElement>();
+                    layout.minHeight = 7.5f;
+                    layout.preferredHeight = 7.5f;
+                    layout.flexibleHeight = 0f;
+                    layout.minWidth = 112f;
+                    layout.flexibleWidth = 1f;
+                    foreach (var label in child.GetComponentsInChildren<TextMeshProUGUI>(true))
+                    {
+                        label.enableAutoSizing = true;
+                        label.fontSizeMin = 1.8f;
+                        label.fontSizeMax = 2.8f;
+                    }
                 }
             }
-            var rect = root as RectTransform;
-            if (rect != null) LayoutRebuilder.MarkLayoutForRebuild(rect);
+
+            foreach (var button in root.GetComponentsInChildren<Button>(true))
+            {
+                var buttonLayout = button.GetComponent<LayoutElement>();
+                if (buttonLayout == null) buttonLayout = button.gameObject.AddComponent<LayoutElement>();
+                if (buttonLayout.preferredHeight <= 0f) buttonLayout.preferredHeight = 6.5f;
+                buttonLayout.minHeight = Mathf.Max(buttonLayout.minHeight, 5.5f);
+                buttonLayout.flexibleHeight = 0f;
+                var label = button.GetComponentInChildren<TextMeshProUGUI>(true);
+                if (label == null) continue;
+                label.alignment = TextAlignmentOptions.Center;
+                label.enableAutoSizing = true;
+                label.fontSizeMin = 1.8f;
+                label.fontSizeMax = 3.1f;
+                label.enableWordWrapping = false;
+                label.overflowMode = TextOverflowModes.Ellipsis;
+            }
+
+            LayoutRebuilder.ForceRebuildLayoutImmediate(rootRect);
+            if (scroll != null && scroll.content != null)
+                LayoutRebuilder.ForceRebuildLayoutImmediate(scroll.content);
         }
-    }
-    [ViewDefinition("RiftPulse.Pcvr.chatsettings.bsml")]
+
+        private static ScrollRect CreateScrollViewport(Transform root, RectTransform rootRect)
+        {
+            var parent = root.parent as RectTransform;
+            if (parent == null) return null;
+
+            var viewportObject = new GameObject(
+                "RiftPulse Settings Scroll Viewport",
+                typeof(RectTransform), typeof(Image), typeof(Mask), typeof(ScrollRect));
+            var viewport = viewportObject.GetComponent<RectTransform>();
+            viewport.SetParent(parent, false);
+            viewport.anchorMin = Vector2.zero;
+            viewport.anchorMax = Vector2.one;
+            viewport.offsetMin = Vector2.zero;
+            viewport.offsetMax = Vector2.zero;
+
+            var viewportImage = viewportObject.GetComponent<Image>();
+            var panelImage = root.GetComponent<Image>();
+            if (panelImage != null)
+            {
+                viewportImage.sprite = panelImage.sprite;
+                viewportImage.type = panelImage.type;
+                viewportImage.color = panelImage.color;
+                panelImage.enabled = false;
+            }
+            else viewportImage.color = new Color(0.008f, 0.018f, 0.036f, 0.66f);
+            viewportImage.raycastTarget = true;
+            viewportObject.GetComponent<Mask>().showMaskGraphic = true;
+
+            var contentObject = new GameObject(
+                "RiftPulse Settings Scroll Content",
+                typeof(RectTransform), typeof(VerticalLayoutGroup), typeof(ContentSizeFitter));
+            var content = contentObject.GetComponent<RectTransform>();
+            content.SetParent(viewport, false);
+            content.anchorMin = new Vector2(0f, 1f);
+            content.anchorMax = new Vector2(1f, 1f);
+            content.pivot = new Vector2(0.5f, 1f);
+            content.anchoredPosition = Vector2.zero;
+            content.sizeDelta = Vector2.zero;
+
+            var contentGroup = contentObject.GetComponent<VerticalLayoutGroup>();
+            contentGroup.childControlWidth = true;
+            contentGroup.childForceExpandWidth = true;
+            contentGroup.childControlHeight = true;
+            contentGroup.childForceExpandHeight = false;
+            contentGroup.spacing = 0f;
+            var fitter = contentObject.GetComponent<ContentSizeFitter>();
+            fitter.horizontalFit = ContentSizeFitter.FitMode.Unconstrained;
+            fitter.verticalFit = ContentSizeFitter.FitMode.PreferredSize;
+
+            rootRect.SetParent(content, false);
+            rootRect.anchorMin = new Vector2(0f, 1f);
+            rootRect.anchorMax = new Vector2(1f, 1f);
+            rootRect.pivot = new Vector2(0.5f, 1f);
+            rootRect.anchoredPosition = Vector2.zero;
+            rootRect.sizeDelta = Vector2.zero;
+
+            var viewportLayout = viewportObject.GetComponent<LayoutElement>();
+            if (viewportLayout == null) viewportLayout = viewportObject.AddComponent<LayoutElement>();
+            viewportLayout.minHeight = 72f;
+            viewportLayout.flexibleHeight = 1f;
+
+            var scroll = viewportObject.GetComponent<ScrollRect>();
+            scroll.viewport = viewport;
+            scroll.content = content;
+            scroll.horizontal = false;
+            scroll.vertical = true;
+            scroll.movementType = ScrollRect.MovementType.Clamped;
+            scroll.scrollSensitivity = 26f;
+            return scroll;
+        }
+    }[ViewDefinition("RiftPulse.Pcvr.chatsettings.bsml")]
     public sealed class RiftPulseChatSettingsViewController : BSMLAutomaticViewController
     {
         [UIComponent("chatSettingsRoot")]
@@ -1365,7 +1548,6 @@ namespace RiftPulse.Pcvr
             if (addedToHierarchy) _activeInstance = this;
             if (firstActivation)
             {
-                SetTitle("RiftPulse");
                 showBackButton = true;
             }
 

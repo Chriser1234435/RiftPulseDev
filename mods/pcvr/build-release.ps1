@@ -1,7 +1,7 @@
 param([switch]$SkipBuild)
 $ErrorActionPreference = 'Stop'
 $root = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
-$version = '0.4.7'
+$version = '0.4.8'
 $project = Join-Path $root 'mods\pcvr\RiftPulse.Pcvr.csproj'
 $manifestPath = Join-Path $root 'mods\pcvr\manifest.json'
 $built = Join-Path $root 'mods\pcvr\bin\Release\net472\RiftPulse.Pcvr.dll'
@@ -48,7 +48,7 @@ $bsmlPath = Join-Path $root 'mods\pcvr\pairing.bsml'
 $controllerPath = Join-Path $root 'mods\pcvr\RiftPulseFlowCoordinator.cs'
 $bsmlText = Get-Content $bsmlPath -Raw
 $controllerText = Get-Content $controllerPath -Raw
-foreach ($componentId in @('pairingCodeText', 'statusText', 'accountPlanStatusText', 'premiumRefreshButton', 'connectButton', 'chatToggleButton', 'bsrToggleButton', 'audioOpenButton', 'settingsButton', 'mainTitleText')) {
+foreach ($componentId in @('pairingCodeText', 'statusText', 'accountPlanStatusText', 'premiumRefreshButton', 'connectButton', 'chatToggleButton', 'bsrToggleButton', 'audioOpenButton', 'settingsButton', 'mainTitleText', 'deviceLinkColumn', 'moduleHub', 'moduleCards', 'chatModuleCard', 'bsrModuleCard', 'audioModuleCard')) {
     if ($bsmlText -notmatch ('id="' + [regex]::Escape($componentId) + '"')) {
         throw "BSML component ID missing: $componentId"
     }
@@ -56,12 +56,36 @@ foreach ($componentId in @('pairingCodeText', 'statusText', 'accountPlanStatusTe
         throw "Controller has no UIComponent binding for: $componentId"
     }
 }
+if (([regex]::Matches($bsmlText, 'bg="round-rect-panel"')).Count -ne 2 -or
+    $bsmlText -match 'poweredByPanel|POWERED BY|INFORMATION') {
+    throw 'PCVR main menu must use exactly two curved panels: Device Link and the module hub.'
+}
+if ($controllerText -notmatch 'TintDarkPanel\(_deviceLinkColumn\)' -or
+    $controllerText -notmatch 'TintDarkPanel\(_moduleHub\)') {
+    throw 'PCVR curved Device Link and module panels are not both styled.'
+}
 $mainActions = @('connect-click', 'refresh-premium', 'open-module-settings', 'open-chat-settings', 'open-bsr-settings', 'open-audio-settings')
 foreach ($actionId in $mainActions) {
     if ($bsmlText -notmatch ('on-click="' + [regex]::Escape($actionId) + '"') -or
         $controllerText -notmatch ('UIAction\("' + [regex]::Escape($actionId) + '"\)')) {
         throw "Main-menu action is missing or unbound: $actionId"
     }
+}
+$configPath = Join-Path $root 'mods\pcvr\RiftPulsePcvrConfig.cs'
+$projectText = Get-Content $project -Raw
+if (-not (Test-Path $configPath) -or $projectText -notmatch 'RiftPulsePcvrConfig\.cs') {
+    throw 'PCVR config.json store is missing from the compiled project.'
+}
+if ($controllerText -notmatch 'CreateScrollViewport\(root, rootRect\)' -or
+    $controllerText -notmatch 'typeof\(ScrollRect\)' -or
+    $controllerText -notmatch 'ContentSizeFitter\.FitMode\.PreferredSize') {
+    throw 'PCVR settings pages are missing the scrollable viewport implementation.'
+}
+$queueSourcePath = Join-Path $root 'mods\pcvr\RiftPulseSongRequestPanel.cs'
+$queueSource = Get-Content $queueSourcePath -Raw
+if ($queueSource -match '_selectedIndex = start;' -or
+    $queueSource -notmatch 'QUEUE CLOSED  /  OPEN QUEUE TO ACCEPT REQUESTS') {
+    throw 'BSR queue selection or open/closed status behavior is invalid.'
 }
 $chatSettingsBsmlPath = Join-Path $root 'mods\pcvr\chatsettings.bsml'
 $chatSettingsText = Get-Content $chatSettingsBsmlPath -Raw

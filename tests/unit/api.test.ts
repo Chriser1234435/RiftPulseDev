@@ -127,10 +127,12 @@ class FakeStatement implements D1PreparedStatement {
       return { success: false, results: [] };
     }
     if (q.includes("from song_requests")) {
-      return { success: true, results: this.db.songRequestRows as T[] };
-    }
-    if (q.includes("from song_requests")) {
-      return { success: true, results: this.db.songRequestRows as T[] };
+      const rows = q.includes("status in ('queued', 'playing')")
+        ? this.db.songRequestRows.filter(row => ["queued", "playing"].includes(row.status))
+        : q.includes("status in ('downloaded', 'played', 'rejected', 'failed')")
+          ? this.db.songRequestRows.filter(row => ["downloaded", "played", "rejected", "failed"].includes(row.status))
+          : this.db.songRequestRows;
+      return { success: true, results: rows as T[] };
     }
     if (q.includes("from chat_messages") && q.includes("from provider_events")) {
       assert.match(q, /order by receivedat desc limit 100/);
@@ -195,7 +197,7 @@ test("serves current PCVR and Quest releases plus legacy Quest QMODs as binary d
   const filenames = [
     "RiftPulse.Pcvr-0.4.3.zip",
     "RiftPulse.Pcvr-0.4.5.zip",
-    "RiftPulse.Pcvr-0.4.7.zip",
+    "RiftPulse.Pcvr-0.4.8.zip",
     "RiftPulse-Quest-1.40.8-0.4.4.qmod",
     "RiftPulse-Quest-1.45.3-0.4.6.qmod",
     "RiftPulse.Pcvr.zip",
@@ -780,6 +782,11 @@ test("paired devices can read the active BSR queue only with a valid device cred
     resultCode: null, createdAt: "2026-11-17T15:00:00.000Z",
   });
 
+  bindings.DB.songRequestRows.push({
+    id: "550e8400-e29b-41d4-a716-446655440001", provider: "tiktok", requesterName: "ViewerTwo",
+    beatsaverKey: null, songName: null, status: "rejected",
+    resultCode: "invalid_map_id", createdAt: "2026-11-17T15:01:00.000Z",
+  });
   const response = await call("/api/v1/device/song-requests", {
     headers: { authorization: "Bearer " + credential },
   }, bindings);
@@ -789,6 +796,9 @@ test("paired devices can read the active BSR queue only with a valid device cred
   assert.equal(payload.requests.length, 1);
   assert.equal(payload.requests[0].beatsaverKey, "abc123");
   assert.equal(payload.requests[0].songName, "Example Song");
+  assert.equal(payload.history.length, 1);
+  assert.equal(payload.history[0].resultCode, "invalid_map_id");
+  assert.equal(payload.history[0].beatsaverKey, null);
   assert.equal(payload.settings.command, "!BSR");
   assert.equal(payload.settings.requesterCooldownSeconds, 30);
   assert.equal(payload.settings.queueLimit, 10);
