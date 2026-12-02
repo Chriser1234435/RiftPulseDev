@@ -1,41 +1,50 @@
 <bg>
-  <horizontal child-expand-height="false" spacing="3" pad-left="5" pad-right="5" pad-top="4" pad-bottom="4">
-    <vertical id="pairingRail" bg="round-rect-panel" child-expand-height="false" spacing="2" pad-left="4" pad-right="4" pad-top="3" pad-bottom="3">
-      <text text="DEVICE LINK" font-size="3.2" align="Center"/>
-      <text text="Generate a code, then enter it on app.riftpulse.me" font-size="2.2" align="Center"/>
+  <horizontal child-expand-height="false" child-expand-width="false" spacing="3" pad-left="4" pad-right="4" pad-top="4" pad-bottom="4">
+    <vertical id="pairingRail" bg="round-rect-panel" child-expand-height="false" spacing="2" pad-left="3" pad-right="3" pad-top="3" pad-bottom="3">
+      <text text="INFORMATION" font-size="3.5" align="Center"/>
+      <text text="DEVICE LINK" font-size="4.2" align="Center"/>
+      <text text="Generate a code, then enter it on app.riftpulse.me" font-size="2.1" align="Center"/>
       <button id="connectButton" text="GENERATE PAIRING CODE" on-click="connect-click"/>
-      <text text="PAIRING CODE" font-size="2.4" align="Center"/>
-      <text id="pairingCodeText" text="-----" font-size="6.5" align="Center"/>
-      <text id="statusText" text="Your code will appear above." font-size="2.0" align="Center"/>
-      <text id="accountPlanStatusText" text="ACCOUNT PLAN: CHECKING" font-size="2.3" align="Center"/>
+      <text text="PAIRING CODE" font-size="2.2" align="Center"/>
+      <text id="pairingCodeText" text="-----" font-size="6.0" align="Center"/>
+      <text id="statusText" text="Your code will appear above." font-size="1.9" align="Center"/>
+      <text id="accountPlanStatusText" text="ACCOUNT PLAN: CHECKING" font-size="2.1" align="Center"/>
       <button id="premiumRefreshButton" text="REFRESH" on-click="refresh-premium"/>
     </vertical>
-    <vertical id="moduleHub" bg="round-rect-panel" child-expand-height="false" spacing="2" pad-left="4" pad-right="4" pad-top="3" pad-bottom="3">
+    <vertical id="moduleHub" bg="round-rect-panel" child-expand-height="false" spacing="2" pad-left="3" pad-right="3" pad-top="3" pad-bottom="3">
       <horizontal child-expand-height="false" spacing="2">
-        <text id="mainTitleText" text="RIFTPULSE" font-size="6.0" align="Left"/>
+        <text id="mainTitleText" text="RIFTPULSE" font-size="5.6" align="Left"/>
         <button id="settingsButton" text="SETTINGS" on-click="open-module-settings"/>
       </horizontal>
-      <text text="YOUR STREAM. THREE CONTROL CARDS." font-size="2.2" align="Center"/>
+      <text text="YOUR STREAM. THREE CONTROL CARDS." font-size="2.1" align="Center"/>
       <horizontal child-expand-height="false" spacing="2">
         <vertical id="chatModuleCard" bg="round-rect-panel" child-expand-height="false" spacing="2" pad-left="2" pad-right="2" pad-top="3" pad-bottom="3">
-          <text text="01  /  LIVE CHAT" font-size="3.0" align="Center"/>
-          <text text="Combined Twitch, TikTok, and YouTube messages, events, and viewer count." font-size="2.1" align="Center"/>
-          <text text="CHAT DISPLAY  /  COLORS  /  FILTERS" font-size="1.8" align="Center"/>
+          <text text="01  /  LIVE CHAT" font-size="2.9" align="Center"/>
+          <text text="Combined Twitch, TikTok, and YouTube messages, events, and viewer count." font-size="1.9" align="Center"/>
+          <text text="DISPLAY  /  COLORS  /  FILTERS" font-size="1.7" align="Center"/>
           <button id="chatToggleButton" text="CONFIGURE" on-click="open-chat-settings"/>
         </vertical>
         <vertical id="bsrModuleCard" bg="round-rect-panel" child-expand-height="false" spacing="2" pad-left="2" pad-right="2" pad-top="3" pad-bottom="3">
-          <text text="02  /  SONG REQUESTS" font-size="3.0" align="Center"/>
-          <text text="Custom viewer command, request queue, song details, and downloads." font-size="2.1" align="Center"/>
-          <text text="COMMAND  /  QUEUE  /  DOWNLOADS" font-size="1.8" align="Center"/>
+          <text text="02  /  SONG REQUESTS" font-size="2.9" align="Center"/>
+          <text text="Custom viewer command, request queue, song details, and downloads." font-size="1.9" align="Center"/>
+          <text text="COMMAND  /  QUEUE  /  DOWNLOADS" font-size="1.7" align="Center"/>
           <button id="bsrToggleButton" text="CONFIGURE" on-click="open-bsr-settings"/>
         </vertical>
         <vertical id="audioModuleCard" bg="round-rect-panel" child-expand-height="false" spacing="2" pad-left="2" pad-right="2" pad-top="3" pad-bottom="3">
-          <text text="03  /  AUDIO &amp; EVENTS" font-size="3.0" align="Center"/>
-          <text text="Read live chat aloud and play sounds for stream events." font-size="2.1" align="Center"/>
-          <text text="TEXT-TO-SPEECH  /  SOUND ALERTS" font-size="1.8" align="Center"/>
+          <text text="03  /  AUDIO &amp; EVENTS" font-size="2.9" align="Center"/>
+          <text text="Read live chat aloud and play sounds for stream events." font-size="1.9" align="Center"/>
+          <text text="TEXT-TO-SPEECH  /  SOUND ALERTS" font-size="1.7" align="Center"/>
           <button id="audioOpenButton" text="CONFIGURE" on-click="open-audio-settings"/>
         </vertical>
       </horizontal>
+    </vertical>
+    <vertical id="poweredByPanel" bg="round-rect-panel" child-expand-height="false" spacing="3" pad-left="3" pad-right="3" pad-top="4" pad-bottom="4">
+      <text text="POWERED BY" font-size="3.4" align="Center"/>
+      <text text="RIFTPULSE" font-size="7.2" align="Center"/>
+      <text text="STREAM CONTROL FOR BEAT SABER" font-size="2.2" align="Center"/>
+      <text text="LIVE CHAT" font-size="2.5" align="Center"/>
+      <text text="SONG REQUESTS" font-size="2.5" align="Center"/>
+      <text text="AUDIO &amp; EVENTS" font-size="2.5" align="Center"/>
     </vertical>
   </horizontal>
 </bg>

@@ -20,7 +20,7 @@ namespace RiftPulse.Pcvr
     {
         private const string ApiBase = "https://app.riftpulse.me/api/v1";
         private const string GameVersion = "1.40.8_7379";
-        private const string ModVersion = "0.4.5";
+        private const string ModVersion = "0.4.6";
         private static readonly HttpClient Http = new HttpClient { Timeout = TimeSpan.FromSeconds(12) };
         private bool _connecting;
 
@@ -60,6 +60,15 @@ namespace RiftPulse.Pcvr
 
         [UIComponent("settingsButton")]
         private Button _settingsButton = null!;
+
+        [UIComponent("pairingRail")]
+        private Transform _pairingRail = null!;
+
+        [UIComponent("moduleHub")]
+        private Transform _moduleHub = null!;
+
+        [UIComponent("poweredByPanel")]
+        private Transform _poweredByPanel = null!;
 
         [UIComponent("mainTitleText")]
         private TextMeshProUGUI _mainTitleText = null!;
@@ -111,6 +120,12 @@ namespace RiftPulse.Pcvr
                 StatusText = "A RiftPulse menu control could not initialize. Reinstall the PCVR package and check the BSML dependency.";
             }
 
+            SetColumnLayout(_pairingRail, 27f, 24f, 0.7f);
+            SetColumnLayout(_moduleHub, 66f, 58f, 2.2f);
+            SetColumnLayout(_poweredByPanel, 27f, 24f, 0.7f);
+            TintDarkPanel(_pairingRail);
+            TintDarkPanel(_moduleHub);
+            TintDarkPanel(_poweredByPanel);
             if (_connectButton != null)
             {
                 TintDarkPanel(_connectButton.transform.parent);
@@ -131,6 +146,17 @@ namespace RiftPulse.Pcvr
 
             RefreshUi();
             _ = ResumeDevicePairing();
+        }
+
+        private static void SetColumnLayout(Transform column, float preferredWidth, float minimumWidth, float flexibleWidth)
+        {
+            if (column == null) return;
+            var layout = column.GetComponent<LayoutElement>();
+            if (layout == null) layout = column.gameObject.AddComponent<LayoutElement>();
+            layout.minWidth = minimumWidth;
+            layout.preferredWidth = preferredWidth;
+            layout.flexibleWidth = flexibleWidth;
+            layout.flexibleHeight = 1f;
         }
 
         private static void TintDarkPanel(Transform panel)
@@ -230,8 +256,8 @@ namespace RiftPulse.Pcvr
         }
 
         private bool _hasPairedThisSession;
-        private bool _chatPreviewEnabled;
-        private bool _bsrPreviewEnabled;
+        private bool _chatPreviewEnabled = true;
+        private bool _bsrPreviewEnabled = true;
 
         public RiftPulsePairingViewController()
         {
@@ -255,9 +281,9 @@ namespace RiftPulse.Pcvr
             {
                 if (!File.Exists(SettingsPath)) return;
                 var values = File.ReadAllLines(SettingsPath);
-                _chatPreviewEnabled = values.Length > 0 && values[0] == "1";
-                _bsrPreviewEnabled = values.Length > 1 && values[1] == "1";
-                _audioPreviewEnabled = values.Length <= 2 || values[2] == "1";
+                if (values.Length > 0) _chatPreviewEnabled = values[0] == "1";
+                if (values.Length > 1) _bsrPreviewEnabled = values[1] == "1";
+                if (values.Length > 2) _audioPreviewEnabled = values[2] == "1";
             }
             catch (IOException) { }
             catch (UnauthorizedAccessException) { }
@@ -701,14 +727,29 @@ namespace RiftPulse.Pcvr
         [UIComponent("chatProfileLabel")]
         private TextMeshProUGUI _chatProfileLabel = null!;
 
+        [UIComponent("nameColorModeButton")]
+        private Button _nameColorModeButton = null!;
+        private TextMeshProUGUI? _nameColorModeButtonText;
+
         [UIAction("#post-parse")]
-        public void OnPostParse() => RefreshProfileLabel();
+        public void OnPostParse()
+        {
+            RefreshProfileLabel();
+            _nameColorModeButtonText = _nameColorModeButton != null ? _nameColorModeButton.GetComponentInChildren<TextMeshProUGUI>() : null;
+            RefreshNameColorModeLabel();
+        }
 
         private void RefreshProfileLabel()
         {
             if (_chatProfileLabel != null)
                 _chatProfileLabel.text = RiftPulseChatPanelPreferences.EditingGameplayProfile
                     ? "EDITING: IN-GAME PROFILE" : "EDITING: LOBBY PROFILE";
+        }
+
+        private void RefreshNameColorModeLabel()
+        {
+            if (_nameColorModeButtonText != null)
+                _nameColorModeButtonText.text = "NAME COLORS: " + RiftPulseChatPanelPreferences.NameColorModeLabel;
         }
 
         private void SelectProfile(bool gameplay)
@@ -718,6 +759,9 @@ namespace RiftPulse.Pcvr
             NotifyPropertyChanged(nameof(PanelX));
             NotifyPropertyChanged(nameof(PanelY));
             NotifyPropertyChanged(nameof(PanelZ));
+            NotifyPropertyChanged(nameof(PanelRotationX));
+            NotifyPropertyChanged(nameof(PanelRotationY));
+            NotifyPropertyChanged(nameof(PanelRotationZ));
             NotifyPropertyChanged(nameof(PanelWidth));
             NotifyPropertyChanged(nameof(PanelHeight));
         }
@@ -748,6 +792,13 @@ namespace RiftPulse.Pcvr
             get => RiftPulseChatPanelPreferences.Z;
             set => RiftPulseChatPanelPreferences.SetZ(value);
         }
+
+        [UIValue("chat-panel-rotation-x")]
+        public float PanelRotationX { get => RiftPulseChatPanelPreferences.RotationX; set => RiftPulseChatPanelPreferences.SetRotationX(value); }
+        [UIValue("chat-panel-rotation-y")]
+        public float PanelRotationY { get => RiftPulseChatPanelPreferences.RotationY; set => RiftPulseChatPanelPreferences.SetRotationY(value); }
+        [UIValue("chat-panel-rotation-z")]
+        public float PanelRotationZ { get => RiftPulseChatPanelPreferences.RotationZ; set => RiftPulseChatPanelPreferences.SetRotationZ(value); }
 
         [UIValue("panel-width")]
         public float PanelWidth
@@ -807,6 +858,7 @@ namespace RiftPulse.Pcvr
         public void ToggleNameColorMode()
         {
             RiftPulseChatPanelPreferences.ToggleNameColorMode();
+            RefreshNameColorModeLabel();
         }
 
         [UIAction("open-twitch-color-picker")]
@@ -919,6 +971,9 @@ namespace RiftPulse.Pcvr
             NotifyPropertyChanged(nameof(PanelX));
             NotifyPropertyChanged(nameof(PanelY));
             NotifyPropertyChanged(nameof(PanelZ));
+            NotifyPropertyChanged(nameof(PanelRotationX));
+            NotifyPropertyChanged(nameof(PanelRotationY));
+            NotifyPropertyChanged(nameof(PanelRotationZ));
             NotifyPropertyChanged(nameof(PanelWidth));
             NotifyPropertyChanged(nameof(PanelHeight));
             NotifyPropertyChanged(nameof(PanelRotationX));

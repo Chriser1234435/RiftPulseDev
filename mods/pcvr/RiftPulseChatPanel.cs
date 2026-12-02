@@ -83,8 +83,8 @@ namespace RiftPulse.Pcvr
         private static bool _activeGameplayProfile;
         private static bool? _settingsProfileOverride;
         private static float _x = 0f;
-        private static float _y = 1.1f;
-        private static float _z = 2.25f;
+        private static float _y = 2.05f;
+        private static float _z = 2.35f;
         private static float _width = 116f;
         private static float _height = 100f;
         private static float _textSize = 3.5f;
@@ -206,10 +206,25 @@ namespace RiftPulse.Pcvr
                     if (float.TryParse(values[11], NumberStyles.Float, CultureInfo.InvariantCulture, out parsed)) _width = Mathf.Clamp(parsed, 60f, 240f);
                     if (float.TryParse(values[12], NumberStyles.Float, CultureInfo.InvariantCulture, out parsed)) _height = Mathf.Clamp(parsed, 40f, 180f);
                 }
+
+                // Migrate only untouched legacy defaults. Custom positions, sizes, and rotations survive.
+                var legacyDefault =
+                    (Mathf.Abs(_x) < 0.0001f && Mathf.Abs(_y - 1.1f) < 0.0001f && Mathf.Abs(_z - 2.25f) < 0.0001f) ||
+                    (Mathf.Abs(_x) < 0.0001f && Mathf.Abs(_y) < 0.0001f && Mathf.Abs(_z - 2.15f) < 0.0001f) ||
+                    (Mathf.Abs(_x - 0.72f) < 0.0001f && Mathf.Abs(_y + 0.12f) < 0.0001f && Mathf.Abs(_z - 2.15f) < 0.0001f);
+                var defaultRotation = Mathf.Abs(_rotationX) < 0.001f &&
+                    Mathf.Abs(_rotationY - 180f) < 0.001f && Mathf.Abs(_rotationZ) < 0.001f &&
+                    !_hasSavedRotationOffset;
+                if (legacyDefault && defaultRotation)
+                {
+                    _x = 0f;
+                    _y = 2.05f;
+                    _z = 2.35f;
+                    SavePlacementProfile();
+                }
             }
             catch { }
         }
-
         private static bool SwitchPlacementProfile(bool gameplay)
         {
             if (!_profileInitialized)
@@ -222,7 +237,7 @@ namespace RiftPulse.Pcvr
             if (gameplay == _activeGameplayProfile) return false;
             SavePlacementProfile();
             _activeGameplayProfile = gameplay;
-            _x = 0f; _y = 1.1f; _z = 2.25f;
+            _x = 0f; _y = 2.05f; _z = 2.35f;
             _width = 116f; _height = 100f;
             _savedRotationOffset = Quaternion.identity; _hasSavedRotationOffset = false;
             _rotationX = 0f; _rotationY = 180f; _rotationZ = 0f;
@@ -360,8 +375,8 @@ namespace RiftPulse.Pcvr
                          Mathf.Abs(_z - 2.15f) < 0.0001f))
                     {
                         _x = 0f;
-                        _y = 1.1f;
-                        _z = 2.25f;
+                        _y = 2.05f;
+                        _z = 2.35f;
                         _rotationX = 0f;
                         _rotationY = 180f;
                         _rotationZ = 0f;
@@ -432,8 +447,8 @@ namespace RiftPulse.Pcvr
         {
             Load();
             _x = 0f;
-            _y = 1.1f;
-            _z = 2.25f;
+            _y = 2.05f;
+            _z = 2.35f;
             _rotationX = 0f;
             _rotationY = 180f;
             _rotationZ = 0f;

@@ -86,6 +86,7 @@ namespace RiftPulse.Pcvr
                 menuButtons.RegisterButton(button);
                 _menuButton = button;
                 RiftPulseChatPanel.Initialize();
+                RiftPulseSongRequestPanel.Initialize();
                 _logger?.Info("RiftPulse menu button registered in the Beat Saber main-menu mods panel.");
             }
             catch (Exception exception)

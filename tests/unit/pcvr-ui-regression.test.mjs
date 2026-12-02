@@ -1,0 +1,97 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+import { dirname, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+
+const root = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
+const read = (path) => readFile(resolve(root, path), "utf8");
+
+const [pairing, chatBsml, bsrBsml, audioBsml, flow, chat, song, plugin] =
+  await Promise.all([
+    read("mods/pcvr/pairing.bsml"),
+    read("mods/pcvr/chatsettings.bsml"),
+    read("mods/pcvr/bsrsettings.bsml"),
+    read("mods/pcvr/audioSettings.bsml"),
+    read("mods/pcvr/RiftPulseFlowCoordinator.cs"),
+    read("mods/pcvr/RiftPulseChatPanel.cs"),
+    read("mods/pcvr/RiftPulseSongRequestPanel.cs"),
+    read("mods/pcvr/Plugin.cs"),
+  ]);
+
+test("PCVR main menu follows the three-column information, modules, powered-by layout", () => {
+  for (const id of ["pairingRail", "moduleHub", "poweredByPanel"]) {
+    assert.match(pairing, new RegExp('id="' + id + '"'));
+  }
+  assert.match(flow, /SetColumnLayout\(_pairingRail/);
+  assert.match(flow, /SetColumnLayout\(_moduleHub/);
+  assert.match(flow, /SetColumnLayout\(_poweredByPanel/);
+});
+
+test("chat settings expose working spatial and rotation controls in a scrollable dark column", () => {
+  assert.match(chatBsml, /<scrollable-settings-container/);
+  assert.match(chatBsml, /bg="round-rect-panel"/);
+  for (const key of ["panel-x", "panel-y", "panel-z", "chat-panel-rotation-x", "chat-panel-rotation-y", "chat-panel-rotation-z", "panel-width", "panel-height"]) {
+    assert.match(chatBsml, new RegExp('value="' + key + '"'));
+  }
+  for (const key of ["chat-panel-rotation-x", "chat-panel-rotation-y", "chat-panel-rotation-z"]) {
+    assert.match(flow, new RegExp('UIValue\\("' + key + '"\\)'));
+  }
+  assert.doesNotMatch(chatBsml, /CHAT PANEL ROTATION/);
+});
+
+test("BSR settings combine position, rotation, command, and queue protection", () => {
+  assert.match(bsrBsml, /<scrollable-settings-container/);
+  for (const key of ["bsr-panel-x", "bsr-panel-y", "bsr-panel-z", "bsr-panel-rotation-x", "bsr-panel-rotation-y", "bsr-panel-rotation-z", "bsr-panel-width", "bsr-panel-height", "bsr-command", "bsr-cooldown", "bsr-queue-limit"]) {
+    assert.match(bsrBsml, new RegExp('value="' + key + '"'));
+  }
+  assert.match(bsrBsml, /VIEWER COMMAND &amp; QUEUE PROTECTION/);
+});
+
+test("audio settings avoid the unsupported slider-inside-horizontal nesting", () => {
+  assert.match(audioBsml, /<scrollable-settings-container/);
+  assert.doesNotMatch(audioBsml, /<horizontal[^>]*>[\s\S]*?<slider-setting/);
+  for (const action of ["test-follow", "test-subscription", "test-gift", "test-bits", "test-super-chat", "test-super-sticker", "test-raid", "test-like", "test-share", "test-member-join", "test-donation"]) {
+    assert.match(audioBsml, new RegExp('on-click="' + action + '"'));
+  }
+});
+
+test("every PCVR BSML click action and bound value is registered", () => {
+  const views = [pairing, chatBsml, bsrBsml, audioBsml];
+  const actions = new Set([...flow.matchAll(/\[UIAction\("([^"]+)"\)\]/g)].map((match) => match[1]));
+  const values = new Set([...flow.matchAll(/\[UIValue\("([^"]+)"\)\]/g)].map((match) => match[1]));
+  for (const view of views) {
+    for (const match of view.matchAll(/on-click="([^"]+)"/g)) {
+      assert.ok(actions.has(match[1]), "Missing UIAction: " + match[1]);
+    }
+    for (const match of view.matchAll(/value="([^"]+)"/g)) {
+      if (match[1].includes("-") && !match[1].startsWith("http")) {
+        assert.ok(values.has(match[1]), "Missing UIValue: " + match[1]);
+      }
+    }
+  }
+});
+test("fresh PCVR installs start chat and BSR at their new default positions", () => {
+  assert.match(plugin, /RiftPulseChatPanel\.Initialize\(\);\s*RiftPulseSongRequestPanel\.Initialize\(\);/);
+  assert.match(chat, /private static float _y = 2\.05f;/);
+  assert.match(chat, /private static float _z = 2\.35f;/);
+  assert.match(song, /new Vector3\(2\.1f, 1\.55f, 2\.4f\)/);
+  assert.match(chat, /private bool _chatEnabled = true;/);
+  assert.match(song, /private bool _moduleEnabled = true;/);
+  assert.match(chat, /Mathf\.Abs\(_y - 1\.1f\)[\s\S]*SavePlacementProfile\(\)/);
+  assert.match(song, /Mathf\.Abs\(_panelOffset\.y - 1\.1f\)[\s\S]*SavePanelPose\(\)/);
+});
+
+test("SongCore map state and hash lookup use static API members", () => {
+  assert.match(song, /GetProperty\("AreSongsLoaded", flags\)\?\.GetValue\(null, null\)/);
+  assert.match(song, /GetProperty\("AreSongsLoading", flags\)\?\.GetValue\(null, null\)/);
+  assert.match(song, /GetMethod\("GetLevelByHash", flags, null, new\[\] \{ typeof\(string\) \}, null\)/);
+  assert.doesNotMatch(song, /GetProperty\("AreSongsLoaded", instanceFlags\)/);
+});
+
+test("BSR queue includes BACK navigation, corrected tab colors, and cover-art CDN fallback", () => {
+  assert.match(song, /"BACK".*ShowQueueTab/);
+  assert.match(song, /_backButton\.gameObject\.SetActive\(_showingHistory \|\| _showingBlocklist\)/);
+  assert.match(song, /https:\/\/cdn\.beatsaver\.com\//);
+  assert.match(song, /RiftPulse BSR Detail Card/);
+});
