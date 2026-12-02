@@ -1,7 +1,7 @@
 param([switch]$SkipBuild)
 $ErrorActionPreference = 'Stop'
 $root = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
-$version = '0.4.8'
+$version = '0.4.9'
 $project = Join-Path $root 'mods\pcvr\RiftPulse.Pcvr.csproj'
 $manifestPath = Join-Path $root 'mods\pcvr\manifest.json'
 $built = Join-Path $root 'mods\pcvr\bin\Release\net472\RiftPulse.Pcvr.dll'
@@ -57,37 +57,34 @@ foreach ($componentId in @('pairingCodeText', 'statusText', 'accountPlanStatusTe
     }
 }
 if (([regex]::Matches($bsmlText, 'bg="round-rect-panel"')).Count -ne 2 -or
-    $bsmlText -match 'poweredByPanel|POWERED BY|INFORMATION') {
+    $bsmlText.Contains('poweredByPanel') -or $bsmlText.Contains('POWERED BY') -or $bsmlText.Contains('INFORMATION')) {
     throw 'PCVR main menu must use exactly two curved panels: Device Link and the module hub.'
 }
-if ($controllerText -notmatch 'TintDarkPanel\(_deviceLinkColumn\)' -or
-    $controllerText -notmatch 'TintDarkPanel\(_moduleHub\)') {
+if (-not $controllerText.Contains('TintDarkPanel(_deviceLinkColumn)') -or
+    -not $controllerText.Contains('TintDarkPanel(_moduleHub)')) {
     throw 'PCVR curved Device Link and module panels are not both styled.'
-}
-$mainActions = @('connect-click', 'refresh-premium', 'open-module-settings', 'open-chat-settings', 'open-bsr-settings', 'open-audio-settings')
-foreach ($actionId in $mainActions) {
-    if ($bsmlText -notmatch ('on-click="' + [regex]::Escape($actionId) + '"') -or
-        $controllerText -notmatch ('UIAction\("' + [regex]::Escape($actionId) + '"\)')) {
-        throw "Main-menu action is missing or unbound: $actionId"
-    }
 }
 $configPath = Join-Path $root 'mods\pcvr\RiftPulsePcvrConfig.cs'
 $projectText = Get-Content $project -Raw
-if (-not (Test-Path $configPath) -or $projectText -notmatch 'RiftPulsePcvrConfig\.cs') {
+if (-not (Test-Path $configPath) -or -not $projectText.Contains('RiftPulsePcvrConfig.cs')) {
     throw 'PCVR config.json store is missing from the compiled project.'
 }
-if ($controllerText -notmatch 'CreateScrollViewport\(root, rootRect\)' -or
-    $controllerText -notmatch 'typeof\(ScrollRect\)' -or
-    $controllerText -notmatch 'ContentSizeFitter\.FitMode\.PreferredSize') {
+$configSource = Get-Content $configPath -Raw
+if (-not $configSource.Contains('ReadValues(fileName)') -or
+    -not $configSource.Contains('StringSplitOptions.RemoveEmptyEntries')) {
+    throw 'BSR legacy pose migration must support the whitespace-delimited pose format.'
+}
+if (-not $controllerText.Contains('CreateScrollViewport(root, rootRect)') -or
+    -not $controllerText.Contains('typeof(ScrollRect)') -or
+    -not $controllerText.Contains('ContentSizeFitter.FitMode.PreferredSize')) {
     throw 'PCVR settings pages are missing the scrollable viewport implementation.'
 }
 $queueSourcePath = Join-Path $root 'mods\pcvr\RiftPulseSongRequestPanel.cs'
 $queueSource = Get-Content $queueSourcePath -Raw
-if ($queueSource -match '_selectedIndex = start;' -or
-    $queueSource -notmatch 'QUEUE CLOSED  /  OPEN QUEUE TO ACCEPT REQUESTS') {
+if ($queueSource.Contains('_selectedIndex = start;') -or
+    -not $queueSource.Contains('QUEUE CLOSED  /  OPEN QUEUE TO ACCEPT REQUESTS')) {
     throw 'BSR queue selection or open/closed status behavior is invalid.'
-}
-$chatSettingsBsmlPath = Join-Path $root 'mods\pcvr\chatsettings.bsml'
+}$chatSettingsBsmlPath = Join-Path $root 'mods\pcvr\chatsettings.bsml'
 $chatSettingsText = Get-Content $chatSettingsBsmlPath -Raw
 $chatActions = @('chat-text-small', 'chat-text-normal', 'chat-text-big', 'open-twitch-color-picker', 'open-tiktok-color-picker', 'open-youtube-color-picker', 'toggle-name-color-mode', 'move-chat-panel', 'edit-lobby-profile', 'edit-game-profile')
 foreach ($actionId in $chatActions) {

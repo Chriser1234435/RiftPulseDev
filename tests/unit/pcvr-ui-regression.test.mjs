@@ -120,6 +120,9 @@ test("fresh PCVR installs start chat and BSR at their new default positions", ()
   assert.match(chat, /private bool _chatEnabled = true;/);
   assert.match(song, /private bool _moduleEnabled = true;/);
   assert.match(config, /legacyDefault/);
+  assert.match(config, /ReadValues\(fileName\)/);
+  assert.match(config, /text\.Split\(new\[\]/);
+  assert.ok(config.includes("if (!gameplay)"));
   assert.match(config, /new Vector3\(0f, 2\.05f, 2\.35f\)/);
   assert.match(config, /new Vector3\(0\.25f, 3\.15f, 3\.5f\)/);
 });

@@ -197,7 +197,7 @@ test("serves current PCVR and Quest releases plus legacy Quest QMODs as binary d
   const filenames = [
     "RiftPulse.Pcvr-0.4.3.zip",
     "RiftPulse.Pcvr-0.4.5.zip",
-    "RiftPulse.Pcvr-0.4.8.zip",
+    "RiftPulse.Pcvr-0.4.9.zip",
     "RiftPulse-Quest-1.40.8-0.4.4.qmod",
     "RiftPulse-Quest-1.45.3-0.4.6.qmod",
     "RiftPulse.Pcvr.zip",

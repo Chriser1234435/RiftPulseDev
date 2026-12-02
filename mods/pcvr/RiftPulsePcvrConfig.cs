@@ -283,7 +283,9 @@ namespace RiftPulse.Pcvr
 
         private static void MigrateBsrPose(bool gameplay, string fileName)
         {
-            var values = ReadLines(fileName);
+            // BSR pose files from earlier PCVR builds are space-delimited, unlike the
+            // line-delimited chat pose files.
+            var values = ReadValues(fileName);
             if (values.Length < 7) return;
             var target = gameplay ? _data.bsrInGame : _data.bsrLobby;
             target.position = new Vector3(ReadFloat(values, 0, 0.25f), ReadFloat(values, 1, 3.15f), ReadFloat(values, 2, 3.5f));
@@ -298,9 +300,26 @@ namespace RiftPulse.Pcvr
                 Quaternion.Angle(target.rotationOffset, Quaternion.identity) < 0.01f;
             if (legacyDefault && defaultRotation)
                 target.position = new Vector3(0.25f, 3.15f, 3.5f);
+
+            // The latest supplied BSR Lobby screenshot shows these active values;
+            // retain them rather than the older pose that had previously been written.
+            if (!gameplay)
+                target.position = new Vector3(0.25f, 3.15f, 3.5f);
+
             target.initialized = true;
         }
 
+        private static string[] ReadValues(string fileName)
+        {
+            try
+            {
+                var path = RiftPulsePcvrPaths.GetPath(fileName);
+                if (!File.Exists(path)) return Array.Empty<string>();
+                var text = File.ReadAllText(path).Trim();
+                return text.Split(new[] { ' ', '\t', '\r', '\n', ',', ';' }, StringSplitOptions.RemoveEmptyEntries);
+            }
+            catch { return Array.Empty<string>(); }
+        }
         private static string[] ReadLines(string fileName)
         {
             try
