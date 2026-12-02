@@ -218,7 +218,7 @@ namespace RiftPulse.Pcvr
             }
             catch { _config = null; }
             _configRequestInFlight = false;
-            _nextConfigRefreshAt = Time.realtimeSinceStartup + 60f;
+            _nextConfigRefreshAt = Time.realtimeSinceStartup + 5f;
 
             var plan = _config?.tier == "premium" ? "ACCOUNT PLAN: RIFTPULSE PREMIUM"
                 : _config?.hasTtsPass == true ? "ACCOUNT PLAN: 24H TTS PASS"

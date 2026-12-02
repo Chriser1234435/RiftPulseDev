@@ -20,7 +20,7 @@ namespace RiftPulse.Pcvr
     {
         private const string ApiBase = "https://app.riftpulse.me/api/v1";
         private const string GameVersion = "1.40.8_7379";
-        private const string ModVersion = "0.4.9";
+        private const string ModVersion = "0.4.10";
         private static readonly HttpClient Http = new HttpClient { Timeout = TimeSpan.FromSeconds(12) };
         private bool _connecting;
 
@@ -288,6 +288,8 @@ namespace RiftPulse.Pcvr
         }
 
         private bool _hasPairedThisSession;
+        private bool _moduleSettingsPollInFlight;
+        private float _nextModuleSettingsPollAt;
         private bool _chatPreviewEnabled = true;
         private bool _bsrPreviewEnabled = true;
 
@@ -349,6 +351,13 @@ namespace RiftPulse.Pcvr
         internal bool IsChatEnabled => _chatPreviewEnabled;
         internal bool IsBsrEnabled => _bsrPreviewEnabled;
         internal bool IsAudioModuleEnabled => _audioPreviewEnabled;
+
+        internal void PollAccountSettingsIfDue()
+        {
+            if (!_hasPairedThisSession || _moduleSettingsPollInFlight || Time.realtimeSinceStartup < _nextModuleSettingsPollAt) return;
+            _nextModuleSettingsPollAt = Time.realtimeSinceStartup + 3f;
+            _ = LoadAccountModuleSettings(quiet: true);
+        }
 
         [UIAction("toggle-bsr")]
         public async void ToggleBsrPreview()
@@ -416,6 +425,7 @@ namespace RiftPulse.Pcvr
                     }
                 }
                 SaveModulePreviewSettings();
+                if (moduleKey == "tts-sound-alerts") RiftPulseAudioRuntime.RefreshNow();
                 ChatToggleLabel = _chatPreviewEnabled ? "CHAT MODULE: ON (ACCOUNT SYNCED)" : "CHAT MODULE: OFF (ACCOUNT SYNCED)";
                 BsrToggleLabel = _bsrPreviewEnabled ? "SONG REQUEST" : "SONG REQUEST DISABLED";
                 AudioToggleLabel = _audioPreviewEnabled ? "TTS / SOUND ALERTS: ON" : "TTS / SOUND ALERTS: OFF";
@@ -429,8 +439,10 @@ namespace RiftPulse.Pcvr
             }
         }
 
-        private async Task LoadAccountModuleSettings()
+        private async Task LoadAccountModuleSettings(bool quiet = false)
         {
+            if (_moduleSettingsPollInFlight) return;
+            _moduleSettingsPollInFlight = true;
             try
             {
                 var credential = LoadOrCreateDeviceCredential();
@@ -441,39 +453,101 @@ namespace RiftPulse.Pcvr
                     {
                         if (!response.IsSuccessStatusCode)
                         {
-                            _hasPairedThisSession = false;
-                            ModulePreviewStatus = (int)response.StatusCode == 401
-                                ? "This PCVR device's pairing record is missing or expired. Choose GENERATE PAIRING CODE and link this installation again to restore its chat feed."
-                                : "Pair this installation before syncing module settings.";
-                            RefreshUi();
+                            var unauthorized = (int)response.StatusCode == 401;
+                            if (unauthorized) _hasPairedThisSession = false;
+                            if (!quiet || unauthorized)
+                            {
+                                ModulePreviewStatus = unauthorized
+                                    ? "This PCVR device's pairing record is missing or expired. Generate a new pairing code and link this installation again."
+                                    : "Module settings sync delayed (HTTP " + (int)response.StatusCode + "). Retrying automatically.";
+                                RefreshUi();
+                            }
+                            _nextModuleSettingsPollAt = Time.realtimeSinceStartup + 3f;
                             return;
                         }
+
                         _hasPairedThisSession = true;
                         PairingCode = "LINKED";
                         var payload = await response.Content.ReadAsStringAsync();
                         var chatMatch = Regex.Match(payload, "\\\"chat\\\"\\s*:\\s*\\{[^}]*\\\"enabled\\\"\\s*:\\s*(true|false)", RegexOptions.Singleline);
                         var bsrMatch = Regex.Match(payload, "\\\"bsr-song-request\\\"\\s*:\\s*\\{[^}]*\\\"enabled\\\"\\s*:\\s*(true|false)", RegexOptions.Singleline);
                         var audioMatch = Regex.Match(payload, "\\\"tts-sound-alerts\\\"\\s*:\\s*\\{[^}]*\\\"enabled\\\"\\s*:\\s*(true|false)", RegexOptions.Singleline);
-                        if (chatMatch.Success) _chatPreviewEnabled = chatMatch.Groups[1].Value == "true";
-                        if (bsrMatch.Success) _bsrPreviewEnabled = bsrMatch.Groups[1].Value == "true";
-                        if (audioMatch.Success) _audioPreviewEnabled = audioMatch.Groups[1].Value == "true";
+
+                        var moduleFlagsChanged = false;
+                        var audioModuleChanged = false;
+                        var anySettingChanged = false;
+                        if (chatMatch.Success)
+                        {
+                            var value = chatMatch.Groups[1].Value == "true";
+                            moduleFlagsChanged |= _chatPreviewEnabled != value;
+                            anySettingChanged |= _chatPreviewEnabled != value;
+                            _chatPreviewEnabled = value;
+                        }
+                        if (bsrMatch.Success)
+                        {
+                            var value = bsrMatch.Groups[1].Value == "true";
+                            moduleFlagsChanged |= _bsrPreviewEnabled != value;
+                            anySettingChanged |= _bsrPreviewEnabled != value;
+                            _bsrPreviewEnabled = value;
+                        }
+                        if (audioMatch.Success)
+                        {
+                            var value = audioMatch.Groups[1].Value == "true";
+                            audioModuleChanged = _audioPreviewEnabled != value;
+                            moduleFlagsChanged |= audioModuleChanged;
+                            anySettingChanged |= audioModuleChanged;
+                            _audioPreviewEnabled = value;
+                        }
+
                         var commandMatch = Regex.Match(payload, "\"bsr-song-request\"\\s*:\\s*\\{.*?\"settings\"\\s*:\\s*\\{.*?\"command\"\\s*:\\s*\"([^\\\"]+)\"", RegexOptions.Singleline);
                         var cooldownMatch = Regex.Match(payload, "\"requesterCooldownSeconds\"\\s*:\\s*(\\d+)");
                         var limitMatch = Regex.Match(payload, "\"queueLimit\"\\s*:\\s*(\\d+)");
-                        if (commandMatch.Success) BsrCommand = commandMatch.Groups[1].Value;
-                        if (cooldownMatch.Success) BsrRequesterCooldownSeconds = Math.Max(0, Math.Min(30, int.Parse(cooldownMatch.Groups[1].Value)));
-                        if (limitMatch.Success) BsrQueueLimit = Math.Max(1, Math.Min(10, int.Parse(limitMatch.Groups[1].Value)));
-                        SaveModulePreviewSettings();
-                        ChatToggleLabel = _chatPreviewEnabled ? "CHAT MODULE: ON (ACCOUNT SYNCED)" : "CHAT MODULE: OFF (ACCOUNT SYNCED)";
-                        BsrToggleLabel = _bsrPreviewEnabled ? "SONG REQUEST" : "SONG REQUEST DISABLED";
-                        AudioToggleLabel = _audioPreviewEnabled ? "TTS / SOUND ALERTS" : "TTS / SOUND ALERTS DISABLED";
-                        ModulePreviewStatus = "Module settings synced. Song requests are ready when BSR is enabled.";
-                        RefreshUi();
+                        if (commandMatch.Success)
+                        {
+                            var value = commandMatch.Groups[1].Value;
+                            anySettingChanged |= !string.Equals(BsrCommand, value, StringComparison.Ordinal);
+                            BsrCommand = value;
+                        }
+                        if (cooldownMatch.Success)
+                        {
+                            var value = Math.Max(0, Math.Min(30, int.Parse(cooldownMatch.Groups[1].Value)));
+                            anySettingChanged |= Math.Abs(BsrRequesterCooldownSeconds - value) > 0.01f;
+                            BsrRequesterCooldownSeconds = value;
+                        }
+                        if (limitMatch.Success)
+                        {
+                            var value = Math.Max(1, Math.Min(10, int.Parse(limitMatch.Groups[1].Value)));
+                            anySettingChanged |= Math.Abs(BsrQueueLimit - value) > 0.01f;
+                            BsrQueueLimit = value;
+                        }
 
+                        if (moduleFlagsChanged) SaveModulePreviewSettings();
+                        if (audioModuleChanged) RiftPulseAudioRuntime.RefreshNow();
+                        if (!quiet || anySettingChanged)
+                        {
+                            ChatToggleLabel = _chatPreviewEnabled ? "CHAT MODULE: ON (ACCOUNT SYNCED)" : "CHAT MODULE: OFF (ACCOUNT SYNCED)";
+                            BsrToggleLabel = _bsrPreviewEnabled ? "SONG REQUEST" : "SONG REQUEST DISABLED";
+                            AudioToggleLabel = _audioPreviewEnabled ? "TTS / SOUND ALERTS" : "TTS / SOUND ALERTS DISABLED";
+                            ModulePreviewStatus = "Module settings synced. Website changes refresh in the game automatically.";
+                            RefreshUi();
+                        }
+                        _nextModuleSettingsPollAt = Time.realtimeSinceStartup + 3f;
                     }
                 }
             }
-            catch (Exception) { /* Keep local preview values if account sync cannot be reached. */ }
+            catch (Exception exception)
+            {
+                if (!quiet)
+                {
+                    ModulePreviewStatus = "Could not sync module settings: " + CompactStatus(exception.Message, 72);
+                    RefreshUi();
+                }
+                _nextModuleSettingsPollAt = Time.realtimeSinceStartup + 3f;
+            }
+            finally
+            {
+                _moduleSettingsPollInFlight = false;
+            }
         }
 
         [UIAction("connect-click")]
@@ -483,7 +557,7 @@ namespace RiftPulse.Pcvr
             if (_hasPairedThisSession) { await DisconnectDeviceAsync(); return; }
             _connecting = true;
             ModulePreviewStatus = string.Empty;
-            PairingCode = "�����";
+            PairingCode = "ï¿½ï¿½ï¿½ï¿½ï¿½";
             StatusText = "Generating a secure pairing code...";
             RefreshUi();
 

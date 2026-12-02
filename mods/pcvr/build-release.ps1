@@ -1,7 +1,7 @@
 param([switch]$SkipBuild)
 $ErrorActionPreference = 'Stop'
 $root = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
-$version = '0.4.9'
+$version = '0.4.10'
 $project = Join-Path $root 'mods\pcvr\RiftPulse.Pcvr.csproj'
 $manifestPath = Join-Path $root 'mods\pcvr\manifest.json'
 $built = Join-Path $root 'mods\pcvr\bin\Release\net472\RiftPulse.Pcvr.dll'
@@ -84,6 +84,19 @@ $queueSource = Get-Content $queueSourcePath -Raw
 if ($queueSource.Contains('_selectedIndex = start;') -or
     -not $queueSource.Contains('QUEUE CLOSED  /  OPEN QUEUE TO ACCEPT REQUESTS')) {
     throw 'BSR queue selection or open/closed status behavior is invalid.'
+}$pluginSource = Get-Content (Join-Path $root 'mods\pcvr\Plugin.cs') -Raw
+if (-not $pluginSource.Contains('AddComponent<RiftPulseModuleSettingsWatcher>()') -or
+    -not $pluginSource.Contains('ActivePairingView?.PollAccountSettingsIfDue()') -or
+    -not $controllerText.Contains('Time.realtimeSinceStartup + 3f')) {
+    throw 'Running-game module settings sync watcher is missing.'
+}
+$audioSource = Get-Content (Join-Path $root 'mods\pcvr\RiftPulseAudioRuntime.cs') -Raw
+if (-not $audioSource.Contains('_nextConfigRefreshAt = Time.realtimeSinceStartup + 5f;') -or
+    -not $controllerText.Contains('RiftPulseAudioRuntime.RefreshNow()')) {
+    throw 'Audio module settings refresh is too slow or is not triggered immediately.'
+}
+if ($queueSource.Contains([char]0xFFFD) -or -not $queueSource.Contains('_panelHeight * 0.17f')) {
+    throw 'BSR detail pane contains corrupted labels or overlapping text geometry.'
 }$chatSettingsBsmlPath = Join-Path $root 'mods\pcvr\chatsettings.bsml'
 $chatSettingsText = Get-Content $chatSettingsBsmlPath -Raw
 $chatActions = @('chat-text-small', 'chat-text-normal', 'chat-text-big', 'open-twitch-color-picker', 'open-tiktok-color-picker', 'open-youtube-color-picker', 'toggle-name-color-mode', 'move-chat-panel', 'edit-lobby-profile', 'edit-game-profile')

@@ -36,6 +36,7 @@ namespace RiftPulse.Pcvr
                 _menuWatcherHost = new UnityEngine.GameObject("RiftPulse Menu Button Watcher");
                 UnityEngine.Object.DontDestroyOnLoad(_menuWatcherHost);
                 _menuWatcherHost.AddComponent<RiftPulseMenuButtonWatcher>().Initialize(this);
+                _menuWatcherHost.AddComponent<RiftPulseModuleSettingsWatcher>();
             }
             catch (Exception exception)
             {
@@ -198,4 +199,11 @@ namespace RiftPulse.Pcvr
             _plugin.RecoverMenuButtonAfterSoftRestart();
         }
     }
-}
+
+    internal sealed class RiftPulseModuleSettingsWatcher : UnityEngine.MonoBehaviour
+    {
+        private void Update()
+        {
+            RiftPulseFlowCoordinator.ActivePairingView?.PollAccountSettingsIfDue();
+        }
+    }}

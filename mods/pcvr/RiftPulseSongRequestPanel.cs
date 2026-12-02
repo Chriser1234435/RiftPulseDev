@@ -382,8 +382,8 @@ namespace RiftPulse.Pcvr
             detailCardRect.SetParent(root, false);
             detailCardRect.anchorMin = detailCardRect.anchorMax = new Vector2(0.5f, 0.5f);
             detailCardRect.pivot = new Vector2(0.5f, 0.5f);
-            detailCardRect.anchoredPosition = new Vector2(_panelWidth * 0.246f, _panelHeight * 0.16f);
-            detailCardRect.sizeDelta = new Vector2(_panelWidth * 0.44f, _panelHeight * 0.44f);
+            detailCardRect.anchoredPosition = new Vector2(_panelWidth * 0.255f, _panelHeight * 0.13f);
+            detailCardRect.sizeDelta = new Vector2(_panelWidth * 0.45f, _panelHeight * 0.46f);
             _detailCardBackground = detailCardObject.GetComponent<Image>();
             _detailCardBackground.sprite = GetButtonBackgroundSprite();
             _detailCardBackground.color = new Color(0.018f, 0.032f, 0.058f, 0.92f);
@@ -405,14 +405,14 @@ namespace RiftPulse.Pcvr
             _detailArtwork.preserveAspect = true;
             _detailArtwork.raycastTarget = false;
             _detailArtwork.enabled = false;
-            _detail = CreateText(root, "â™«  SELECT A REQUEST\n\nChoose a song to review it.", new Vector2(_panelWidth * 0.255f, -_panelHeight * 0.005f), new Vector2(_panelWidth * 0.405f, _panelHeight * 0.24f), 1.9f, TextAlignmentOptions.TopLeft);
+            _detail = CreateText(root, "SELECT A REQUEST\n\nChoose a song to review it.", new Vector2(_panelWidth * 0.255f, _panelHeight * 0.035f), new Vector2(_panelWidth * 0.405f, _panelHeight * 0.17f), 1.9f, TextAlignmentOptions.TopLeft);
 
             _clearQueueButton = CreateButton(root, "BSR Clear Queue", "CLEAR QUEUE", new Vector2(-_panelWidth * 0.36f, _panelHeight * 0.34f), new Vector2(_panelWidth * 0.205f, _panelHeight * 0.075f), RequestClearQueueConfirmation);
             _historyTabButton = CreateButton(root, "BSR Recent Songs", "RECENT SONGS", new Vector2(-_panelWidth * 0.12f, _panelHeight * 0.34f), new Vector2(_panelWidth * 0.205f, _panelHeight * 0.075f), ShowHistoryTab);
             _queueToggleButton = CreateButton(root, "BSR Queue Toggle", "CLOSE QUEUE", new Vector2(_panelWidth * 0.12f, _panelHeight * 0.34f), new Vector2(_panelWidth * 0.205f, _panelHeight * 0.075f), () => { _ = ToggleQueueOpen(); });
             _blocklistButton = CreateButton(root, "BSR Blocklist", "BLOCKLIST", new Vector2(_panelWidth * 0.36f, _panelHeight * 0.34f), new Vector2(_panelWidth * 0.205f, _panelHeight * 0.075f), ShowBlocklistTab);
-            _previousPageButton = CreateButton(root, "BSR Previous Page", "â€¹  PREVIOUS", new Vector2(-_panelWidth * 0.36f, -_panelHeight * 0.34f), new Vector2(_panelWidth * 0.20f, _panelHeight * 0.075f), () => ChangePage(-1));
-            _nextPageButton = CreateButton(root, "BSR Next Page", "NEXT  â€º", new Vector2(-_panelWidth * 0.145f, -_panelHeight * 0.34f), new Vector2(_panelWidth * 0.20f, _panelHeight * 0.075f), () => ChangePage(1));
+            _previousPageButton = CreateButton(root, "BSR Previous Page", "PREVIOUS", new Vector2(-_panelWidth * 0.36f, -_panelHeight * 0.34f), new Vector2(_panelWidth * 0.20f, _panelHeight * 0.075f), () => ChangePage(-1));
+            _nextPageButton = CreateButton(root, "BSR Next Page", "NEXT", new Vector2(-_panelWidth * 0.145f, -_panelHeight * 0.34f), new Vector2(_panelWidth * 0.20f, _panelHeight * 0.075f), () => ChangePage(1));
             CreateQueueScrollView(root);
             _yesButton = CreateButton(root, "BSR Approve", "YES  /  DOWNLOAD", new Vector2(_panelWidth * 0.246f, -_panelHeight * 0.125f), new Vector2(_panelWidth * 0.338f, _panelHeight * 0.075f), () => { _ = ApproveSelected(); });
             _noButton = CreateButton(root, "BSR Reject", "NO  /  REMOVE", new Vector2(_panelWidth * 0.246f, -_panelHeight * 0.225f), new Vector2(_panelWidth * 0.338f, _panelHeight * 0.075f), () => { _ = RejectSelected(); });
@@ -467,6 +467,8 @@ namespace RiftPulse.Pcvr
             viewportRect.anchoredPosition = new Vector2(-_panelWidth * 0.255f, -_panelHeight * 0.005f);
             viewportRect.sizeDelta = new Vector2(_panelWidth * 0.44f, _panelHeight * 0.55f);
             var viewportImage = viewportObject.GetComponent<Image>();
+            viewportImage.sprite = GetButtonBackgroundSprite();
+            viewportImage.type = Image.Type.Simple;
             viewportImage.color = new Color(0.025f, 0.04f, 0.075f, 0.75f);
             viewportImage.raycastTarget = true;
             viewportObject.GetComponent<Mask>().showMaskGraphic = false;
@@ -495,8 +497,8 @@ namespace RiftPulse.Pcvr
             _queueScroll.viewport = viewportRect;
             _queueScroll.content = contentRect;
             _queueScroll.horizontal = false;
-            // PCVR uses fixed-size pages (four rows maximum) rather than a
-            // long scrolling list, matching the Quest queue navigation.
+            // PCVR keeps every active request in one scrollable list so no
+            // request disappears behind a fixed row limit.
             _queueScroll.vertical = true;
             _queueScroll.movementType = ScrollRect.MovementType.Clamped;
             _queueScroll.scrollSensitivity = 20f;
@@ -596,8 +598,8 @@ namespace RiftPulse.Pcvr
             if (_detail != null)
             {
                 var rect = _detail.GetComponent<RectTransform>();
-                rect.anchoredPosition = new Vector2(_panelWidth * 0.255f, -_panelHeight * 0.005f);
-                rect.sizeDelta = new Vector2(_panelWidth * 0.405f, _panelHeight * 0.24f);
+                rect.anchoredPosition = new Vector2(_panelWidth * 0.255f, _panelHeight * 0.035f);
+                rect.sizeDelta = new Vector2(_panelWidth * 0.405f, _panelHeight * 0.17f);
                 _detail.fontSize = 1.9f * TextScale;
             }
             if (_queueViewport != null)
@@ -913,7 +915,7 @@ namespace RiftPulse.Pcvr
                     var rowIndex = i;
                     var selected = i == _selectedIndex;
                     var button = CreateButton(_queueContent!, "BSR Song Row " + i,
-                        (selected ? "â–¶  " : "â™«  ") + (i + 1) + "  " + song + stateLabel,
+                        (selected ? "> " : "  ") + (i + 1) + "  " + song + stateLabel,
                         Vector2.zero, new Vector2(_panelWidth * 0.425f, _panelHeight * 0.095f),
                         () => SelectRequest(rowIndex));
                     var layout = button.GetComponent<LayoutElement>();
@@ -935,7 +937,7 @@ namespace RiftPulse.Pcvr
                 _ = LoadSelectedArtwork(selectedRequest);
                 if (_detail != null)
                 {
-                    _detail.text = (_showingBlocklist ? "â™«  BLOCKLIST" : _showingHistory ? "â™«  RECENT SONGS" : "â™«  SELECTED REQUEST") +
+                    _detail.text = (_showingBlocklist ? "BLOCKLIST" : _showingHistory ? "RECENT SONGS" : "SELECTED REQUEST") +
                         "\n\n<b>" + Escape(string.IsNullOrEmpty(selectedRequest.Song) ? (string.IsNullOrEmpty(selectedRequest.Key) ? "Invalid song request" : "BeatSaver " + selectedRequest.Key) : selectedRequest.Song, 90) +
                         "</b>\n\nREQUESTED BY\n" + Escape(selectedRequest.Requester, 40) +
                         "\n\nPLATFORM  /  " + Escape(selectedRequest.Provider.ToUpperInvariant(), 18) +

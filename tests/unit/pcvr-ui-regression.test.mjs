@@ -7,7 +7,7 @@ import { fileURLToPath } from "node:url";
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 const read = (path) => readFile(resolve(root, path), "utf8");
 
-const [pairing, chatBsml, bsrBsml, audioBsml, flow, chat, song, plugin, config] =
+const [pairing, chatBsml, bsrBsml, audioBsml, flow, chat, song, plugin, config, audioRuntime] =
   await Promise.all([
     read("mods/pcvr/pairing.bsml"),
     read("mods/pcvr/chatsettings.bsml"),
@@ -18,6 +18,7 @@ const [pairing, chatBsml, bsrBsml, audioBsml, flow, chat, song, plugin, config] 
     read("mods/pcvr/RiftPulseSongRequestPanel.cs"),
     read("mods/pcvr/Plugin.cs"),
     read("mods/pcvr/RiftPulsePcvrConfig.cs"),
+    read("mods/pcvr/RiftPulseAudioRuntime.cs"),
   ]);
 
 test("PCVR main menu uses separate curved Device Link and module panels", () => {
@@ -72,6 +73,26 @@ test("chat, BSR, and audio settings normalize slider rows inside one panel", () 
   assert.equal((bsrBsml.match(/bg="round-rect-panel"/g) || []).length, 1);
   assert.doesNotMatch(chatBsml, /CHAT PANEL SETTINGS/);
   assert.doesNotMatch(bsrBsml, /SONG REQUEST SETTINGS/);
+});
+test("website module toggles sync into the running game without reopening the mod menu", () => {
+  assert.ok(plugin.includes("AddComponent<RiftPulseModuleSettingsWatcher>()"));
+  assert.ok(plugin.includes("class RiftPulseModuleSettingsWatcher"));
+  assert.ok(plugin.includes("ActivePairingView?.PollAccountSettingsIfDue()"));
+  assert.ok(flow.includes("internal void PollAccountSettingsIfDue()"));
+  assert.ok(flow.includes("Time.realtimeSinceStartup + 3f"));
+  assert.ok(flow.includes("LoadAccountModuleSettings(quiet: true)"));
+});
+
+test("audio module changes refresh immediately and the fallback poll is five seconds", () => {
+  assert.ok(flow.includes("RiftPulseAudioRuntime.RefreshNow()"));
+  assert.ok(audioRuntime.includes("_nextConfigRefreshAt = Time.realtimeSinceStartup + 5f;"));
+});
+
+test("BSR selected-song details are separated from action buttons and use clean labels", () => {
+  assert.ok(song.includes("SELECT A REQUEST"));
+  assert.ok(song.includes("_panelHeight * 0.17f"));
+  assert.ok(song.includes("selected ? \"> \" : \"  \""));
+  assert.doesNotMatch(song, /�/);
 });
 test("BSR queue keeps detail actions closed until a viewer row is selected", () => {
   assert.match(song, /private void SetDetailPaneVisible\(bool visible\)/);
