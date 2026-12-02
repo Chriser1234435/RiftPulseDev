@@ -269,8 +269,9 @@ namespace RiftPulse.Pcvr
             PlayOrLoadSound(mapping.assetId!, volume);
         }
 
-        private static SoundMapping? GetMapping(EventSounds events, string eventKind)
+        private static SoundMapping? GetMapping(EventSounds? events, string eventKind)
         {
+            if (events == null) return null;
             switch (eventKind)
             {
                 case "follow": return events.follow;

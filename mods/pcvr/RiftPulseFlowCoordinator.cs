@@ -20,7 +20,7 @@ namespace RiftPulse.Pcvr
     {
         private const string ApiBase = "https://app.riftpulse.me/api/v1";
         private const string GameVersion = "1.40.8_7379";
-        private const string ModVersion = "0.4.6";
+        private const string ModVersion = "0.4.7";
         private static readonly HttpClient Http = new HttpClient { Timeout = TimeSpan.FromSeconds(12) };
         private bool _connecting;
 
@@ -61,14 +61,14 @@ namespace RiftPulse.Pcvr
         [UIComponent("settingsButton")]
         private Button _settingsButton = null!;
 
-        [UIComponent("pairingRail")]
-        private Transform _pairingRail = null!;
+        [UIComponent("deviceLinkColumn")]
+        private Transform _deviceLinkColumn = null!;
 
         [UIComponent("moduleHub")]
         private Transform _moduleHub = null!;
 
-        [UIComponent("poweredByPanel")]
-        private Transform _poweredByPanel = null!;
+        [UIComponent("riftPulseRoot")]
+        private Transform _rootPanel = null!;
 
         [UIComponent("mainTitleText")]
         private TextMeshProUGUI _mainTitleText = null!;
@@ -120,15 +120,11 @@ namespace RiftPulse.Pcvr
                 StatusText = "A RiftPulse menu control could not initialize. Reinstall the PCVR package and check the BSML dependency.";
             }
 
-            SetColumnLayout(_pairingRail, 27f, 24f, 0.7f);
-            SetColumnLayout(_moduleHub, 66f, 58f, 2.2f);
-            SetColumnLayout(_poweredByPanel, 27f, 24f, 0.7f);
-            TintDarkPanel(_pairingRail);
-            TintDarkPanel(_moduleHub);
-            TintDarkPanel(_poweredByPanel);
+            SetColumnLayout(_deviceLinkColumn, 27f, 24f, 0.65f);
+            SetColumnLayout(_moduleHub, 86f, 78f, 2.35f);
+            TintDarkPanel(_rootPanel);
             if (_connectButton != null)
             {
-                TintDarkPanel(_connectButton.transform.parent);
                 var connectLayout = _connectButton.GetComponent<LayoutElement>();
                 if (connectLayout == null) connectLayout = _connectButton.gameObject.AddComponent<LayoutElement>();
                 connectLayout.minHeight = 7.0f;
@@ -136,13 +132,7 @@ namespace RiftPulse.Pcvr
             }
             if (_chatToggleButton != null)
             {
-                var chatCard = _chatToggleButton.transform.parent;
-                TintDarkPanel(chatCard);
-                if (chatCard != null && chatCard.parent != null && chatCard.parent.parent != null)
-                    TintDarkPanel(chatCard.parent.parent);
             }
-            if (_bsrToggleButton != null) TintDarkPanel(_bsrToggleButton.transform.parent);
-            if (_audioOpenButton != null) TintDarkPanel(_audioOpenButton.transform.parent);
 
             RefreshUi();
             _ = ResumeDevicePairing();
@@ -721,9 +711,54 @@ namespace RiftPulse.Pcvr
     }
 
 
+    internal static class RiftPulseSettingsLayout
+    {
+        internal static void Apply(Transform root)
+        {
+            if (root == null) return;
+            var group = root.GetComponent<VerticalLayoutGroup>();
+            if (group != null)
+            {
+                group.spacing = 2.2f;
+                group.childControlWidth = true;
+                group.childForceExpandWidth = true;
+                group.childControlHeight = true;
+                group.childForceExpandHeight = false;
+            }
+            var rootLayout = root.GetComponent<LayoutElement>();
+            if (rootLayout == null) rootLayout = root.gameObject.AddComponent<LayoutElement>();
+            rootLayout.minWidth = 116f;
+            rootLayout.preferredWidth = 116f;
+            rootLayout.flexibleWidth = 1f;
+            foreach (Transform child in root)
+            {
+                var name = child.name ?? "";
+                if (name.IndexOf("slider", StringComparison.OrdinalIgnoreCase) < 0 &&
+                    name.IndexOf("string", StringComparison.OrdinalIgnoreCase) < 0) continue;
+                var layout = child.GetComponent<LayoutElement>();
+                if (layout == null) layout = child.gameObject.AddComponent<LayoutElement>();
+                layout.minHeight = 7.5f;
+                layout.preferredHeight = 7.5f;
+                layout.flexibleHeight = 0f;
+                layout.minWidth = 112f;
+                layout.flexibleWidth = 1f;
+                foreach (var label in child.GetComponentsInChildren<TextMeshProUGUI>(true))
+                {
+                    label.enableAutoSizing = true;
+                    label.fontSizeMin = 1.8f;
+                    label.fontSizeMax = 2.8f;
+                }
+            }
+            var rect = root as RectTransform;
+            if (rect != null) LayoutRebuilder.MarkLayoutForRebuild(rect);
+        }
+    }
     [ViewDefinition("RiftPulse.Pcvr.chatsettings.bsml")]
     public sealed class RiftPulseChatSettingsViewController : BSMLAutomaticViewController
     {
+        [UIComponent("chatSettingsRoot")]
+        private Transform _settingsRoot = null!;
+
         [UIComponent("chatProfileLabel")]
         private TextMeshProUGUI _chatProfileLabel = null!;
 
@@ -734,6 +769,7 @@ namespace RiftPulse.Pcvr
         [UIAction("#post-parse")]
         public void OnPostParse()
         {
+            RiftPulseSettingsLayout.Apply(_settingsRoot);
             RefreshProfileLabel();
             _nameColorModeButtonText = _nameColorModeButton != null ? _nameColorModeButton.GetComponentInChildren<TextMeshProUGUI>() : null;
             RefreshNameColorModeLabel();
@@ -951,11 +987,14 @@ namespace RiftPulse.Pcvr
     [ViewDefinition("RiftPulse.Pcvr.bsrsettings.bsml")]
     public sealed class RiftPulseBsrSettingsViewController : BSMLAutomaticViewController
     {
+        [UIComponent("bsrSettingsRoot")]
+        private Transform _settingsRoot = null!;
+
         [UIComponent("bsrProfileLabel")]
         private TextMeshProUGUI _bsrProfileLabel = null!;
 
         [UIAction("#post-parse")]
-        public void OnPostParse() => RefreshProfileLabel();
+        public void OnPostParse() { RiftPulseSettingsLayout.Apply(_settingsRoot); RefreshProfileLabel(); }
 
         private void RefreshProfileLabel()
         {
@@ -1101,6 +1140,9 @@ namespace RiftPulse.Pcvr
     [ViewDefinition("RiftPulse.Pcvr.audioSettings.bsml")]
     public sealed class RiftPulseAudioSettingsViewController : BSMLAutomaticViewController
     {
+        [UIComponent("audioSettingsRoot")]
+        private Transform _settingsRoot = null!;
+
         [UIComponent("ttsToggleButton")]
         private Button _ttsToggleButton = null!;
 
@@ -1113,6 +1155,7 @@ namespace RiftPulse.Pcvr
         [UIAction("#post-parse")]
         public void OnPostParse()
         {
+            RiftPulseSettingsLayout.Apply(_settingsRoot);
             _ttsToggleText = _ttsToggleButton != null ? _ttsToggleButton.GetComponentInChildren<TextMeshProUGUI>() : null;
             _soundToggleText = _soundToggleButton != null ? _soundToggleButton.GetComponentInChildren<TextMeshProUGUI>() : null;
             RefreshLabels();

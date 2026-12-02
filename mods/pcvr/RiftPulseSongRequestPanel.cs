@@ -218,7 +218,7 @@ namespace RiftPulse.Pcvr
             _instance._showingBlocklist = false;
             _instance._clearConfirmation = false;
             _instance._currentPage = 0;
-            _instance._selectedIndex = _instance._requests.Count > 0 ? 0 : -1;
+            _instance._selectedIndex = -1;
             _instance.RenderQueue();
             _instance._nextPollAt = 0f;
             _ = _instance.RefreshQueue();
@@ -272,7 +272,7 @@ namespace RiftPulse.Pcvr
             PersistDraggedPose();
             if (Time.realtimeSinceStartup >= _nextPollAt && !_polling && !_actionInProgress)
             {
-                _nextPollAt = Time.realtimeSinceStartup + 4f;
+                _nextPollAt = Time.realtimeSinceStartup + 1.25f;
                 _ = RefreshQueue();
             }
         }
@@ -448,8 +448,8 @@ namespace RiftPulse.Pcvr
             artworkRect.anchorMin = new Vector2(0.5f, 0.5f);
             artworkRect.anchorMax = new Vector2(0.5f, 0.5f);
             artworkRect.pivot = new Vector2(0.5f, 0.5f);
-            artworkRect.anchoredPosition = new Vector2(_panelWidth * 0.246f, _panelHeight * 0.235f);
-            artworkRect.sizeDelta = new Vector2(17f, 17f);
+            artworkRect.anchoredPosition = new Vector2(_panelWidth * 0.255f, _panelHeight * 0.245f);
+            artworkRect.sizeDelta = new Vector2(13f, 13f);
             _lastArtworkKey = "";
             _detailArtwork = artworkObject.GetComponent<Image>();
             _detailArtwork.color = new Color(0.10f, 0.18f, 0.30f, 1f);
@@ -457,7 +457,7 @@ namespace RiftPulse.Pcvr
             _detailArtwork.preserveAspect = true;
             _detailArtwork.raycastTarget = false;
             _detailArtwork.enabled = false;
-            _detail = CreateText(root, "♫  SELECT A REQUEST\n\nChoose a song to review it.", new Vector2(_panelWidth * 0.246f, _panelHeight * 0.03f), new Vector2(_panelWidth * 0.42f, _panelHeight * 0.16f), 2.55f, TextAlignmentOptions.TopLeft);
+            _detail = CreateText(root, "♫  SELECT A REQUEST\n\nChoose a song to review it.", new Vector2(_panelWidth * 0.255f, -_panelHeight * 0.005f), new Vector2(_panelWidth * 0.405f, _panelHeight * 0.24f), 1.9f, TextAlignmentOptions.TopLeft);
 
             _queueTabButton = null;
             _clearQueueButton = CreateButton(root, "BSR Clear Queue", "CLEAR QUEUE", new Vector2(-_panelWidth * 0.36f, _panelHeight * 0.34f), new Vector2(_panelWidth * 0.205f, _panelHeight * 0.075f), RequestClearQueueConfirmation);
@@ -476,9 +476,9 @@ namespace RiftPulse.Pcvr
             SetButtonTint(_blockSelectedButton, new Color(0.55f, 0.10f, 0.14f, 1f));
             SetButtonTint(_refreshButton, new Color(0.075f, 0.16f, 0.29f, 1f));
             SetButtonTint(_clearQueueButton, new Color(0.42f, 0.08f, 0.10f, 1f));
-            SetButtonTint(_historyTabButton, new Color(0.30f, 0.08f, 0.12f, 1f));
+            SetButtonTint(_historyTabButton, new Color(0.30f, 0.15f, 0.08f, 1f));
             SetButtonTint(_queueToggleButton, new Color(0.30f, 0.30f, 0.34f, 1f));
-            SetButtonTint(_blocklistButton, new Color(0.30f, 0.15f, 0.08f, 1f));
+            SetButtonTint(_blocklistButton, new Color(0.30f, 0.08f, 0.12f, 1f));
             SetButtonTint(_previousPageButton, new Color(0.035f, 0.075f, 0.14f, 1f));
             SetButtonTint(_nextPageButton, new Color(0.035f, 0.075f, 0.14f, 1f));
             var hint = CreateText(root, "DRAG TO MOVE", new Vector2(0f, -_panelHeight * 0.5f + 2.2f), new Vector2(70f, 3.5f), 1.65f, TextAlignmentOptions.Center);
@@ -517,8 +517,8 @@ namespace RiftPulse.Pcvr
             viewportRect.SetParent(root, false);
             viewportRect.anchorMin = viewportRect.anchorMax = new Vector2(0.5f, 0.5f);
             viewportRect.pivot = new Vector2(0.5f, 0.5f);
-            viewportRect.anchoredPosition = new Vector2(-_panelWidth * 0.24f, -_panelHeight * 0.005f);
-            viewportRect.sizeDelta = new Vector2(_panelWidth * 0.48f, _panelHeight * 0.55f);
+            viewportRect.anchoredPosition = new Vector2(-_panelWidth * 0.255f, -_panelHeight * 0.005f);
+            viewportRect.sizeDelta = new Vector2(_panelWidth * 0.44f, _panelHeight * 0.55f);
             var viewportImage = viewportObject.GetComponent<Image>();
             viewportImage.color = new Color(0.025f, 0.04f, 0.075f, 0.75f);
             viewportImage.raycastTarget = true;
@@ -637,26 +637,26 @@ namespace RiftPulse.Pcvr
             if (_detailCardBackground != null)
             {
                 var cardRect = _detailCardBackground.GetComponent<RectTransform>();
-                cardRect.anchoredPosition = new Vector2(_panelWidth * 0.246f, _panelHeight * 0.16f);
-                cardRect.sizeDelta = new Vector2(_panelWidth * 0.44f, _panelHeight * 0.44f);
+                cardRect.anchoredPosition = new Vector2(_panelWidth * 0.255f, _panelHeight * 0.13f);
+                cardRect.sizeDelta = new Vector2(_panelWidth * 0.45f, _panelHeight * 0.46f);
             }
             if (_detailArtwork != null)
             {
                 var artworkRect = _detailArtwork.GetComponent<RectTransform>();
-                artworkRect.anchoredPosition = new Vector2(_panelWidth * 0.246f, _panelHeight * 0.235f);
-                artworkRect.sizeDelta = new Vector2(17f, 17f);
+                artworkRect.anchoredPosition = new Vector2(_panelWidth * 0.255f, _panelHeight * 0.245f);
+                artworkRect.sizeDelta = new Vector2(13f, 13f);
             }
             if (_detail != null)
             {
                 var rect = _detail.GetComponent<RectTransform>();
-                rect.anchoredPosition = new Vector2(_panelWidth * 0.246f, _panelHeight * 0.03f);
-                rect.sizeDelta = new Vector2(_panelWidth * 0.42f, _panelHeight * 0.16f);
-                _detail.fontSize = 2.55f * TextScale;
+                rect.anchoredPosition = new Vector2(_panelWidth * 0.255f, -_panelHeight * 0.005f);
+                rect.sizeDelta = new Vector2(_panelWidth * 0.405f, _panelHeight * 0.24f);
+                _detail.fontSize = 1.9f * TextScale;
             }
             if (_queueViewport != null)
             {
-                _queueViewport.anchoredPosition = new Vector2(-_panelWidth * 0.24f, -_panelHeight * 0.005f);
-                _queueViewport.sizeDelta = new Vector2(_panelWidth * 0.48f, _panelHeight * 0.55f);
+                _queueViewport.anchoredPosition = new Vector2(-_panelWidth * 0.255f, -_panelHeight * 0.005f);
+                _queueViewport.sizeDelta = new Vector2(_panelWidth * 0.44f, _panelHeight * 0.55f);
             }
             SetButtonLayout(_clearQueueButton, new Vector2(-_panelWidth * 0.36f, _panelHeight * 0.34f), new Vector2(_panelWidth * 0.205f, _panelHeight * 0.075f));
             SetButtonLayout(_historyTabButton, new Vector2(-_panelWidth * 0.12f, _panelHeight * 0.34f), new Vector2(_panelWidth * 0.205f, _panelHeight * 0.075f));
@@ -672,7 +672,7 @@ namespace RiftPulse.Pcvr
             {
                 if (row == null) continue;
                 var rowRect = row.GetComponent<RectTransform>();
-                rowRect.sizeDelta = new Vector2(_panelWidth * 0.465f, _panelHeight * 0.102f);
+                rowRect.sizeDelta = new Vector2(_panelWidth * 0.425f, _panelHeight * 0.095f);
                 var label = row.GetComponentInChildren<TextMeshProUGUI>();
                 if (label != null) label.fontSize = 2.7f * TextScale;
                 var element = row.GetComponent<LayoutElement>();
@@ -786,7 +786,7 @@ namespace RiftPulse.Pcvr
             _clearConfirmation = false;
             _blockConfirmation = false;
             _currentPage = 0;
-            _selectedIndex = _requests.Count > 0 ? 0 : -1;
+            _selectedIndex = -1;
             RenderQueue();
         }
 
@@ -797,7 +797,7 @@ namespace RiftPulse.Pcvr
             _clearConfirmation = false;
             _blockConfirmation = false;
             _currentPage = 0;
-            _selectedIndex = _historyRequests.Count > 0 ? 0 : -1;
+            _selectedIndex = -1;
             RenderQueue();
         }
 
@@ -808,7 +808,7 @@ namespace RiftPulse.Pcvr
             _clearConfirmation = false;
             _blockConfirmation = false;
             _currentPage = 0;
-            _selectedIndex = _blocklistRequests.Count > 0 ? 0 : -1;
+            _selectedIndex = -1;
             RenderQueue();
         }
 
@@ -893,6 +893,12 @@ namespace RiftPulse.Pcvr
                 // Keep the framed placeholder visible rather than opening an empty detail pane.
             }
         }
+        private void SetDetailPaneVisible(bool visible)
+        {
+            if (_detailCardBackground != null) _detailCardBackground.gameObject.SetActive(visible);
+            if (_detailArtwork != null) _detailArtwork.gameObject.SetActive(visible);
+            if (_detail != null) _detail.gameObject.SetActive(visible);
+        }
         private void RenderQueue()
         {
             foreach (var button in _rowButtons)
@@ -907,12 +913,8 @@ namespace RiftPulse.Pcvr
 
             if (_header != null) _header.text = _showingHistory ? "RECENT SONGS" : _showingBlocklist ? "BLOCKLIST" : "RiftPulse";
             SetButtonLabel(_queueToggleButton, _queueOpen ? "CLOSE QUEUE" : "OPEN QUEUE");
-            SetButtonTint(_historyTabButton, _showingHistory
-                ? new Color(0.95f, 0.20f, 0.26f, 1f)
-                : new Color(0.30f, 0.08f, 0.12f, 1f));
-            SetButtonTint(_blocklistButton, _showingBlocklist
-                ? new Color(0.95f, 0.48f, 0.16f, 1f)
-                : new Color(0.30f, 0.15f, 0.08f, 1f));
+            SetButtonTint(_historyTabButton, _showingHistory ? new Color(0.95f, 0.48f, 0.16f, 1f) : new Color(0.30f, 0.15f, 0.08f, 1f));
+            SetButtonTint(_blocklistButton, _showingBlocklist ? new Color(0.95f, 0.20f, 0.26f, 1f) : new Color(0.30f, 0.08f, 0.12f, 1f));
             if (_backButton != null)
             {
                 _backButton.gameObject.SetActive(_showingHistory || _showingBlocklist);
@@ -924,13 +926,21 @@ namespace RiftPulse.Pcvr
 
             if (_clearConfirmation || _blockConfirmation)
             {
+                SetDetailPaneVisible(true);
                 if (_detail != null) _detail.text = _clearConfirmation
                     ? "ARE YOU SURE YOU WANT TO CLEAR THE ENTIRE QUEUE?\n\nThis removes every active song request from your account."
                     : "ARE YOU SURE YOU WANT TO BLOCK THIS SONG?\n\nIt will be removed from the queue and future requests will be rejected.";
                 SetButtonLabel(_yesButton, _clearConfirmation ? "YES, CLEAR" : "YES, BLOCK");
                 SetButtonLabel(_noButton, "NO, CANCEL");
                 SetActionButtons(!_actionInProgress);
-                if (_blockSelectedButton != null) _blockSelectedButton.interactable = false;
+                if (_blockSelectedButton != null) { _blockSelectedButton.gameObject.SetActive(false); _blockSelectedButton.interactable = false; }
+            }
+            else if (_selectedIndex < 0 || _selectedIndex >= visible.Count)
+            {
+                SetDetailPaneVisible(false);
+                SetActionButtons(false);
+                if (_blockSelectedButton != null) { _blockSelectedButton.gameObject.SetActive(false); _blockSelectedButton.interactable = false; }
+                if (_status != null && !_actionInProgress) _status.text = visible.Count == 0 ? (_showingBlocklist ? "No blocked songs." : _showingHistory ? "No recent songs." : "Waiting for viewer requests") : "Select a song to review it";
             }
             else if (visible.Count == 0)
             {
@@ -942,13 +952,14 @@ namespace RiftPulse.Pcvr
                             ? "NO RECENT SONGS YET\n\nYour latest 15 request results will appear here."
                             : "NO REQUESTS YET\n\nViewer requests from Twitch, YouTube, and TikTok will appear here.";
                 SetActionButtons(false);
-                if (_blockSelectedButton != null) _blockSelectedButton.interactable = false;
+                if (_blockSelectedButton != null) { _blockSelectedButton.gameObject.SetActive(false); _blockSelectedButton.interactable = false; }
                 if (_status != null && !_actionInProgress)
                     _status.text = _showingBlocklist ? "No blocked songs." :
                         _showingHistory ? "No recent songs." : "Queue is clear  •  Waiting for viewer requests";
             }
             else
             {
+                SetDetailPaneVisible(true);
                 if (_selectedIndex < start || _selectedIndex >= end)
                     _selectedIndex = start;
 
@@ -966,17 +977,17 @@ namespace RiftPulse.Pcvr
                     var selected = i == _selectedIndex;
                     var button = CreateButton(_queueContent!, "BSR Song Row " + i,
                         (selected ? "▶  " : "♫  ") + (i + 1) + "  " + song + stateLabel,
-                        Vector2.zero, new Vector2(_panelWidth * 0.465f, _panelHeight * 0.102f),
+                        Vector2.zero, new Vector2(_panelWidth * 0.425f, _panelHeight * 0.095f),
                         () => SelectRequest(rowIndex));
                     var layout = button.GetComponent<LayoutElement>();
                     if (layout == null) layout = button.gameObject.AddComponent<LayoutElement>();
-                    layout.preferredWidth = _panelWidth * 0.465f;
-                    layout.preferredHeight = _panelHeight * 0.102f;
+                    layout.preferredWidth = _panelWidth * 0.425f;
+                    layout.preferredHeight = _panelHeight * 0.095f;
                     layout.flexibleWidth = 0f;
                     layout.flexibleHeight = 0f;
                     button.interactable = true;
                     var rowLabel = button.GetComponentInChildren<TextMeshProUGUI>();
-                    if (rowLabel != null) { rowLabel.enableWordWrapping = false; rowLabel.fontSize = 2.7f * TextScale; rowLabel.fontStyle = FontStyles.Bold; }
+                    if (rowLabel != null) { rowLabel.enableWordWrapping = false; rowLabel.fontSize = 2.35f * TextScale; rowLabel.fontStyle = FontStyles.Bold; }
                     SetButtonTint(button, selected
                         ? new Color(0.25f, 0.15f, 0.43f, 1f)
                         : new Color(0.055f, 0.09f, 0.16f, 1f));
@@ -997,6 +1008,7 @@ namespace RiftPulse.Pcvr
                 }
                 if (_showingBlocklist)
                 {
+                    SetActionButtons(!_actionInProgress);
                     SetButtonLabel(_yesButton, "YES, UNBLOCK");
                     SetButtonLabel(_noButton, "NO, BACK");
                     if (_yesButton != null) _yesButton.interactable = !_actionInProgress;
@@ -1008,9 +1020,7 @@ namespace RiftPulse.Pcvr
                     SetButtonLabel(_noButton, "NO  /  REMOVE");
                     SetActionButtons(!_showingHistory && !_actionInProgress && selectedRequest.Status != "playing");
                 }
-                if (_blockSelectedButton != null)
-                    _blockSelectedButton.interactable = !_showingHistory && !_showingBlocklist &&
-                        !_actionInProgress && selectedRequest.Status != "playing";
+                if (_blockSelectedButton != null) { var showBlock = !_showingHistory && !_showingBlocklist && !_actionInProgress && selectedRequest.Status != "playing"; _blockSelectedButton.gameObject.SetActive(showBlock); _blockSelectedButton.interactable = showBlock; }
                 if (_status != null && !_actionInProgress)
                     _status.text = "Showing " + (start + 1) + "–" + end + " of " + visible.Count +
                         (_showingHistory ? " saved songs" : " queued requests");
@@ -1022,11 +1032,7 @@ namespace RiftPulse.Pcvr
             if (_queueScroll != null) _queueScroll.vertical = true;
         }
 
-        private void SetActionButtons(bool enabled)
-        {
-            if (_yesButton != null) _yesButton.interactable = enabled;
-            if (_noButton != null) _noButton.interactable = enabled;
-        }
+        private void SetActionButtons(bool enabled) { if (_yesButton != null) { _yesButton.gameObject.SetActive(enabled); _yesButton.interactable = enabled; } if (_noButton != null) { _noButton.gameObject.SetActive(enabled); _noButton.interactable = enabled; } }
 
         private static string JsonEscape(string value)
         {
@@ -1156,7 +1162,7 @@ namespace RiftPulse.Pcvr
                     _requests.RemoveAll(value => value.Key.Equals(item.Key, StringComparison.OrdinalIgnoreCase));
                     _blocklistRequests.RemoveAll(value => value.Key.Equals(item.Key, StringComparison.OrdinalIgnoreCase));
                     _blocklistRequests.Add(item);
-                    _selectedIndex = Math.Min(_selectedIndex, _requests.Count - 1);
+                    _selectedIndex = -1;
                     _actionInProgress = false;
                     if (_status != null) _status.text = "Song blocked. Future requests for this map will be rejected.";
                     RenderQueue();
@@ -1186,7 +1192,7 @@ namespace RiftPulse.Pcvr
                 MainThread(() =>
                 {
                     _blocklistRequests.RemoveAll(value => value.Key.Equals(item.Key, StringComparison.OrdinalIgnoreCase));
-                    _selectedIndex = Math.Min(_selectedIndex, _blocklistRequests.Count - 1);
+                    _selectedIndex = -1;
                     _actionInProgress = false;
                     if (_status != null) _status.text = "Song unblocked. Viewers may request it again.";
                     RenderQueue();
@@ -1317,11 +1323,7 @@ namespace RiftPulse.Pcvr
                             _blocklistRequests.AddRange(blocklist);
                             _queueOpen = queueOpen;
                             var visible = VisibleRequests;
-                            _selectedIndex = string.IsNullOrEmpty(selectedId)
-                                ? (visible.Count > 0 ? Math.Min(_currentPage * 4, visible.Count - 1) : -1)
-                                : visible.FindIndex(item => item.Id == selectedId);
-                            if (_selectedIndex < 0 && visible.Count > 0)
-                                _selectedIndex = Math.Min(_currentPage * 4, visible.Count - 1);
+                            _selectedIndex = string.IsNullOrEmpty(selectedId) ? -1 : visible.FindIndex(item => item.Id == selectedId);
                             _currentPage = visible.Count == 0 ? 0 : Mathf.Clamp(_selectedIndex / 4, 0, (visible.Count - 1) / 4);
                             RenderQueue();
                         });
@@ -1353,7 +1355,7 @@ namespace RiftPulse.Pcvr
                 {
                     if (_status != null) _status.text = "Installed. Opening " + item.Song + " in Solo > Custom Levels...";
                     _requests.RemoveAll(value => value.Id == item.Id);
-                    _selectedIndex = Math.Min(_selectedIndex, _requests.Count - 1);
+                    _selectedIndex = -1;
                     RenderQueue();
                 });
             }
@@ -1362,7 +1364,7 @@ namespace RiftPulse.Pcvr
                 var message = "Download failed: " + ex.Message;
                 MainThread(() => { if (_status != null) _status.text = message; });
             }
-            finally { _actionInProgress = false; MainThread(() => { SetActionButtons(_requests.Count > 0); }); }
+            finally { _actionInProgress = false; MainThread(() => RenderQueue()); }
         }
 
         private async Task RejectSelected()
@@ -1380,13 +1382,13 @@ namespace RiftPulse.Pcvr
                 MainThread(() =>
                 {
                     _requests.RemoveAll(value => value.Id == item.Id);
-                    _selectedIndex = Math.Min(_selectedIndex, _requests.Count - 1);
+                    _selectedIndex = -1;
                     if (_status != null) _status.text = "Request removed from the queue.";
                     RenderQueue();
                 });
             }
             catch (Exception ex) { MainThread(() => { if (_status != null) _status.text = "Could not remove request: " + ex.Message; }); }
-            finally { _actionInProgress = false; MainThread(() => SetActionButtons(_requests.Count > 0)); }
+            finally { _actionInProgress = false; MainThread(() => RenderQueue()); }
         }
 
         private async Task UpdateRequestStatus(string id, string status)

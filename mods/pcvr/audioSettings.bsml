@@ -1,6 +1,6 @@
 <bg>
   <scrollable-settings-container spacing="1" pad-left="3" pad-right="3" pad-top="2" pad-bottom="2">
-    <vertical bg="round-rect-panel" child-expand-height="false" spacing="2" pad-left="4" pad-right="4" pad-top="3" pad-bottom="3">
+    <vertical id="audioSettingsRoot" bg="round-rect-panel" child-expand-height="false" spacing="2" pad-left="4" pad-right="4" pad-top="3" pad-bottom="3">
       <text text="TTS / SOUND ALERTS" font-size="4.8" align="Center"/>
       <text text="LOCAL BEAT SABER AUDIO CONTROLS" font-size="2.4" align="Center"/>
       <text text="TEXT TO SPEECH" font-size="3.4" align="Center"/>

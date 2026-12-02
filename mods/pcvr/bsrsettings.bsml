@@ -1,36 +1,32 @@
 <bg>
   <scrollable-settings-container spacing="1" pad-left="3" pad-right="3" pad-top="2" pad-bottom="2">
-    <vertical bg="round-rect-panel" child-expand-height="false" spacing="2" pad-left="4" pad-right="4" pad-top="3" pad-bottom="3">
-      <text text="SONG REQUEST SETTINGS" font-size="4.8" align="Center"/>
-      <text text="LIVE BSR  /  QUEUE &amp; FLOATING PANEL" font-size="2.4" align="Center"/>
-      <text text="Choose which layout to edit. Lobby and In-Game positions save independently." font-size="2.1" align="Center"/>
+    <vertical id="bsrSettingsRoot" bg="round-rect-panel" child-expand-height="false" spacing="2" pad-left="4" pad-right="4" pad-top="3" pad-bottom="3">
+      <text text="SONG REQUEST SETTINGS" font-size="4.4" align="Center"/>
+      <text text="LIVE BSR  /  QUEUE &amp; FLOATING PANEL" font-size="2.5" align="Center"/>
+      <text text="Lobby and In-Game layouts save independently." font-size="2.1" align="Center"/>
       <text id="bsrProfileLabel" text="EDITING: LOBBY PROFILE" font-size="2.8" align="Center"/>
       <horizontal child-expand-height="false" spacing="2">
         <button text="EDIT LOBBY" on-click="bsr-edit-lobby-profile"/>
         <button text="EDIT IN-GAME" on-click="bsr-edit-game-profile"/>
       </horizontal>
-      <vertical bg="round-rect-panel" child-expand-height="false" spacing="1" pad-left="3" pad-right="3" pad-top="2" pad-bottom="2">
-        <text text="FLOATING PANEL  /  POSITION &amp; ROTATION" font-size="3.2" align="Center"/>
-        <slider-setting text="LEFT / RIGHT  -  X" value="bsr-panel-x" bind-value="true" min="-5" max="5" increment="0.05" show-buttons="true" apply-on-change="true"/>
-        <slider-setting text="UP / DOWN  -  Y" value="bsr-panel-y" bind-value="true" min="-4" max="4" increment="0.05" show-buttons="true" apply-on-change="true"/>
-        <slider-setting text="DISTANCE  -  Z" value="bsr-panel-z" bind-value="true" min="0.3" max="8" increment="0.05" show-buttons="true" apply-on-change="true"/>
-        <slider-setting text="PITCH  -  ROTATION X" value="bsr-panel-rotation-x" bind-value="true" min="-180" max="180" increment="1" show-buttons="true" apply-on-change="true"/>
-        <slider-setting text="YAW  -  ROTATION Y" value="bsr-panel-rotation-y" bind-value="true" min="0" max="360" increment="1" show-buttons="true" apply-on-change="true"/>
-        <slider-setting text="ROLL  -  ROTATION Z" value="bsr-panel-rotation-z" bind-value="true" min="-180" max="180" increment="1" show-buttons="true" apply-on-change="true"/>
-        <slider-setting text="PANEL WIDTH" value="bsr-panel-width" bind-value="true" min="60" max="240" increment="2" show-buttons="true" apply-on-change="true"/>
-        <slider-setting text="PANEL HEIGHT" value="bsr-panel-height" bind-value="true" min="40" max="180" increment="2" show-buttons="true" apply-on-change="true"/>
-        <button text="RE-CENTER REQUEST PANEL" on-click="recenter-bsr-panel"/>
-      </vertical>
-      <vertical bg="round-rect-panel" child-expand-height="false" spacing="1" pad-left="3" pad-right="3" pad-top="2" pad-bottom="2">
-        <text text="VIEWER COMMAND &amp; QUEUE PROTECTION" font-size="3.2" align="Center"/>
-        <string-setting text="SONG REQUEST COMMAND" value="bsr-command" bind-value="true" apply-on-change="true"/>
-        <text text="Example: !bsr 5d7a  -  command matching ignores capitalization." font-size="2.1" align="Center"/>
-        <slider-setting text="REQUESTER COOLDOWN  /  SECONDS" value="bsr-cooldown" bind-value="true" min="0" max="30" increment="1" show-buttons="true" apply-on-change="true"/>
-        <slider-setting text="MAXIMUM SONGS PER VIEWER  /  1 TO 10" value="bsr-queue-limit" bind-value="true" min="1" max="10" increment="1" show-buttons="true" apply-on-change="true"/>
-        <button text="SAVE BSR SETTINGS" on-click="save-bsr-settings"/>
-        <button text="OPEN SONG REQUEST QUEUE" on-click="open-bsr-panel"/>
-        <text text="A zero-second cooldown disables requester cooldown." font-size="2.1" align="Center"/>
-      </vertical>
+      <text text="FLOATING PANEL  /  POSITION &amp; ROTATION" font-size="3.1" align="Center"/>
+      <slider-setting text="LEFT / RIGHT  -  X" value="bsr-panel-x" bind-value="true" min="-5" max="5" increment="0.05" show-buttons="true" apply-on-change="true"/>
+      <slider-setting text="UP / DOWN  -  Y" value="bsr-panel-y" bind-value="true" min="-4" max="4" increment="0.05" show-buttons="true" apply-on-change="true"/>
+      <slider-setting text="DISTANCE  -  Z" value="bsr-panel-z" bind-value="true" min="0.3" max="8" increment="0.05" show-buttons="true" apply-on-change="true"/>
+      <slider-setting text="PITCH  -  ROTATION X" value="bsr-panel-rotation-x" bind-value="true" min="-180" max="180" increment="1" show-buttons="true" apply-on-change="true"/>
+      <slider-setting text="YAW  -  ROTATION Y" value="bsr-panel-rotation-y" bind-value="true" min="0" max="360" increment="1" show-buttons="true" apply-on-change="true"/>
+      <slider-setting text="ROLL  -  ROTATION Z" value="bsr-panel-rotation-z" bind-value="true" min="-180" max="180" increment="1" show-buttons="true" apply-on-change="true"/>
+      <slider-setting text="PANEL WIDTH" value="bsr-panel-width" bind-value="true" min="60" max="240" increment="2" show-buttons="true" apply-on-change="true"/>
+      <slider-setting text="PANEL HEIGHT" value="bsr-panel-height" bind-value="true" min="40" max="180" increment="2" show-buttons="true" apply-on-change="true"/>
+      <button text="RE-CENTER REQUEST PANEL" on-click="recenter-bsr-panel"/>
+      <text text="VIEWER COMMAND &amp; QUEUE PROTECTION" font-size="3.1" align="Center"/>
+      <string-setting text="SONG REQUEST COMMAND" value="bsr-command" bind-value="true" apply-on-change="true"/>
+      <text text="Example: !bsr 5d7a  -  command matching ignores capitalization." font-size="2.1" align="Center"/>
+      <slider-setting text="REQUESTER COOLDOWN  /  SECONDS" value="bsr-cooldown" bind-value="true" min="0" max="30" increment="1" show-buttons="true" apply-on-change="true"/>
+      <slider-setting text="MAXIMUM SONGS PER VIEWER  /  1 TO 10" value="bsr-queue-limit" bind-value="true" min="1" max="10" increment="1" show-buttons="true" apply-on-change="true"/>
+      <button text="SAVE BSR SETTINGS" on-click="save-bsr-settings"/>
+      <button text="OPEN SONG REQUEST QUEUE" on-click="open-bsr-panel"/>
+      <text text="A zero-second cooldown disables requester cooldown." font-size="2.1" align="Center"/>
     </vertical>
   </scrollable-settings-container>
 </bg>

@@ -1,48 +1,41 @@
 <bg>
   <scrollable-settings-container spacing="1" pad-left="3" pad-right="3" pad-top="2" pad-bottom="2">
-    <vertical bg="round-rect-panel" child-expand-height="false" spacing="2" pad-left="4" pad-right="4" pad-top="3" pad-bottom="3">
-      <text text="CHAT PANEL SETTINGS" font-size="4.8" align="Center"/>
-      <text text="LIVE CHAT  /  DISPLAY &amp; SPATIAL CONTROLS" font-size="2.4" align="Center"/>
-      <text text="Choose which layout to edit. Lobby and In-Game positions save independently." font-size="2.1" align="Center"/>
+    <vertical id="chatSettingsRoot" bg="round-rect-panel" child-expand-height="false" spacing="2" pad-left="4" pad-right="4" pad-top="3" pad-bottom="3">
+      <text text="CHAT PANEL SETTINGS" font-size="4.4" align="Center"/>
+      <text text="LIVE CHAT  /  DISPLAY &amp; SPATIAL CONTROLS" font-size="2.5" align="Center"/>
+      <text text="Lobby and In-Game layouts save independently." font-size="2.1" align="Center"/>
       <text id="chatProfileLabel" text="EDITING: LOBBY PROFILE" font-size="2.8" align="Center"/>
       <horizontal child-expand-height="false" spacing="2">
         <button text="EDIT LOBBY" on-click="edit-lobby-profile"/>
         <button text="EDIT IN-GAME" on-click="edit-game-profile"/>
       </horizontal>
-      <vertical bg="round-rect-panel" child-expand-height="false" spacing="1" pad-left="3" pad-right="3" pad-top="2" pad-bottom="2">
-        <text text="POSITION &amp; ROTATION" font-size="3.2" align="Center"/>
-        <slider-setting text="LEFT / RIGHT  -  X" value="panel-x" bind-value="true" min="-5" max="5" increment="0.05" show-buttons="true" apply-on-change="true"/>
-        <slider-setting text="UP / DOWN  -  Y" value="panel-y" bind-value="true" min="-4" max="4" increment="0.05" show-buttons="true" apply-on-change="true"/>
-        <slider-setting text="DISTANCE  -  Z" value="panel-z" bind-value="true" min="0.3" max="8" increment="0.05" show-buttons="true" apply-on-change="true"/>
-        <slider-setting text="PITCH  -  ROTATION X" value="chat-panel-rotation-x" bind-value="true" min="-180" max="180" increment="1" show-buttons="true" apply-on-change="true"/>
-        <slider-setting text="YAW  -  ROTATION Y" value="chat-panel-rotation-y" bind-value="true" min="0" max="360" increment="1" show-buttons="true" apply-on-change="true"/>
-        <slider-setting text="ROLL  -  ROTATION Z" value="chat-panel-rotation-z" bind-value="true" min="-180" max="180" increment="1" show-buttons="true" apply-on-change="true"/>
-        <text text="SURFACE SIZE" font-size="3.0" align="Center"/>
-        <slider-setting text="WIDTH" value="panel-width" bind-value="true" min="60" max="240" increment="2" show-buttons="true" apply-on-change="true"/>
-        <slider-setting text="HEIGHT" value="panel-height" bind-value="true" min="40" max="180" increment="2" show-buttons="true" apply-on-change="true"/>
-      </vertical>
-      <vertical bg="round-rect-panel" child-expand-height="false" spacing="2" pad-left="3" pad-right="3" pad-top="2" pad-bottom="2">
-        <text text="COLORS &amp; NAME DISPLAY" font-size="3.2" align="Center"/>
-        <text text="QUICK TEXT SIZE" font-size="2.8" align="Center"/>
-        <horizontal child-expand-height="false" spacing="2">
-          <button text="SMALL" on-click="chat-text-small"/>
-          <button text="NORMAL" on-click="chat-text-normal"/>
-          <button text="BIG" on-click="chat-text-big"/>
-        </horizontal>
-        <text text="PLATFORM MESSAGE COLORS" font-size="2.8" align="Center"/>
-        <horizontal child-expand-height="false" spacing="2">
-          <button text="TWITCH" on-click="open-twitch-color-picker"/>
-          <button text="TIKTOK" on-click="open-tiktok-color-picker"/>
-          <button text="YOUTUBE" on-click="open-youtube-color-picker"/>
-        </horizontal>
-        <button id="nameColorModeButton" text="NAME COLORS: PLATFORM COLORS" on-click="toggle-name-color-mode"/>
-      </vertical>
-      <vertical bg="round-rect-panel" child-expand-height="false" spacing="1" pad-left="3" pad-right="3" pad-top="2" pad-bottom="2">
-        <text text="CHAT READABILITY" font-size="3.2" align="Center"/>
-        <slider-setting text="TEXT SIZE" value="panel-text-size" bind-value="true" min="1.5" max="7" increment="0.1" show-buttons="true" apply-on-change="true"/>
-        <slider-setting text="INNER PADDING" value="panel-padding" bind-value="true" min="0" max="18" increment="0.5" show-buttons="true" apply-on-change="true"/>
-      </vertical>
+      <text text="POSITION &amp; ROTATION" font-size="3.1" align="Center"/>
+      <slider-setting text="LEFT / RIGHT  -  X" value="panel-x" bind-value="true" min="-5" max="5" increment="0.05" show-buttons="true" apply-on-change="true"/>
+      <slider-setting text="UP / DOWN  -  Y" value="panel-y" bind-value="true" min="-4" max="4" increment="0.05" show-buttons="true" apply-on-change="true"/>
+      <slider-setting text="DISTANCE  -  Z" value="panel-z" bind-value="true" min="0.3" max="8" increment="0.05" show-buttons="true" apply-on-change="true"/>
+      <slider-setting text="PITCH  -  ROTATION X" value="chat-panel-rotation-x" bind-value="true" min="-180" max="180" increment="1" show-buttons="true" apply-on-change="true"/>
+      <slider-setting text="YAW  -  ROTATION Y" value="chat-panel-rotation-y" bind-value="true" min="0" max="360" increment="1" show-buttons="true" apply-on-change="true"/>
+      <slider-setting text="ROLL  -  ROTATION Z" value="chat-panel-rotation-z" bind-value="true" min="-180" max="180" increment="1" show-buttons="true" apply-on-change="true"/>
+      <slider-setting text="WIDTH" value="panel-width" bind-value="true" min="60" max="240" increment="2" show-buttons="true" apply-on-change="true"/>
+      <slider-setting text="HEIGHT" value="panel-height" bind-value="true" min="40" max="180" increment="2" show-buttons="true" apply-on-change="true"/>
       <button text="RE-CENTER CHAT PANEL" on-click="move-chat-panel"/>
+      <text text="CHAT READABILITY" font-size="3.1" align="Center"/>
+      <slider-setting text="TEXT SIZE" value="panel-text-size" bind-value="true" min="1.5" max="7" increment="0.1" show-buttons="true" apply-on-change="true"/>
+      <slider-setting text="INNER PADDING" value="panel-padding" bind-value="true" min="0" max="18" increment="0.5" show-buttons="true" apply-on-change="true"/>
+      <text text="COLORS &amp; NAME DISPLAY" font-size="3.1" align="Center"/>
+      <text text="QUICK TEXT SIZE" font-size="2.5" align="Center"/>
+      <horizontal child-expand-height="false" spacing="2">
+        <button text="SMALL" on-click="chat-text-small"/>
+        <button text="NORMAL" on-click="chat-text-normal"/>
+        <button text="BIG" on-click="chat-text-big"/>
+      </horizontal>
+      <text text="PLATFORM MESSAGE COLORS  /  COLOR WHEEL" font-size="2.5" align="Center"/>
+      <horizontal child-expand-height="false" spacing="2">
+        <button text="TWITCH" on-click="open-twitch-color-picker"/>
+        <button text="TIKTOK" on-click="open-tiktok-color-picker"/>
+        <button text="YOUTUBE" on-click="open-youtube-color-picker"/>
+      </horizontal>
+      <button id="nameColorModeButton" text="NAME COLORS: PLATFORM COLORS" on-click="toggle-name-color-mode"/>
     </vertical>
   </scrollable-settings-container>
 </bg>

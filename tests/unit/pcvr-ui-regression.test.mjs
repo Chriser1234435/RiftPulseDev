@@ -19,13 +19,15 @@ const [pairing, chatBsml, bsrBsml, audioBsml, flow, chat, song, plugin] =
     read("mods/pcvr/Plugin.cs"),
   ]);
 
-test("PCVR main menu follows the three-column information, modules, powered-by layout", () => {
-  for (const id of ["pairingRail", "moduleHub", "poweredByPanel"]) {
+test("PCVR main menu uses one curved RiftPulse surface with device link and modules", () => {
+  for (const id of ["riftPulseRoot", "deviceLinkColumn", "moduleHub"]) {
     assert.match(pairing, new RegExp('id="' + id + '"'));
   }
-  assert.match(flow, /SetColumnLayout\(_pairingRail/);
+  assert.doesNotMatch(pairing, /poweredByPanel|POWERED BY|INFORMATION/);
+  assert.equal((pairing.match(/bg="round-rect-panel"/g) || []).length, 1);
+  assert.match(flow, /SetColumnLayout\(_deviceLinkColumn/);
   assert.match(flow, /SetColumnLayout\(_moduleHub/);
-  assert.match(flow, /SetColumnLayout\(_poweredByPanel/);
+  assert.match(flow, /TintDarkPanel\(_rootPanel\)/);
 });
 
 test("chat settings expose working spatial and rotation controls in a scrollable dark column", () => {
@@ -56,6 +58,28 @@ test("audio settings avoid the unsupported slider-inside-horizontal nesting", ()
   }
 });
 
+test("chat, BSR, and audio settings normalize slider rows inside one panel", () => {
+  assert.match(flow, /class RiftPulseSettingsLayout/);
+  assert.match(flow, /layout\.preferredHeight = 7\.5f/);
+  assert.match(flow, /label\.fontSizeMax = 2\.8f/);
+  for (const id of ["chatSettingsRoot", "bsrSettingsRoot", "audioSettingsRoot"]) {
+    assert.match(flow, new RegExp('UIComponent\\(\"' + id + '\"\\)'));
+  }
+  assert.equal((chatBsml.match(/bg="round-rect-panel"/g) || []).length, 1);
+  assert.equal((bsrBsml.match(/bg="round-rect-panel"/g) || []).length, 1);
+});
+test("BSR queue keeps detail actions closed until a viewer row is selected", () => {
+  assert.match(song, /private void SetDetailPaneVisible\(bool visible\)/);
+  assert.match(song, /else if \(_selectedIndex < 0 \|\| _selectedIndex >= visible.Count\)/);
+  assert.match(song, /_instance\._selectedIndex = -1;/);
+  assert.match(song, /_nextPollAt = Time\.realtimeSinceStartup \+ 1\.25f;/);
+  assert.match(song, /SetActionButtons\(false\)/);
+  assert.match(song, /gameObject\.SetActive\(enabled\)/);
+});
+
+test("audio event settings can render before event defaults are loaded", async () => {
+  assert.match((await read("mods/pcvr/RiftPulseAudioRuntime.cs")), /if \(events == null\) return null;/);
+});
 test("every PCVR BSML click action and bound value is registered", () => {
   const views = [pairing, chatBsml, bsrBsml, audioBsml];
   const actions = new Set([...flow.matchAll(/\[UIAction\("([^"]+)"\)\]/g)].map((match) => match[1]));
