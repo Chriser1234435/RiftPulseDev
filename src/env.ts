@@ -63,12 +63,20 @@ export interface Env {
   PADDLE_WEBHOOK_SECRET?: string;
   /** Paddle client-side token; safe to return to the authenticated pricing page. */
   PADDLE_CLIENT_TOKEN?: string;
-  /** "sandbox" or "live". Keep sandbox enabled until the adult account owner approves production billing. */
+  /** "sandbox" or "live". Must match the API key, client-side token, catalog prices, and webhook destination. */
   PADDLE_ENV?: string;
   /** Recurring monthly RiftPulse Premium price ID from the Paddle catalog. */
   PADDLE_PREMIUM_PRICE_ID?: string;
+  /** Recurring yearly RiftPulse Premium price ID from the Paddle catalog. */
+  PADDLE_PREMIUM_YEARLY_PRICE_ID?: string;
   /** One-time 24-hour TTS access price ID from the Paddle catalog. */
   PADDLE_TTS_24H_PRICE_ID?: string;
+  /** Google OAuth web client ID for private developer sign-in; store as a Worker secret. */
+  GOOGLE_CLIENT_ID?: string;
+  /** Google OAuth web client secret for private developer sign-in; store as a Worker secret. */
+  GOOGLE_CLIENT_SECRET?: string;
+  /** Comma-separated email addresses allowed into the private developer preview. */
+  DEVELOPER_EMAILS?: string;
   /** Comma-separated exact trusted browser origins. */
   TRUSTED_ORIGINS?: string;
 }

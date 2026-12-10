@@ -100,6 +100,7 @@ const env = {
   TOKEN_ENCRYPTION_KEY: process.env.TOKEN_ENCRYPTION_KEY,
   TIKTOK_CONNECTOR_INGEST_SECRET: process.env.TIKTOK_CONNECTOR_INGEST_SECRET,
   ALLOW_REMOTE_DEV_AUTH: process.env.ALLOW_REMOTE_DEV_AUTH || "false",
+  DEVELOPER_EMAILS: process.env.DEVELOPER_EMAILS,
   APP_BASE_URL: process.env.APP_BASE_URL || "https://app.riftpulse.me",
   TRUSTED_ORIGINS: process.env.TRUSTED_ORIGINS || "https://app.riftpulse.me,https://riftpulse.me",
   TWITCH_CLIENT_ID: process.env.TWITCH_CLIENT_ID,
