@@ -27,6 +27,8 @@ export interface Env {
   PAIRING_HMAC_KEY?: string;
   /** Separate Better Auth signing key. Never reuse the pairing key. */
   BETTER_AUTH_SECRET?: string;
+  /** Shared HMAC key for allowlisted developer-email sessions across Cloudflare and Railway. */
+  DEVELOPER_SESSION_SECRET?: string;
   /** Resend API key; configure as a Railway secret. */
   RESEND_API_KEY?: string;
   /** Verified sender identity on the Resend domain, e.g. RiftPulse <no-reply@riftpulse.me>. */

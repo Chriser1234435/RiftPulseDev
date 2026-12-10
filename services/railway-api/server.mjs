@@ -2,6 +2,7 @@ import { createServer } from "node:http";
 import { createHash } from "node:crypto";
 import { createAuth } from "../../src/auth.ts";
 import worker from "../../src/index.ts";
+import { getDeveloperSession } from "../../src/developer-session.ts";
 import { WebSocketServer } from "ws";
 import { startTikTokEulerConnector } from "./tiktok-euler.mjs";
 
@@ -183,10 +184,16 @@ server.on("upgrade", async (req, socket, head) => {
         "SELECT devices.account_id AS accountId FROM devices JOIN accounts ON accounts.id = devices.account_id WHERE devices.credential_digest = ? AND devices.revoked_at IS NULL AND accounts.status = 'active' LIMIT 1",
       ).bind(credentialDigest).first("accountId");
     } else {
-      const auth = createAuth(env);
-      if (!auth) return socket.destroy();
-      const session = await auth.api.getSession({ headers });
-      accountId = session?.user?.id ?? null;
+      const developerRequest = new Request("https://app.riftpulse.me/api/v1/realtime", { headers });
+      const developerSession = await getDeveloperSession(developerRequest, env);
+      if (developerSession) {
+        accountId = developerSession.userId;
+      } else {
+        const auth = createAuth(env);
+        if (!auth) return socket.destroy();
+        const session = await auth.api.getSession({ headers });
+        accountId = session?.user?.id ?? null;
+      }
     }
     if (!accountId) return socket.destroy();
     wss.handleUpgrade(req, socket, head, (ws) => {

@@ -1,8 +1,10 @@
 import type { Env } from "./env.ts";
 import { createAuth } from "./auth.ts";
+import { getDeveloperSession } from "./developer-session.ts";
 
 const HEADERS = { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" };
 const PREMIUM_OFFER = "premium_monthly";
+const PREMIUM_YEARLY_OFFER = "premium_yearly";
 const TTS_PASS_OFFER = "tts_24h";
 
 type PaddlePrice = {
@@ -33,6 +35,8 @@ function trustedOrigin(request: Request, env: Env): boolean {
   });
 }
 async function signedInAccount(request: Request, env: Env): Promise<string | null> {
+  const developerSession = await getDeveloperSession(request, env);
+  if (developerSession) return developerSession.userId;
   const auth = createAuth(env);
   if (!auth) return null;
   const session = await auth.api.getSession({ headers: request.headers });
@@ -56,6 +60,10 @@ async function paddleRequest(
   if (init.body !== undefined) headers.set("content-type", "application/json");
   const response = await fetch(paddleApiBase(env) + endpoint, { ...init, headers });
   const result = await response.json().catch(() => null) as Record<string, unknown> | null;
+  if (!response.ok) {
+    const error = result?.error && typeof result.error === "object" ? result.error as Record<string, unknown> : {};
+    console.warn("paddle_api_request_failed", JSON.stringify({ endpoint, status: response.status, code: error.code ?? null, type: error.type ?? null }));
+  }
   return response.ok ? result : null;
 }
 function dataObject(value: Record<string, unknown> | null): Record<string, unknown> | null {
@@ -86,7 +94,7 @@ export async function verifyPaddleSignature(payload: string, header: string, sec
   const timestampText = fields.find(value => value.startsWith("ts="))?.slice(3);
   const timestamp = Number(timestampText);
   const signatures = fields.filter(value => value.startsWith("h1=")).map(value => value.slice(3));
-  if (!Number.isInteger(timestamp) || signatures.length === 0 || Math.abs(Date.now() / 1000 - timestamp) > 300) return false;
+  if (!Number.isInteger(timestamp) || signatures.length === 0 || Math.abs(Date.now() / 1000 - timestamp) > 5) return false;
   const key = await crypto.subtle.importKey(
     "raw", new TextEncoder().encode(secret), { name: "HMAC", hash: "SHA-256" }, false, ["sign"],
   );
@@ -99,27 +107,42 @@ export async function verifyPaddleSignature(payload: string, header: string, sec
     return difference === 0;
   });
 }
-async function readPrice(env: Env, priceId: string | undefined): Promise<{
-  id: string; amount: string; currencyCode: string; interval: string | null; formatted: string;
-} | null> {
-  if (!priceId) return null;
-  const result = dataObject(await paddleRequest(env, "/prices/" + encodeURIComponent(priceId)));
-  if (!result || typeof result.id !== "string" || !result.unit_price || typeof result.unit_price !== "object") return null;
+export function parsePaddlePrice(
+  result: Record<string, unknown> | null,
+  priceId: string,
+  expected: "premium_monthly" | "premium_yearly" | "tts_24h",
+): { id: string; amount: string; currencyCode: string; interval: string | null; formatted: string } | null {
+  if (!result || result.id !== priceId || result.status !== "active"
+    || !result.unit_price || typeof result.unit_price !== "object") return null;
   const unit = result.unit_price as Record<string, unknown>;
-  const amount = typeof unit.amount === "string" ? unit.amount : "";
-  const currencyCode = typeof unit.currency_code === "string" ? unit.currency_code : "USD";
+  const amount = typeof unit.amount === "string" && /^\d+$/.test(unit.amount) ? unit.amount : "";
+  const currencyCode = typeof unit.currency_code === "string" ? unit.currency_code : "";
   const numeric = Number(amount);
-  if (!Number.isFinite(numeric) || numeric < 0) return null;
-  const fractionDigits = new Intl.NumberFormat("en-US", {
-    style: "currency", currency: currencyCode,
-  }).resolvedOptions().maximumFractionDigits ?? 2;
-  const formatted = new Intl.NumberFormat("en-US", {
-    style: "currency", currency: currencyCode,
-  }).format(numeric / (10 ** fractionDigits));
+  if (!amount || !/^[A-Z]{3}$/.test(currencyCode) || !Number.isSafeInteger(numeric) || numeric < 0) return null;
+
   const cycle = result.billing_cycle && typeof result.billing_cycle === "object"
     ? result.billing_cycle as Record<string, unknown> : null;
-  const interval = typeof cycle?.interval === "string" ? cycle.interval : null;
-  return { id: priceId, amount, currencyCode, interval, formatted };
+  if (expected === "premium_monthly"
+    ? cycle?.interval !== "month" || cycle.frequency !== 1
+    : expected === "premium_yearly"
+      ? cycle?.interval !== "year" || cycle.frequency !== 1
+      : cycle !== null) return null;
+
+  try {
+    const formatter = new Intl.NumberFormat("en-US", { style: "currency", currency: currencyCode });
+    const fractionDigits = formatter.resolvedOptions().maximumFractionDigits ?? 2;
+    // Paddle amounts are expressed in the currency's lowest denomination.
+    const formatted = formatter.format(numeric / (10 ** fractionDigits));
+    const interval = typeof cycle?.interval === "string" ? cycle.interval : null;
+    return { id: priceId, amount, currencyCode, interval, formatted };
+  } catch {
+    return null;
+  }
+}
+async function readPrice(env: Env, priceId: string | undefined, expected: "premium_monthly" | "premium_yearly" | "tts_24h") {
+  if (!priceId) return null;
+  const result = dataObject(await paddleRequest(env, "/prices/" + encodeURIComponent(priceId)));
+  return parsePaddlePrice(result, priceId, expected);
 }
 async function entitlementState(env: Env, accountId: string) {
   const [entitlement, passRows] = await Promise.all([
@@ -148,17 +171,52 @@ async function billingCatalog(request: Request, env: Env, requestId: string): Pr
   const accountId = await signedInAccount(request, env);
   if (!accountId) return json(401, { error: { code: "authentication_required", message: "Sign in to view your RiftPulse plan.", requestId } });
   if (!env.DB) return json(503, { error: { code: "database_unavailable", message: "Billing storage is unavailable.", requestId } });
-  const [premium, ttsPass, state] = await Promise.all([
-    readPrice(env, env.PADDLE_PREMIUM_PRICE_ID),
-    readPrice(env, env.PADDLE_TTS_24H_PRICE_ID),
+  const [premium, premiumYearly, ttsPass, state] = await Promise.all([
+    readPrice(env, env.PADDLE_PREMIUM_PRICE_ID, PREMIUM_OFFER),
+    readPrice(env, env.PADDLE_PREMIUM_YEARLY_PRICE_ID, PREMIUM_YEARLY_OFFER),
+    readPrice(env, env.PADDLE_TTS_24H_PRICE_ID, TTS_PASS_OFFER),
     entitlementState(env, accountId),
   ]);
+  const checkoutInfrastructureReady = !!env.PADDLE_API_KEY && !!env.PADDLE_CLIENT_TOKEN && !!env.PADDLE_WEBHOOK_SECRET;
+  const checks = {
+    apiKeyConfigured: !!env.PADDLE_API_KEY,
+    clientTokenConfigured: !!env.PADDLE_CLIENT_TOKEN,
+    webhookSecretConfigured: !!env.PADDLE_WEBHOOK_SECRET,
+    premiumPriceIdConfigured: !!env.PADDLE_PREMIUM_PRICE_ID,
+    premiumPriceVerified: !!premium,
+    premiumMonthlyPriceIdConfigured: !!env.PADDLE_PREMIUM_PRICE_ID,
+    premiumMonthlyPriceVerified: !!premium,
+    premiumYearlyPriceIdConfigured: !!env.PADDLE_PREMIUM_YEARLY_PRICE_ID,
+    premiumYearlyPriceVerified: !!premiumYearly,
+    ttsPassPriceIdConfigured: !!env.PADDLE_TTS_24H_PRICE_ID,
+    ttsPassPriceVerified: !!ttsPass,
+  };
+  const premiumMonthlyReady = checkoutInfrastructureReady && checks.premiumMonthlyPriceVerified;
+  const premiumYearlyReady = checkoutInfrastructureReady && checks.premiumYearlyPriceVerified;
+  const ttsPassReady = checkoutInfrastructureReady && checks.ttsPassPriceVerified;
+  const billingReady = premiumMonthlyReady && premiumYearlyReady && ttsPassReady;
   return json(200, {
     provider: "paddle",
     environment: env.PADDLE_ENV === "live" ? "live" : "sandbox",
     clientToken: env.PADDLE_CLIENT_TOKEN ?? null,
-    billingReady: !!env.PADDLE_API_KEY && !!env.PADDLE_WEBHOOK_SECRET && !!env.PADDLE_CLIENT_TOKEN && !!premium && !!ttsPass,
-    prices: { premium, ttsPass },
+    billingReady,
+    premiumMonthlyReady,
+    premiumYearlyReady,
+    ttsPassReady,
+    checks,
+    webhookEndpoint: appBase(env) + "/api/v1/billing/paddle/webhook",
+    webhookEvents: [
+      "transaction.completed",
+      "subscription.created",
+      "subscription.activated",
+      "subscription.updated",
+      "subscription.canceled",
+      "subscription.past_due",
+      "subscription.paused",
+      "subscription.resumed",
+      "subscription.trialing",
+    ],
+    prices: { premium, premiumMonthly: premium, premiumYearly, ttsPass },
     ...state,
   });
 }
@@ -183,13 +241,15 @@ async function createCheckout(request: Request, env: Env, requestId: string): Pr
   }
   const body = await request.json().catch(() => null) as Record<string, unknown> | null;
   const offer = body?.offer;
-  if (offer !== PREMIUM_OFFER && offer !== TTS_PASS_OFFER) {
+  if (offer !== PREMIUM_OFFER && offer !== PREMIUM_YEARLY_OFFER && offer !== TTS_PASS_OFFER) {
     return json(400, { error: { code: "invalid_offer", message: "Choose a supported RiftPulse offer.", requestId } });
   }
-  const priceId = offer === PREMIUM_OFFER ? env.PADDLE_PREMIUM_PRICE_ID : env.PADDLE_TTS_24H_PRICE_ID;
+  const priceId = offer === PREMIUM_OFFER ? env.PADDLE_PREMIUM_PRICE_ID
+    : offer === PREMIUM_YEARLY_OFFER ? env.PADDLE_PREMIUM_YEARLY_PRICE_ID
+      : env.PADDLE_TTS_24H_PRICE_ID;
   if (!priceId) return json(503, { error: { code: "price_not_configured", message: "This offer is not available yet.", requestId } });
   const state = await entitlementState(env, accountId);
-  if (offer === PREMIUM_OFFER && state.tier === "premium") {
+  if ((offer === PREMIUM_OFFER || offer === PREMIUM_YEARLY_OFFER) && state.tier === "premium") {
     return json(409, { error: { code: "premium_already_active", message: "Premium is already active on this account.", requestId } });
   }
   if (offer === TTS_PASS_OFFER && state.tier === "premium") {
@@ -207,7 +267,7 @@ async function createCheckout(request: Request, env: Env, requestId: string): Pr
   const transactionBody: Record<string, unknown> = {
     items: [{ price_id: priceId, quantity: 1 }],
     collection_mode: "automatic",
-    checkout: { url: appBase(env) + "/pricing" },
+    checkout: { url: appBase(env) + "/pricing?payment=complete&offer=" + encodeURIComponent(offer) },
     custom_data: {
       riftpulse_account_id: accountId,
       riftpulse_offer_key: offer,
@@ -266,7 +326,7 @@ async function processSubscriptionEvent(
 ): Promise<void> {
   if (!env.DB) throw new Error("database_unavailable");
   const subscriptionId = typeof object.id === "string" ? object.id : "";
-  if (!subscriptionId) return;
+  if (!subscriptionId) { console.warn("paddle_subscription_event_ignored", JSON.stringify({ reason: "missing_subscription_id" })); return; }
   const metadata = customData(object);
   let accountId = typeof metadata.riftpulse_account_id === "string" ? metadata.riftpulse_account_id : "";
   if (!accountId) {
@@ -275,9 +335,10 @@ async function processSubscriptionEvent(
     ).bind(subscriptionId).first<{ accountId: string }>();
     accountId = prior?.accountId ?? "";
   }
-  if (!accountId) return;
+  if (!accountId) { console.warn("paddle_subscription_event_ignored", JSON.stringify({ reason: "missing_account_custom_data", hasSubscriptionId: true })); return; }
   const prices = itemPriceIds(object);
-  if (!env.PADDLE_PREMIUM_PRICE_ID || !prices.includes(env.PADDLE_PREMIUM_PRICE_ID)) return;
+  const acceptedPremiumPriceIds = [env.PADDLE_PREMIUM_PRICE_ID, env.PADDLE_PREMIUM_YEARLY_PRICE_ID].filter((value): value is string => !!value);
+  if (!acceptedPremiumPriceIds.some(priceId => prices.includes(priceId))) { console.warn("paddle_subscription_event_ignored", JSON.stringify({ reason: "premium_price_not_in_subscription_items", itemCount: prices.length, monthlyPriceConfigured: !!env.PADDLE_PREMIUM_PRICE_ID, yearlyPriceConfigured: !!env.PADDLE_PREMIUM_YEARLY_PRICE_ID })); return; }
   const paddleStatus = typeof object.status === "string" ? object.status : "";
   const isActive = paddleStatus === "active" || paddleStatus === "trialing";
   const status = isActive ? "active" : paddleStatus === "canceled" ? "canceled"
@@ -305,7 +366,10 @@ async function processPassPurchase(env: Env, object: Record<string, unknown>): P
   const accountId = typeof metadata.riftpulse_account_id === "string" ? metadata.riftpulse_account_id : "";
   const offer = typeof metadata.riftpulse_offer_key === "string" ? metadata.riftpulse_offer_key : "";
   const transactionId = typeof object.id === "string" ? object.id : "";
-  if (!accountId || offer !== TTS_PASS_OFFER || !transactionId || !itemPriceIds(object).includes(env.PADDLE_TTS_24H_PRICE_ID)) return;
+  if (!accountId || offer !== TTS_PASS_OFFER || !transactionId || !itemPriceIds(object).includes(env.PADDLE_TTS_24H_PRICE_ID)) {
+    console.warn("paddle_tts_pass_event_ignored", JSON.stringify({ hasAccountCustomData: !!accountId, offerMatches: offer === TTS_PASS_OFFER, hasTransactionId: !!transactionId, priceConfigured: !!env.PADDLE_TTS_24H_PRICE_ID, priceMatches: !!env.PADDLE_TTS_24H_PRICE_ID && itemPriceIds(object).includes(env.PADDLE_TTS_24H_PRICE_ID) }));
+    return;
+  }
   const now = new Date();
   const current = await env.DB.prepare(
     "SELECT MAX(expires_at) AS expiresAt FROM account_passes WHERE account_id = ? AND pass_key = ? AND status = 'active' AND expires_at > ?",
@@ -324,10 +388,18 @@ async function handleWebhook(request: Request, env: Env, requestId: string): Pro
     return json(503, { error: { code: "webhook_not_configured", message: "Paddle webhook storage is not configured.", requestId } });
   }
   const payload = await request.text();
-  if (new TextEncoder().encode(payload).byteLength > 256 * 1024) {
+  const signatureHeader = request.headers.get("paddle-signature") ?? "";
+  const payloadBytes = new TextEncoder().encode(payload).byteLength;
+  console.info("paddle_webhook_received", JSON.stringify({ method: request.method, hasSignatureHeader: !!signatureHeader, payloadBytes, environment: env.PADDLE_ENV === "live" ? "live" : "sandbox" }));
+  if (payloadBytes > 256 * 1024) {
     return json(413, { error: { code: "webhook_too_large", message: "Webhook payload exceeds the size limit.", requestId } });
   }
-  if (!await verifyPaddleSignature(payload, request.headers.get("paddle-signature") ?? "", env.PADDLE_WEBHOOK_SECRET)) {
+  const signatureValid = await verifyPaddleSignature(payload, signatureHeader, env.PADDLE_WEBHOOK_SECRET);
+  if (!signatureValid) {
+    const timestampText = signatureHeader.split(";").map(value => value.trim()).find(value => value.startsWith("ts="))?.slice(3);
+    const timestamp = Number(timestampText);
+    const timestampSkewSeconds = Number.isFinite(timestamp) ? Math.round(Math.abs(Date.now() / 1000 - timestamp) * 100) / 100 : null;
+    console.warn("paddle_webhook_signature_rejected", JSON.stringify({ hasSignatureHeader: !!signatureHeader, timestampSkewSeconds, reason: !signatureHeader ? "missing_signature_header" : timestampSkewSeconds !== null && timestampSkewSeconds > 5 ? "timestamp_outside_five_second_tolerance" : "signature_mismatch" }));
     return json(400, { error: { code: "invalid_webhook_signature", message: "Paddle webhook signature verification failed.", requestId } });
   }
   let event: Record<string, unknown>;
@@ -339,6 +411,7 @@ async function handleWebhook(request: Request, env: Env, requestId: string): Pro
   const object = event.data && typeof event.data === "object" && !Array.isArray(event.data)
     ? event.data as Record<string, unknown> : {};
   if (!eventId || !eventType) return json(400, { error: { code: "invalid_webhook_payload", message: "Paddle event ID and type are required.", requestId } });
+  console.info("paddle_webhook_signature_verified", JSON.stringify({ eventType, hasEventId: !!eventId, occurredAtPresent: !!occurredAt }));
   const prior = await env.DB.prepare("SELECT event_id FROM paddle_webhook_events WHERE event_id = ? LIMIT 1")
     .bind(eventId).first<{ event_id: string }>();
   if (prior) return json(200, { received: true, duplicate: true });
@@ -353,7 +426,8 @@ async function handleWebhook(request: Request, env: Env, requestId: string): Pro
     ).bind(eventId, eventType, occurredAt, new Date().toISOString()).run();
     if (!saved.success) throw new Error("webhook_event_write_failed");
     return json(200, { received: true });
-  } catch {
+  } catch (cause) {
+    console.error("paddle_webhook_processing_failed", JSON.stringify({ eventType, reason: cause instanceof Error ? cause.message : "unknown_error" }));
     return json(500, { error: { code: "webhook_processing_failed", message: "Paddle event could not be processed. Paddle may retry this notification.", requestId } });
   }
 }

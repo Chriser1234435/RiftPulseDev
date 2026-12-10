@@ -12,13 +12,54 @@ import { beginTwitchOAuth, completeTwitchOAuth } from "../packages/shared/src/tw
 import { decryptProviderToken, encryptProviderToken } from "../packages/shared/src/provider-token-vault.ts";
 import { disconnectProvider, ensureFreshTwitchProviderTokens, persistProviderTokens, readProviderTokens } from "../packages/shared/src/provider-connections.ts";
 import { claimPairingChallenge, createPairingChallenge, digestDeviceCredential } from "../packages/shared/src/pairing.ts";
+import { DAILY_WHEEL_ROLL_RANGE, DAILY_WHEEL_PRIZES, selectDailyWheelPrize } from "../packages/shared/src/daily-wheel.ts";
+import { requestDailyWheelDiscount } from "../packages/shared/src/daily-wheel-paddle.ts";
 import { createAuth } from "./auth.ts";
 import { handleAudioRequest } from "./audio.ts";
 import { handleBillingRequest } from "./billing.ts";
+import {
+  createDeveloperSessionToken,
+  DEVELOPER_SESSION_COOKIE,
+  DEVELOPER_SESSION_SECONDS,
+  ensureDeveloperAccount,
+  getDeveloperSession,
+  getDeveloperSessionEmail,
+  isDeveloperEmail,
+} from "./developer-session.ts";
 export { ChatRoom } from "./chat-room.ts";
 
 const VERSION = "0.1.0-dev";
 const JSON_HEADERS = { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" };
+const PRELAUNCH_HTML = "\u003c!doctype html\u003e\n\u003chtml lang=\"en\"\u003e\n\u003chead\u003e\n\u003cmeta charset=\"utf-8\"\u003e\n\u003cmeta name=\"viewport\" content=\"width=device-width,initial-scale=1,viewport-fit=cover\"\u003e\n\u003cmeta name=\"robots\" content=\"noindex,nofollow\"\u003e\n\u003cmeta name=\"theme-color\" content=\"#05040a\"\u003e\n\u003ctitle\u003eRiftPulse &mdash; Coming Soon\u003c/title\u003e\n\u003cstyle\u003e\n*{box-sizing:border-box}\n:root{color-scheme:dark;--pink:#e000ff;--violet:#853cff;--cyan:#00e9ef;--muted:#aaa9bc}\nhtml,body{margin:0;min-height:100%;background:#05040a;color:#f7f5ff;font-family:Inter,ui-sans-serif,system-ui,-apple-system,BlinkMacSystemFont,\"Segoe UI\",sans-serif}\nbody{min-height:100vh;overflow-x:hidden;background:radial-gradient(ellipse at 14% 15%,rgba(203,0,255,.18),transparent 36%),radial-gradient(ellipse at 88% 82%,rgba(0,226,239,.14),transparent 38%),#05040a}\nbody:before,body:after{content:\"\";position:fixed;z-index:0;pointer-events:none;width:36vw;height:36vw;min-width:260px;min-height:260px;border-radius:50%;filter:blur(90px);opacity:.17;animation:drift 12s ease-in-out infinite alternate}\nbody:before{background:#c600ff;top:-19vw;left:-14vw}\nbody:after{background:#00dce9;right:-17vw;bottom:-19vw;animation-delay:-5s}\n@keyframes drift{to{transform:translate3d(5vw,4vh,0) scale(1.12)}}\n.shell{position:relative;z-index:1;min-height:100vh;display:grid;place-items:center;padding:28px}\n.panel{position:relative;width:min(100%,700px);padding:clamp(28px,6vw,64px);overflow:hidden;text-align:center;border:1px solid rgba(180,126,255,.25);border-radius:32px;background:linear-gradient(145deg,rgba(17,13,28,.94),rgba(7,8,15,.97));box-shadow:0 30px 110px rgba(0,0,0,.58),inset 0 1px rgba(255,255,255,.04)}\n.panel:before{content:\"\";position:absolute;inset:0 10% auto;height:1px;background:linear-gradient(90deg,transparent,var(--pink),var(--cyan),transparent);opacity:.9}\n.logo{display:block;width:min(44vw,230px);height:auto;margin:0 auto 20px;mix-blend-mode:screen;filter:drop-shadow(0 0 30px rgba(166,35,255,.22))}\n.eyebrow{font-size:10px;font-weight:850;letter-spacing:.3em;color:#c8a2ff;text-transform:uppercase}\n.rule{width:112px;height:2px;margin:22px auto 28px;border-radius:9px;background:linear-gradient(90deg,var(--pink),#924cff,var(--cyan));box-shadow:0 0 22px rgba(176,45,255,.6)}\nh1{font-size:clamp(40px,8vw,70px);line-height:.98;letter-spacing:-.065em;margin:0 0 21px;background:linear-gradient(100deg,#fff 8%,#e8c4ff 42%,#72f8fa 100%);-webkit-background-clip:text;background-clip:text;color:transparent}\np{max-width:480px;margin:0 auto;color:var(--muted);font-size:15px;line-height:1.8}\n.date{display:inline-flex;flex-direction:column;gap:8px;margin:32px auto 25px;padding:17px 30px;border:1px solid rgba(174,100,255,.35);border-radius:16px;background:linear-gradient(120deg,rgba(183,34,255,.10),rgba(0,227,239,.07));box-shadow:inset 0 1px rgba(255,255,255,.035)}\n.date span{font-size:9px;font-weight:850;letter-spacing:.25em;color:#b9a0dc}\n.date strong{font-size:21px;letter-spacing:.06em;color:#fff}\n.access{display:inline-flex;align-items:center;justify-content:center;gap:10px;margin-top:29px;padding:13px 20px;border:1px solid rgba(0,231,239,.42);border-radius:12px;color:#f9f6ff;text-decoration:none;font-weight:800;font-size:12px;letter-spacing:.04em;background:linear-gradient(100deg,rgba(195,0,255,.16),rgba(0,226,239,.10));transition:transform .2s,border-color .2s,box-shadow .2s}\n.access:hover{transform:translateY(-2px);border-color:var(--cyan);box-shadow:0 0 26px rgba(0,220,239,.15)}\n.access span{font-size:17px;color:var(--cyan)}\n.footer{margin-top:27px;font-size:9px;font-weight:800;letter-spacing:.24em;color:#66647a}\n@media(max-width:520px){.shell{padding:15px}.panel{padding:34px 22px 29px;border-radius:23px}.logo{width:min(49vw,190px);margin-bottom:18px}.eyebrow{font-size:9px;letter-spacing:.22em}h1{font-size:clamp(39px,11vw,54px)}p{font-size:13px}.date{margin:27px auto 18px;padding:15px 22px}.date strong{font-size:18px}.access{margin-top:23px}}\n@media(prefers-reduced-motion:reduce){*,*:before,*:after{animation:none!important;transition:none!important}}\n\u003c/style\u003e\n\u003c/head\u003e\n\u003cbody\u003e\n\u003cmain class=\"shell\"\u003e\n\u003csection class=\"panel\"\u003e\n\u003cimg class=\"logo\" src=\"/branding/riftpulse-logo.webp\" alt=\"RiftPulse logo\"\u003e\n\u003cdiv class=\"eyebrow\"\u003eTHE NEXT BEAT IS ALMOST HERE\u003c/div\u003e\n\u003cdiv class=\"rule\"\u003e\u003c/div\u003e\n\u003ch1\u003eYou are too early.\u003c/h1\u003e\n\u003cp\u003eRiftPulse is getting ready for launch. We are putting the finishing touches on the experience before opening the doors.\u003c/p\u003e\n\u003cdiv class=\"date\"\u003e\u003cspan\u003ePUBLIC RELAUNCH\u003c/span\u003e\u003cstrong\u003eDECEMBER 26, 2026\u003c/strong\u003e\u003c/div\u003e\n\u003cp\u003eThanks for being here before the first beat drops.\u003c/p\u003e\n\u003ca class=\"access\" href=\"/developer-access\"\u003ePrivate developer sign in \u003cspan aria-hidden=\"true\"\u003e&rarr;\u003c/span\u003e\u003c/a\u003e\n\u003cdiv class=\"footer\"\u003eRIFTPULSE \u0026nbsp;&middot;\u0026nbsp; BUILT FOR THE BEAT\u003c/div\u003e\n\u003c/section\u003e\n\u003c/main\u003e\n\u003c/body\u003e\n\u003c/html\u003e";
+const DEVELOPER_ACCESS_HTML = "\u003c!doctype html\u003e\n\u003chtml lang=\"en\"\u003e\n\u003chead\u003e\n\u003cmeta charset=\"utf-8\"\u003e\n\u003cmeta name=\"viewport\" content=\"width=device-width,initial-scale=1,viewport-fit=cover\"\u003e\n\u003cmeta name=\"robots\" content=\"noindex,nofollow\"\u003e\n\u003cmeta name=\"theme-color\" content=\"#05040a\"\u003e\n\u003ctitle\u003eRiftPulse - Developer Access\u003c/title\u003e\n\u003cstyle\u003e\n*{box-sizing:border-box}\n:root{color-scheme:dark;--pink:#e000ff;--cyan:#00e9ef;--muted:#aaa9bc}\nhtml,body{margin:0;min-height:100%;background:#05040a;color:#f7f5ff;font-family:Inter,ui-sans-serif,system-ui,-apple-system,BlinkMacSystemFont,\"Segoe UI\",sans-serif}\nbody{min-height:100vh;background:radial-gradient(ellipse at 15% 15%,rgba(203,0,255,.17),transparent 38%),radial-gradient(ellipse at 90% 85%,rgba(0,226,239,.12),transparent 38%),#05040a}\n.shell{min-height:100vh;display:grid;place-items:center;padding:18px}\n.panel{position:relative;width:min(100%,460px);padding:clamp(24px,5vw,38px);border:1px solid rgba(180,126,255,.25);border-radius:25px;background:linear-gradient(145deg,rgba(17,13,28,.96),rgba(7,8,15,.98));box-shadow:0 28px 100px rgba(0,0,0,.58)}\n.panel:before{content:\"\";position:absolute;inset:0 12% auto;height:1px;background:linear-gradient(90deg,transparent,var(--pink),var(--cyan),transparent)}\n.logo{display:block;width:112px;height:auto;margin:0 auto 15px;mix-blend-mode:screen;filter:drop-shadow(0 0 20px rgba(166,35,255,.18))}\n.eyebrow{text-align:center;font-size:9px;font-weight:850;letter-spacing:.27em;color:#c8a2ff;text-transform:uppercase}\nh1{text-align:center;font-size:32px;letter-spacing:-.05em;margin:10px 0 9px;background:linear-gradient(100deg,#fff,#d8b0ff 55%,#76f6fa);-webkit-background-clip:text;background-clip:text;color:transparent}\n.intro{text-align:center;color:var(--muted);font-size:13px;line-height:1.7;margin:0 0 22px}\n.field{display:grid;gap:9px;margin:0 0 15px}\n.field label{font-size:10px;color:#d3cce0;font-weight:800;letter-spacing:.12em}\n.field input{width:100%;padding:14px;border:1px solid #393044;border-radius:10px;background:#0b0912;color:#fff;font:inherit;font-size:15px;outline:none}\n.field input:focus{border-color:#a54aff;box-shadow:0 0 0 3px rgba(165,74,255,.13)}\n.submit{display:flex;align-items:center;justify-content:center;width:100%;padding:14px;border:1px solid rgba(0,231,239,.45);border-radius:10px;background:linear-gradient(100deg,#a800d8,#693de8 55%,#00aebc);color:#fff;font:inherit;font-size:13px;font-weight:850;cursor:pointer;transition:transform .18s,filter .18s}\n.submit:hover{transform:translateY(-1px);filter:brightness(1.1)}\n.submit:disabled{opacity:.55;cursor:wait;transform:none}\n.status{min-height:20px;margin:13px 2px 0;color:#b8a8ce;font-size:11px;line-height:1.55;text-align:center}\n.status[data-kind=\"error\"]{color:#ff9ab6}\n.status[data-kind=\"success\"]{color:#7af0cb}\n.back{display:block;margin-top:17px;text-align:center;color:#9993a9;text-decoration:none;font-size:11px}\n.back:hover{color:#fff}\n.small{margin-top:16px;color:#686477;font-size:10px;text-align:center;line-height:1.5}\n@media(max-width:520px){.shell{padding:12px}.panel{padding:25px 19px 22px;border-radius:20px}.logo{width:96px}h1{font-size:28px}}\n@media(prefers-reduced-motion:reduce){*{transition:none!important}}\n\u003c/style\u003e\n\u003c/head\u003e\n\u003cbody\u003e\n\u003cmain class=\"shell\"\u003e\n\u003csection class=\"panel\"\u003e\n\u003cimg class=\"logo\" src=\"/branding/riftpulse-logo.webp\" alt=\"RiftPulse logo\"\u003e\n\u003cdiv class=\"eyebrow\"\u003ePRIVATE DEVELOPER ACCESS\u003c/div\u003e\n\u003ch1\u003eWelcome back.\u003c/h1\u003e\n\u003cp class=\"intro\"\u003eEnter your approved developer email to open the RiftPulse preview.\u003c/p\u003e\n\u003cform id=\"login-form\" novalidate\u003e\n\u003cdiv class=\"field\"\u003e\n\u003clabel for=\"developer-email\"\u003eDEVELOPER EMAIL\u003c/label\u003e\n\u003cinput id=\"developer-email\" name=\"email\" type=\"email\" maxlength=\"254\" autocomplete=\"username\" autocapitalize=\"none\" spellcheck=\"false\" placeholder=\"Enter your email address\" required\u003e\n\u003c/div\u003e\n\u003cbutton class=\"submit\" id=\"login-button\" type=\"submit\"\u003eLogin\u003c/button\u003e\n\u003cdiv class=\"status\" id=\"status\" role=\"status\" aria-live=\"polite\"\u003e\u003c/div\u003e\n\u003c/form\u003e\n\u003ca class=\"back\" href=\"/\"\u003e\u0026#8592; Back to the waiting page\u003c/a\u003e\n\u003cdiv class=\"small\"\u003ePrivate access is limited to approved developer email addresses.\u003c/div\u003e\n\u003c/section\u003e\n\u003c/main\u003e\n\u003cscript\u003e\nconst form=document.getElementById(\"login-form\");\nconst emailInput=document.getElementById(\"developer-email\");\nconst loginButton=document.getElementById(\"login-button\");\nconst statusLine=document.getElementById(\"status\");\nform.addEventListener(\"submit\",async event=\u003e{\n  event.preventDefault();\n  const email=emailInput.value.trim().toLowerCase();\n  if(!emailInput.checkValidity()){statusLine.dataset.kind=\"error\";statusLine.textContent=\"Enter a valid email address.\";emailInput.focus();return;}\n  loginButton.disabled=true;\n  loginButton.textContent=\"Logging in...\";\n  statusLine.dataset.kind=\"info\";\n  statusLine.textContent=\"Checking developer access...\";\n  try{\n    const response=await fetch(\"/api/v1/developer-access/login\",{\n      method:\"POST\",\n      credentials:\"include\",\n      cache:\"no-store\",\n      headers:{\"content-type\":\"application/json\"},\n      body:JSON.stringify({email})\n    });\n    const data=await response.json().catch(()=\u003e({}));\n    if(!response.ok||data.authorized!==true){\n      throw new Error(data.error?.message||\"That email is not approved for developer access.\");\n    }\n    statusLine.dataset.kind=\"success\";\n    statusLine.textContent=\"Access approved. Opening RiftPulse...\";\n    window.location.replace(\"/developer-dashboard\");\n  }catch(error){\n    statusLine.dataset.kind=\"error\";\n    statusLine.textContent=error instanceof Error?error.message:\"Login failed. Try again.\";\n    loginButton.disabled=false;\n    loginButton.textContent=\"Login\";\n  }\n});\n\u003c/script\u003e\n\u003c/body\u003e\n\u003c/html\u003e";
+function htmlResponse(html: string): Response {
+  return new Response(html, { status: 200, headers: {
+    "content-type": "text/html; charset=utf-8", "cache-control": "no-store, max-age=0",
+    "cdn-cache-control": "no-store", "pragma": "no-cache", "x-robots-tag": "noindex, nofollow",
+    "referrer-policy": "strict-origin-when-cross-origin", "x-content-type-options": "nosniff"
+  }});
+}
+async function getDeveloperAccess(request: Request, env: Env) {
+  const email = await getDeveloperSessionEmail(request, env);
+  if (!email) return { authorized: false, authenticated: false, email: null as string | null };
+  return { authorized: true, authenticated: true, email };
+}
+
+function isPublicServiceApi(request: Request): boolean {
+  const path = new URL(request.url).pathname;
+  const method = request.method.toUpperCase();
+  if (path.startsWith("/api/v1/device/")) return true;
+  if (path === "/api/v1/pairing/challenges" && method === "POST") return true;
+  if (path === "/api/v1/pairing/challenges/create" && method === "GET") return true;
+  if (path === "/api/v1/pairing/resume" && method === "POST") return true;
+  if (/^\/api\/v1\/pairing\/challenges\/[0-9a-f-]{36}$/i.test(path) && method === "GET") return true;
+  if (path === "/api/v1/providers/tiktok/ingest" && method === "POST") return true;
+  if (path === "/api/v1/providers/twitch/webhook" && method === "POST") return true;
+  if (path === "/api/v1/internal/tiktok/accounts" && method === "GET") return true;
+  if (path === "/api/v1/internal/tiktok/status" && method === "POST") return true;
+  if (path === "/api/v1/billing/paddle/webhook" && method === "POST") return true;
+  return false;
+}
 
 function jsonError(status: number, code: string, message: string, requestId?: string): Response {
   return Response.json({ error: { code, message, ...(requestId ? { requestId } : {}) } }, {
@@ -38,15 +79,19 @@ async function readJson(request: Request): Promise<unknown> {
   try { return JSON.parse(raw) as unknown; } catch { throw new Error("invalid_json"); }
 }
 
-type AuthContext = { ok: true; userId: string; auth: any } |
+type AuthContext = { ok: true; userId: string; email: string; auth: any } |
   { ok: false; status: 401 | 503; code: string; message: string };
 
 async function getAuthContext(request: Request, env: Env): Promise<AuthContext> {
+  const developerSession = await getDeveloperSession(request, env);
+  if (developerSession) {
+    return { ok: true, userId: developerSession.userId, email: developerSession.email, auth: null };
+  }
   const auth = createAuth(env);
   if (!auth) return { ok: false, status: 503, code: "auth_not_configured", message: "Local authentication is not configured." };
   const session = await auth.api.getSession({ headers: request.headers });
   if (!session?.user?.id) return { ok: false, status: 401, code: "authentication_required", message: "Sign in to RiftPulse to continue." };
-  return { ok: true, userId: session.user.id, auth };
+  return { ok: true, userId: session.user.id, email: typeof session.user.email === "string" ? session.user.email.trim().toLowerCase() : "", auth };
 }
 
 async function getDeviceAuthContext(request: Request, env: Env): Promise<AuthContext> {
@@ -60,7 +105,7 @@ async function getDeviceAuthContext(request: Request, env: Env): Promise<AuthCon
     "SELECT devices.account_id AS accountId FROM devices JOIN accounts ON accounts.id = devices.account_id WHERE devices.credential_digest = ? AND devices.revoked_at IS NULL AND accounts.status = 'active' LIMIT 1",
   ).bind(digest).first<{ accountId: string }>();
   if (!row?.accountId) return { ok: false, status: 401, code: "device_credential_invalid", message: "The paired-device credential is invalid or revoked." };
-  return { ok: true, userId: row.accountId, auth: null };
+  return { ok: true, userId: row.accountId, email: "", auth: null };
 }
 
 async function registerPairingChallenge(input: unknown, env: Env, requestId: string): Promise<Response> {
@@ -404,11 +449,66 @@ function providerRedirect(env: Env, provider: "twitch" | "youtube", status: stri
   });
 }
 
+
+type DailyWheelSpinRow = {
+  segmentIndex: number;
+  prizeKey: "none" | "mystery_preview" | "tts_24h" | "premium_monthly" | "premium_yearly";
+  prizeLabel: string;
+  rewardStatus: "none" | "pending" | "creating" | "issued" | "failed";
+  couponCode: string | null;
+  spunAt: number;
+  nextSpinAt: number;
+};
+
+function secureDailyWheelRoll(): number {
+  const range = 0x1_0000_0000;
+  const limit = Math.floor(range / DAILY_WHEEL_ROLL_RANGE) * DAILY_WHEEL_ROLL_RANGE;
+  const values = new Uint32Array(1);
+  do { crypto.getRandomValues(values); } while (values[0] >= limit);
+  return values[0] % DAILY_WHEEL_ROLL_RANGE;
+}
+
+async function createDailyWheelDiscount(
+  env: Env,
+  accountId: string,
+  spin: DailyWheelSpinRow,
+): Promise<{ id: string; code: string } | null> {
+  if (spin.prizeKey === "none" || spin.prizeKey === "mystery_preview") return null;
+  const priceId = spin.prizeKey === "tts_24h" ? env.PADDLE_TTS_24H_PRICE_ID
+    : spin.prizeKey === "premium_monthly" ? env.PADDLE_PREMIUM_PRICE_ID
+      : env.PADDLE_PREMIUM_YEARLY_PRICE_ID;
+  if (!env.PADDLE_API_KEY || !priceId) {
+    console.warn("daily_wheel_discount_not_configured", JSON.stringify({
+      reason: !env.PADDLE_API_KEY ? "paddle_api_key_missing" : "wheel_prize_price_missing",
+      prizeKey: spin.prizeKey,
+      paddleEnv: env.PADDLE_ENV ?? "sandbox",
+    }));
+    return null;
+  }
+
+  const result = await requestDailyWheelDiscount({
+    apiKey: env.PADDLE_API_KEY,
+    environment: env.PADDLE_ENV === "live" ? "live" : "sandbox",
+    accountId,
+    prizeKey: spin.prizeKey,
+    prizeLabel: spin.prizeLabel,
+    priceId,
+    spunAt: spin.spunAt,
+  });
+  if (!result.ok) {
+    console.warn("daily_wheel_discount_create_failed", JSON.stringify({
+      ...result,
+      prizeKey: spin.prizeKey,
+    }));
+    return null;
+  }
+  return result.discount;
+}
+
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
     const url = new URL(request.url);
     const requestId = crypto.randomUUID();
-
     // Authentication cookies and CSRF checks are HTTPS-only in production. Redirect
     // browser-facing custom domains and Worker previews before proxying any API calls.
     // Do not redirect Railway's internal upstream host, which terminates TLS separately.
@@ -421,6 +521,117 @@ export default {
       return Response.redirect(url.toString(), 308);
     }
 
+        if (url.pathname === "/branding/riftpulse-logo.webp" && env.ASSETS && (request.method === "GET" || request.method === "HEAD")) {
+      const logoResponse = await env.ASSETS.fetch(request);
+      const headers = new Headers(logoResponse.headers);
+      headers.set("cache-control", "public, max-age=86400, immutable");
+      headers.set("x-content-type-options", "nosniff");
+      return new Response(logoResponse.body, { status: logoResponse.status, headers });
+    }
+    if (env.DEVELOPER_EMAILS?.trim()) {
+    // Route the private login page directly before the SPA asset fallback.
+    const normalizedPath = url.pathname.replace(/\/+$/, "") || "/";
+    if (normalizedPath === "/developer-access") {
+      const access = await getDeveloperAccess(request, env);
+      if (access.authorized) return Response.redirect(new URL("/developer-dashboard", request.url), 302);
+      return htmlResponse(DEVELOPER_ACCESS_HTML);
+    }
+    // Private developer preview. Auth routes stay available for sign-in; signup and
+    // password recovery are restricted to approved developer email addresses.
+    if (url.pathname === "/api/v1/developer-access" && request.method === "GET") {
+      const access = await getDeveloperAccess(request, env);
+      if (!access.authorized) return jsonError(access.authenticated ? 403 : 401,
+        "developer_access_required", "This account is not approved for the RiftPulse developer preview.", requestId);
+      return Response.json({ authorized: true, email: access.email }, { headers: JSON_HEADERS });
+    }
+    if (url.pathname === "/api/v1/developer-access/login" && request.method === "POST") {
+      if (!isTrustedMutationOrigin(request, env)) {
+        return jsonError(403, "untrusted_origin", "Login requests must come from RiftPulse.", requestId);
+      }
+      if (!isJson(request)) return jsonError(415, "content_type_required", "Send a JSON request body.", requestId);
+      let payload: unknown;
+      try { payload = await readJson(request); }
+      catch (error) {
+        const message = error instanceof Error ? error.message : "invalid_json";
+        return message === "body_too_large" ? jsonError(413, "body_too_large", "Request body exceeds 4 KiB.", requestId)
+          : jsonError(400, "invalid_json", "Request body must be valid JSON.", requestId);
+      }
+      if (!payload || typeof payload !== "object" || Array.isArray(payload)) {
+        return jsonError(400, "validation_failed", "Enter your developer email address.", requestId);
+      }
+      const emailValue = (payload as Record<string, unknown>).email;
+      const email = typeof emailValue === "string" ? emailValue.trim().toLowerCase() : "";
+      if (email.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+        return jsonError(400, "validation_failed", "Enter a valid email address.", requestId);
+      }
+      if (!isDeveloperEmail(env, email)) {
+        return jsonError(403, "developer_access_required", "That email is not approved for RiftPulse developer access.", requestId);
+      }
+      const userId = await ensureDeveloperAccount(env, email);
+      if (!userId) {
+        return jsonError(503, "developer_account_unavailable", "Could not create or load this developer account. Check its account status and try again.", requestId);
+      }
+      const token = await createDeveloperSessionToken(env, email);
+      if (!token) {
+        return jsonError(503, "developer_session_not_configured", "Developer session signing is not configured.", requestId);
+      }
+      const cookie = DEVELOPER_SESSION_COOKIE + "=" + token + "; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=" + DEVELOPER_SESSION_SECONDS;
+      return Response.json({ authorized: true, email }, {
+        headers: { ...JSON_HEADERS, "set-cookie": cookie },
+      });
+    }
+    if (url.pathname === "/api/v1/developer-access/logout" && request.method === "POST") {
+      if (!isTrustedMutationOrigin(request, env)) {
+        return jsonError(403, "untrusted_origin", "Logout requests must come from RiftPulse.", requestId);
+      }
+      return Response.json({ loggedOut: true }, {
+        headers: { ...JSON_HEADERS, "set-cookie": DEVELOPER_SESSION_COOKIE + "=; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=0" },
+      });
+    }
+    if (url.pathname.startsWith("/api/auth/")) {
+      const authPath = url.pathname;
+      if (authPath === "/api/auth/sign-up/email" && request.method === "POST") {
+        return jsonError(403, "developer_signup_disabled", "Developer self-signup is disabled. Use the approved email assigned to your developer access.", requestId);
+      }
+      if (authPath === "/api/auth/sign-in/social" || authPath === "/api/auth/callback/google") {
+        return jsonError(404, "google_signin_removed", "Google sign-in has been removed from Developer Access. Use your approved email and the Login button.", requestId);
+      }
+      const isPublicAuthRoute =
+        (authPath === "/api/auth/get-session" && request.method === "GET")
+        || (authPath === "/api/auth/sign-in/email" && request.method === "POST")
+        || (authPath === "/api/auth/sign-in/social" && request.method === "POST")
+        || (authPath === "/api/auth/callback/google" && request.method === "GET")
+        || (authPath === "/api/auth/sign-out" && request.method === "POST")
+        || (authPath === "/api/auth/request-password-reset" && request.method === "POST")
+        || (authPath === "/api/auth/reset-password" && request.method === "POST");
+      if (!isPublicAuthRoute) {
+        const access = await getDeveloperAccess(request, env);
+        if (!access.authorized) return jsonError(access.authenticated ? 403 : 401,
+          "developer_access_required", "This authentication action is restricted to approved developer accounts.", requestId);
+      }
+      if (authPath === "/api/auth/request-password-reset" && request.method === "POST") {
+        const payload = await request.clone().json().catch(() => null) as Record<string, unknown> | null;
+        const email = typeof payload?.email === "string" ? payload.email : "";
+        if (!isDeveloperEmail(env, email)) return jsonError(403, "developer_access_required",
+          "Only approved developer email addresses can request password resets.", requestId);
+      }
+    } else if (url.pathname.startsWith("/api/") && !isPublicServiceApi(request)) {
+      const access = await getDeveloperAccess(request, env);
+      if (!access.authorized) return jsonError(access.authenticated ? 403 : 401,
+        "developer_access_required", "The RiftPulse development API is restricted to approved developer accounts.", requestId);
+    } else if (!url.pathname.startsWith("/api/")) {
+      // The public homepage always stays on the relaunch screen, including for allowlisted
+      // developers. The full dashboard has a separate authenticated entry point.
+      const isRootOAuthCallback = (normalizedPath === "/" || normalizedPath === "/index.html")
+        && url.searchParams.has("state")
+        && (url.searchParams.has("code") || url.searchParams.has("error"));
+      if ((normalizedPath === "/" || normalizedPath === "/index.html") && !isRootOAuthCallback) {
+        return htmlResponse(PRELAUNCH_HTML);
+      }
+      const access = await getDeveloperAccess(request, env);
+      if (!access.authorized) return htmlResponse(PRELAUNCH_HTML);
+    }
+    }
     // Serve Quest packages as downloads with their real .qmod filename.
     // A QMOD uses a ZIP container internally, but must be saved and imported as
     // a .qmod file. The static asset response has no MIME/disposition metadata,
@@ -558,13 +769,28 @@ export default {
       if (!env.DB) return jsonError(503, "database_unavailable", "Daily wheel storage is unavailable.", requestId);
 
       const readSpin = () => env.DB!.prepare(
-        "SELECT segment_index AS segmentIndex, prize_label AS prizeLabel, spun_at_ms AS spunAt, next_spin_at_ms AS nextSpinAt FROM daily_wheel_spins WHERE account_id = ? LIMIT 1",
-      ).bind(authContext.userId).first<{
-        segmentIndex: number; prizeLabel: string; spunAt: number; nextSpinAt: number;
-      }>();
+        "SELECT segment_index AS segmentIndex, prize_key AS prizeKey, prize_label AS prizeLabel, reward_status AS rewardStatus, coupon_code AS couponCode, spun_at_ms AS spunAt, next_spin_at_ms AS nextSpinAt FROM daily_wheel_spins WHERE account_id = ? LIMIT 1",
+      ).bind(authContext.userId).first<DailyWheelSpinRow>();
+
+      // Old installs may still have a mystery_preview row created before prize
+      // outcomes were persisted. Resolve it on GET as well as POST so the UI can
+      // display a real result and expose the retry action.
+      const recoverLegacyMysterySpin = async (spin: DailyWheelSpinRow | null): Promise<DailyWheelSpinRow | null> => {
+        if (!spin || spin.prizeKey !== "mystery_preview" || spin.rewardStatus !== "none") return spin;
+        const recoveredPrize = selectDailyWheelPrize(secureDailyWheelRoll());
+        const recovered = await env.DB!.prepare(
+          "UPDATE daily_wheel_spins SET prize_key = ?, prize_label = ?, reward_status = ? WHERE account_id = ? AND spun_at_ms = ? AND prize_key = 'mystery_preview' AND reward_status = 'none' RETURNING segment_index AS segmentIndex, prize_key AS prizeKey, prize_label AS prizeLabel, reward_status AS rewardStatus, coupon_code AS couponCode, spun_at_ms AS spunAt, next_spin_at_ms AS nextSpinAt",
+        ).bind(recoveredPrize, DAILY_WHEEL_PRIZES[recoveredPrize].label, recoveredPrize === "none" ? "none" : "pending",
+          authContext.userId, spin.spunAt).first<DailyWheelSpinRow>();
+        if (recovered) {
+          console.info("daily_wheel_legacy_spin_recovered", JSON.stringify({ prizeKey: recovered.prizeKey, spunAt: recovered.spunAt }));
+          return recovered;
+        }
+        return (await readSpin()) ?? spin;
+      };
 
       if (request.method === "GET") {
-        const spin = await readSpin();
+        const spin = await recoverLegacyMysterySpin(await readSpin());
         if (!spin) return Response.json({ spin: null, canSpin: true, serverNow: Date.now() }, { headers: JSON_HEADERS });
         return Response.json({
           spin,
@@ -579,15 +805,79 @@ export default {
 
       const spunAt = Date.now();
       const nextSpinAt = spunAt + 24 * 60 * 60 * 1000;
-      // One byte gives eight equally likely sectors. The account-keyed UPSERT
-      // is the single atomic gate, so parallel requests cannot claim twice.
-      const randomByte = crypto.getRandomValues(new Uint8Array(1))[0];
-      const segmentIndex = randomByte % 8;
+
+      const issueCoupon = async (currentSpin: DailyWheelSpinRow): Promise<DailyWheelSpinRow> => {
+        if (currentSpin.prizeKey === "none" || currentSpin.couponCode) return currentSpin;
+
+        // Only one request may create a coupon for this saved spin at a time.
+        // A stale two-minute lease can be retried if a Worker invocation is interrupted.
+        const claimed = await env.DB!.prepare(
+          "UPDATE daily_wheel_spins SET reward_status = 'creating', coupon_attempt_started_at_ms = ? WHERE account_id = ? AND spun_at_ms = ? AND coupon_code IS NULL AND (reward_status IN ('none', 'pending', 'failed') OR (reward_status = 'creating' AND (coupon_attempt_started_at_ms IS NULL OR coupon_attempt_started_at_ms <= ?))) RETURNING segment_index AS segmentIndex, prize_key AS prizeKey, prize_label AS prizeLabel, reward_status AS rewardStatus, coupon_code AS couponCode, spun_at_ms AS spunAt, next_spin_at_ms AS nextSpinAt",
+        ).bind(Date.now(), authContext.userId, currentSpin.spunAt, Date.now() - 120_000).first<DailyWheelSpinRow>();
+
+        if (!claimed) return (await readSpin()) ?? currentSpin;
+
+        const discount = await createDailyWheelDiscount(env, authContext.userId, claimed);
+        if (!discount) {
+          await env.DB!.prepare(
+            "UPDATE daily_wheel_spins SET reward_status = 'failed', coupon_attempt_started_at_ms = NULL WHERE account_id = ? AND spun_at_ms = ? AND reward_status = 'creating' AND coupon_code IS NULL",
+          ).bind(authContext.userId, claimed.spunAt).run();
+          return (await readSpin()) ?? { ...claimed, rewardStatus: "failed" };
+        }
+
+        try {
+          const saved = await env.DB!.prepare(
+            "UPDATE daily_wheel_spins SET paddle_discount_id = ?, coupon_code = ?, reward_status = 'issued', coupon_attempt_started_at_ms = NULL WHERE account_id = ? AND spun_at_ms = ? AND reward_status = 'creating' AND coupon_code IS NULL",
+          ).bind(discount.id, discount.code, authContext.userId, claimed.spunAt).run();
+          if (!saved.success || (typeof saved.meta?.changes === "number" && saved.meta.changes < 1)) {
+            console.error("daily_wheel_coupon_persist_failed", JSON.stringify({ prizeKey: claimed.prizeKey, spunAt: claimed.spunAt }));
+            return { ...claimed, rewardStatus: "issued", couponCode: discount.code };
+          }
+        } catch {
+          // The just-created code is still returned to the authenticated winner once.
+          console.error("daily_wheel_coupon_persist_failed", JSON.stringify({ prizeKey: claimed.prizeKey, spunAt: claimed.spunAt }));
+          return { ...claimed, rewardStatus: "issued", couponCode: discount.code };
+        }
+        return (await readSpin()) ?? { ...claimed, rewardStatus: "issued", couponCode: discount.code };
+      };
+
+      let existing = await recoverLegacyMysterySpin(await readSpin());
+
+      if (existing && existing.prizeKey !== "none" && !existing.couponCode
+        && ["none", "pending", "failed", "creating"].includes(existing.rewardStatus)) {
+        const resolved = await issueCoupon(existing);
+        // The spin itself is already saved. Coupon delivery is a separate,
+        // retryable step, so a Paddle outage must not make the saved result look
+        // like a failed spin to the client.
+        const status = resolved.rewardStatus === "creating" ? 202 : 200;
+        return Response.json({
+          canSpin: resolved.nextSpinAt <= Date.now(),
+          spin: resolved,
+          message: resolved.couponCode ? (resolved.nextSpinAt <= Date.now()
+            ? "Your saved reward code is ready. Your wheel is available for a new spin."
+            : "Your Paddle reward code is ready.")
+            : resolved.rewardStatus === "creating" ? "Your reward code is still being created."
+              : "Your prize is saved, but Paddle could not create the reward code. Please retry.",
+          serverNow: Date.now(),
+        }, { status, headers: JSON_HEADERS });
+      }
+      if (existing && existing.nextSpinAt > spunAt) {
+        return Response.json({
+          canSpin: false,
+          spin: existing,
+          message: "Your daily spin has already been used.",
+          serverNow: Date.now(),
+        }, { status: 429, headers: JSON_HEADERS });
+      }
+
+      const prizeKey = selectDailyWheelPrize(secureDailyWheelRoll());
+      const prizeLabel = DAILY_WHEEL_PRIZES[prizeKey].label;
+      const rewardStatus = prizeKey === "none" ? "none" : "pending";
+      // One byte selects one of eight visually identical mystery sectors (256 is divisible by 8).
+      const segmentIndex = crypto.getRandomValues(new Uint8Array(1))[0] % 8;
       const spin = await env.DB.prepare(
-        "INSERT INTO daily_wheel_spins (account_id, segment_index, prize_key, prize_label, spun_at_ms, next_spin_at_ms) VALUES (?, ?, 'mystery_preview', 'Mystery reward', ?, ?) ON CONFLICT(account_id) DO UPDATE SET segment_index = excluded.segment_index, prize_key = excluded.prize_key, prize_label = excluded.prize_label, spun_at_ms = excluded.spun_at_ms, next_spin_at_ms = excluded.next_spin_at_ms WHERE daily_wheel_spins.next_spin_at_ms <= excluded.spun_at_ms RETURNING segment_index AS segmentIndex, prize_label AS prizeLabel, spun_at_ms AS spunAt, next_spin_at_ms AS nextSpinAt",
-      ).bind(authContext.userId, segmentIndex, spunAt, nextSpinAt).first<{
-        segmentIndex: number; prizeLabel: string; spunAt: number; nextSpinAt: number;
-      }>();
+        "INSERT INTO daily_wheel_spins (account_id, segment_index, prize_key, prize_label, reward_status, paddle_discount_id, coupon_code, coupon_attempt_started_at_ms, spun_at_ms, next_spin_at_ms) VALUES (?, ?, ?, ?, ?, NULL, NULL, NULL, ?, ?) ON CONFLICT(account_id) DO UPDATE SET segment_index = excluded.segment_index, prize_key = excluded.prize_key, prize_label = excluded.prize_label, reward_status = excluded.reward_status, paddle_discount_id = NULL, coupon_code = NULL, coupon_attempt_started_at_ms = NULL, spun_at_ms = excluded.spun_at_ms, next_spin_at_ms = excluded.next_spin_at_ms WHERE daily_wheel_spins.next_spin_at_ms <= excluded.spun_at_ms RETURNING segment_index AS segmentIndex, prize_key AS prizeKey, prize_label AS prizeLabel, reward_status AS rewardStatus, coupon_code AS couponCode, spun_at_ms AS spunAt, next_spin_at_ms AS nextSpinAt",
+      ).bind(authContext.userId, segmentIndex, prizeKey, prizeLabel, rewardStatus, spunAt, nextSpinAt).first<DailyWheelSpinRow>();
 
       if (!spin) {
         const current = await readSpin();
@@ -600,13 +890,19 @@ export default {
         }, { status: 429, headers: JSON_HEADERS });
       }
 
+      const resolvedSpin = spin.prizeKey === "none" ? spin : await issueCoupon(spin);
+      const message = resolvedSpin.prizeKey === "none" ? "No prize this time. Your next spin is available in 24 hours."
+        : resolvedSpin.couponCode ? "You won " + resolvedSpin.prizeLabel + "! Your Paddle coupon code is ready."
+          : resolvedSpin.rewardStatus === "creating" ? "You won " + resolvedSpin.prizeLabel + "! Paddle is creating your coupon code."
+            : "You won " + resolvedSpin.prizeLabel + "! Your prize is saved. Retry coupon delivery below.";
       return Response.json({
         canSpin: false,
-        spin,
-        message: "Mystery reward selected. Reward details are coming soon.",
+        spin: resolvedSpin,
+        message,
         serverNow: Date.now(),
       }, { status: 201, headers: JSON_HEADERS });
     }
+
     if (url.pathname === "/api/v1/updates" && request.method === "GET") {
       const authContext = await getAuthContext(request, env);
       if (!authContext.ok) return jsonError(authContext.status, authContext.code, authContext.message, requestId);

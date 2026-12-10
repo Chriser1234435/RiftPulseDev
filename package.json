@@ -1,39 +1,39 @@
 {
-  "name": "riftpulse-dev",
-  "version": "0.1.0",
-  "private": true,
-  "type": "module",
-  "scripts": {
-    "dev": "vite dev",
-    "build": "vite build && node scripts/clean-build-secrets.mjs",
-    "preview": "vite preview",
-    "start:api": "node services/railway-api/server.mjs",
-    "check:toolchain": "wrangler --version && vite --version && tsc --version",
-    "test:contracts": "node --experimental-strip-types --test tests/unit/audio-auth.test.ts tests/unit/audio-config.test.ts tests/unit/billing.test.ts tests/unit/contracts.test.ts tests/unit/song-requests.test.ts tests/unit/pairing.test.ts tests/unit/pairing-claim.test.ts tests/unit/api.test.ts tests/unit/chat.test.ts tests/unit/chat-room.test.ts tests/unit/provider-token-vault.test.ts tests/unit/provider-connections.test.ts tests/unit/twitch-oauth.test.ts tests/unit/tiktok-euler-connector.test.mjs tests/unit/quest-1453-lifecycle.test.mjs tests/unit/chat-icon-alignment.test.mjs tests/unit/pcvr-ui-regression.test.mjs",
-    "test:db-schema": "node --test tests/integration/migration.test.mjs",
-    "test:auth:local": "node tests/integration/auth-smoke.mjs",
-    "typecheck": "tsc --noEmit",
-    "test": "npm run typecheck && npm run test:contracts && npm run test:db-schema && npm run build",
-    "db:migrate:local": "wrangler d1 migrations apply DB --local --config wrangler.jsonc",
-    "db:migrations:local": "wrangler d1 migrations list DB --local --config wrangler.jsonc",
-    "release:update": "node scripts/publish-update.mjs"
-  },
-  "devDependencies": {
-    "@cloudflare/vite-plugin": "1.66.0",
-    "@types/react": "^19.3.0",
-    "@types/react-dom": "^19.3.0",
-    "@vitejs/plugin-react": "6.1.2",
-    "typescript": "7.0.2",
-    "vite": "8.3.5",
-    "wrangler": "4.155.0"
-  },
-  "dependencies": {
-    "better-auth": "1.7.14",
-    "kysely": "^0.29.7",
-    "kysely-d1": "^0.4.0",
-    "lucide-react": "1.64.0",
-    "react": "19.3.1",
-    "react-dom": "19.3.1",
-    "ws": "^8.22.0"
-  }
+    "name":  "riftpulse-dev",
+    "version":  "0.1.0",
+    "private":  true,
+    "type":  "module",
+    "scripts":  {
+                    "dev":  "vite dev",
+                    "build":  "vite build \u0026\u0026 node scripts/clean-build-secrets.mjs",
+                    "preview":  "vite preview",
+                    "start:api":  "node services/railway-api/server.mjs",
+                    "check:toolchain":  "wrangler --version \u0026\u0026 vite --version \u0026\u0026 tsc --version",
+                    "test:contracts":  "node --experimental-strip-types --test tests/unit/audio-auth.test.ts tests/unit/audio-config.test.ts tests/unit/billing.test.ts tests/unit/contracts.test.ts tests/unit/song-requests.test.ts tests/unit/pairing.test.ts tests/unit/pairing-claim.test.ts tests/unit/api.test.ts tests/unit/chat.test.ts tests/unit/chat-room.test.ts tests/unit/provider-token-vault.test.ts tests/unit/provider-connections.test.ts tests/unit/twitch-oauth.test.ts tests/unit/tiktok-euler-connector.test.mjs tests/unit/quest-1453-lifecycle.test.mjs tests/unit/chat-icon-alignment.test.mjs tests/unit/pcvr-ui-regression.test.mjs tests/unit/mobile-layout.test.mjs tests/unit/daily-wheel-paddle.test.ts",
+                    "test:db-schema":  "node --test tests/integration/migration.test.mjs",
+                    "test:auth:local":  "node tests/integration/auth-smoke.mjs",
+                    "typecheck":  "tsc --noEmit",
+                    "test":  "npm run typecheck \u0026\u0026 npm run test:contracts \u0026\u0026 npm run test:db-schema \u0026\u0026 npm run build",
+                    "db:migrate:local":  "wrangler d1 migrations apply DB --local --config wrangler.jsonc",
+                    "db:migrations:local":  "wrangler d1 migrations list DB --local --config wrangler.jsonc",
+                    "release:update":  "node scripts/publish-update.mjs"
+                },
+    "devDependencies":  {
+                            "@cloudflare/vite-plugin":  "1.66.0",
+                            "@types/react":  "^19.3.0",
+                            "@types/react-dom":  "^19.3.0",
+                            "@vitejs/plugin-react":  "6.1.2",
+                            "typescript":  "7.0.2",
+                            "vite":  "8.3.5",
+                            "wrangler":  "4.155.0"
+                        },
+    "dependencies":  {
+                         "better-auth":  "1.7.14",
+                         "kysely":  "^0.29.7",
+                         "kysely-d1":  "^0.4.0",
+                         "lucide-react":  "1.64.0",
+                         "react":  "19.3.1",
+                         "react-dom":  "19.3.1",
+                         "ws":  "^8.22.0"
+                     }
 }

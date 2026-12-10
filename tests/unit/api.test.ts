@@ -3,6 +3,7 @@ import test from "node:test";
 import worker from "../../src/index.ts";
 import type { D1Database, D1PreparedStatement, D1Result, Env } from "../../src/env.ts";
 import { createOAuthBasicAuthorization } from "../../packages/shared/src/oauth-state.ts";
+import { DAILY_WHEEL_ROLL_RANGE, selectDailyWheelPrize, buildDailyWheelDiscountPayload, parseDailyWheelDiscountResponse } from "../../packages/shared/src/daily-wheel.ts";
 
 type ChallengeRow = {
   id: string; device_id: string; platform: "pcvr" | "quest"; game_version: string;
@@ -18,6 +19,16 @@ class FakeStatement implements D1PreparedStatement {
   bind(...values: unknown[]): D1PreparedStatement { this.values = values; return this; }
   async first<T>(): Promise<T | null> {
     const q = this.query.toLowerCase();
+    if (q.includes("select id from user where email")) {
+      const [email] = this.values as [string];
+      const found = this.db.users.get(email);
+      return found ? ({ id: found.id } as T) : null;
+    }
+    if (q.includes("select status from accounts where id")) {
+      const [id] = this.values as [string];
+      const found = this.db.developerAccounts.get(id);
+      return found ? ({ status: found.status } as T) : null;
+    }
     if (q.includes("select provider from provider_oauth_states")) {
       return { provider: this.db.rootOAuthProvider } as T;
     }
@@ -87,6 +98,16 @@ class FakeStatement implements D1PreparedStatement {
   }
   async run<T>(): Promise<D1Result<T>> {
     const q = this.query.toLowerCase();
+    if (q.startsWith("insert or ignore into user")) {
+      const [id, name, email] = this.values as [string, string, string, number, number, number];
+      if (!this.db.users.has(email)) this.db.users.set(email, { id, name, email });
+      return { success: true, meta: { changes: 1 } };
+    }
+    if (q.startsWith("insert or ignore into accounts")) {
+      const [id] = this.values as [string, string, string];
+      if (!this.db.developerAccounts.has(id)) this.db.developerAccounts.set(id, { status: "active" });
+      return { success: true, meta: { changes: 1 } };
+    }
     if (q.includes("insert into pairing_challenges")) {
       const [id, device_id, platform, game_version, mod_version, code_digest, device_credential_digest, created_at, expires_at] =
         this.values as [string, string, "pcvr" | "quest", string, string, string, string, string, string];
@@ -153,6 +174,8 @@ class FakeStatement implements D1PreparedStatement {
 
 class FakeD1 implements D1Database {
   readonly challenges = new Map<string, ChallengeRow>();
+  readonly users = new Map<string, { id: string; name: string; email: string }>();
+  readonly developerAccounts = new Map<string, { status: string }>();
   lastPanelQuery = "";
   lastPanelBindings: unknown[] = [];
   readonly panelFeed: Array<{
@@ -229,6 +252,97 @@ test("serves current PCVR and Quest releases plus legacy Quest QMODs as binary d
 
   assert.deepEqual(requestedPaths, filenames.map(filename => "/downloads/" + filename));
 });
+test("developer email Login creates a signed session for an allowlisted email only", async () => {
+  const bindings: Env = {
+    ...env(),
+    DEVELOPER_EMAILS: "DevOne@example.com, Other.User@example.com",
+    BETTER_AUTH_SECRET: "unit-test-developer-session-secret-with-32-bytes-minimum",
+    APP_BASE_URL: "https://riftpulse.test",
+    TRUSTED_ORIGINS: "https://riftpulse.test",
+  };
+
+  const approved = await call("/api/v1/developer-access/login", {
+    method: "POST",
+    headers: { origin: "https://riftpulse.test", "content-type": "application/json" },
+    body: JSON.stringify({ email: "  DEVONE@EXAMPLE.COM " }),
+  }, bindings);
+  assert.equal(approved.status, 200, await approved.clone().text());
+  assert.deepEqual(await approved.json(), { authorized: true, email: "devone@example.com" });
+  const setCookie = approved.headers.get("set-cookie");
+  assert.ok(setCookie);
+  assert.match(setCookie, /HttpOnly/);
+  assert.match(setCookie, /Secure/);
+  assert.match(setCookie, /SameSite=Lax/);
+  assert.ok(bindings.DB.users.has("devone@example.com"));
+  assert.equal(bindings.DB.users.get("devone@example.com")?.id, [...bindings.DB.developerAccounts.keys()][0]);
+
+  const cookie = setCookie.split(";")[0];
+  const access = await call("/api/v1/developer-access", { headers: { cookie } }, bindings);
+  assert.equal(access.status, 200);
+  assert.deepEqual(await access.json(), { authorized: true, email: "devone@example.com" });
+
+  const page = await call("/developer-access", { headers: { cookie } }, bindings);
+  assert.equal(page.status, 302);
+  assert.equal(page.headers.get("location"), "https://riftpulse.test/developer-dashboard");
+
+  const protectedApi = await call("/api/v1/song-requests", { headers: { cookie } }, bindings);
+  assert.equal(protectedApi.status, 200, await protectedApi.clone().text());
+  assert.deepEqual((await protectedApi.json()).requests, []);
+
+  const denied = await call("/api/v1/developer-access/login", {
+    method: "POST",
+    headers: { origin: "https://riftpulse.test", "content-type": "application/json" },
+    body: JSON.stringify({ email: "not-approved@example.com" }),
+  }, bindings);
+  assert.equal(denied.status, 403);
+  assert.equal((await denied.json()).error.code, "developer_access_required");
+  assert.equal(denied.headers.get("set-cookie"), null);
+
+  const invalid = await call("/api/v1/developer-access/login", {
+    method: "POST",
+    headers: { origin: "https://riftpulse.test", "content-type": "application/json" },
+    body: JSON.stringify({ email: "not-an-email" }),
+  }, bindings);
+  assert.equal(invalid.status, 400);
+  assert.equal((await invalid.json()).error.code, "validation_failed");
+
+  const [cookieName, cookieToken] = cookie.split("=");
+  const [sessionPayload, sessionSignature] = cookieToken.split(".");
+  const changedSignature = (sessionSignature.startsWith("a") ? "b" : "a") + sessionSignature.slice(1);
+  const tamperedCookie = cookieName + "=" + sessionPayload + "." + changedSignature;
+  const tampered = await call("/api/v1/developer-access", { headers: { cookie: tamperedCookie } }, bindings);
+  assert.equal(tampered.status, 401);
+
+  const logout = await call("/api/v1/developer-access/logout", {
+    method: "POST", headers: { origin: "https://riftpulse.test" },
+  }, bindings);
+  assert.equal(logout.status, 200);
+  assert.match(logout.headers.get("set-cookie") ?? "", /Max-Age=0/);
+});
+
+test("developer access page uses the email as the username and contains no Google sign-in UI", async () => {
+  const response = await call("/developer-access", {}, {
+    ...env(),
+    DEVELOPER_EMAILS: "developer@example.com",
+  });
+  assert.equal(response.status, 200);
+  const page = await response.text();
+  assert.match(page, /id="developer-email"/);
+  assert.match(page, /id="login-button"/);
+  assert.match(page, /api\/v1\/developer-access\/login/);
+  assert.doesNotMatch(page, /Google|google|sign-in\/social/);
+});
+
+test("Google social sign-in is removed from the developer auth endpoints", async () => {
+  const response = await call("/api/auth/sign-in/social", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ provider: "google" }),
+  }, { ...env(), DEVELOPER_EMAILS: "developer@example.com" });
+  assert.equal(response.status, 404);
+  assert.equal((await response.json()).error.code, "google_signin_removed");
+});
+
 test("health and version routes identify the V1 API and supported modules", async () => {
   const health = await call("/api/v1/health");
   assert.equal(health.status, 200);
@@ -882,4 +996,59 @@ test("daily wheel state and spin routes require an authenticated account", async
   });
   assert.equal(spin.status, 503);
   assert.equal((await spin.json()).error.code, "auth_not_configured");
+});
+
+
+test("daily wheel weighted prize rolls match the exact requested odds", () => {
+  const counts = { none: 0, tts_24h: 0, premium_monthly: 0, premium_yearly: 0 };
+  for (let roll = 0; roll < DAILY_WHEEL_ROLL_RANGE; roll++) counts[selectDailyWheelPrize(roll)]++;
+  assert.equal(counts.premium_yearly, 1);
+  assert.equal(counts.premium_monthly, 370);
+  assert.equal(counts.tts_24h, 18_500);
+  assert.equal(counts.none, 351_129);
+  assert.equal(counts.premium_monthly / DAILY_WHEEL_ROLL_RANGE, 1 / 1_000);
+  assert.equal(counts.tts_24h / DAILY_WHEEL_ROLL_RANGE, 1 / 20);
+  assert.equal(counts.premium_yearly / DAILY_WHEEL_ROLL_RANGE, 1 / 370_000);
+  assert.throws(() => selectDailyWheelPrize(-1), RangeError);
+  assert.throws(() => selectDailyWheelPrize(DAILY_WHEEL_ROLL_RANGE), RangeError);
+});
+
+test("daily wheel Paddle coupons are free, one-use, and restricted to the winning price", () => {
+  const payload = buildDailyWheelDiscountPayload({
+    accountId: "account-1",
+    prizeKey: "premium_yearly",
+    prizeLabel: "Premium Yearly",
+    priceId: "pri_yearly",
+    spunAt: 1_800_000_000_000,
+  });
+  assert.equal(payload.enabled_for_checkout, true);
+  assert.equal(payload.mode, "standard");
+  assert.equal(payload.type, "percentage");
+  assert.equal(payload.amount, "100");
+  assert.equal(payload.recur, false);
+  assert.equal(payload.usage_limit, 1);
+  assert.deepEqual(payload.restrict_to, ["pri_yearly"]);
+  assert.equal(payload.code, undefined, "Paddle should generate the code");
+  assert.deepEqual(payload.custom_data, {
+    riftpulse_account_id: "account-1",
+    riftpulse_wheel_prize: "premium_yearly",
+    riftpulse_wheel_spun_at: 1_800_000_000_000,
+  });
+
+  const parsed = parseDailyWheelDiscountResponse({
+    data: {
+      id: "dsc_01234567890123456789012345",
+      status: "active",
+      code: "RPWINNER25",
+      enabled_for_checkout: true,
+      mode: "standard",
+      type: "percentage",
+      amount: "100",
+      recur: false,
+      usage_limit: 1,
+      restrict_to: ["pri_yearly"],
+    },
+  }, "pri_yearly");
+  assert.deepEqual(parsed, { id: "dsc_01234567890123456789012345", code: "RPWINNER25" });
+  assert.equal(parseDailyWheelDiscountResponse({ data: { id: "dsc_bad", code: "bad" } }, "pri_yearly"), null);
 });

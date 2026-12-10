@@ -66,28 +66,11 @@ export function createAuth(env: Env): AuthInstance | null {
   const cached = cache.get(key);
   if (cached) return cached;
 
-  const googleClientId = env.GOOGLE_CLIENT_ID ?? env.YOUTUBE_CLIENT_ID;
-  const googleClientSecret = env.GOOGLE_CLIENT_SECRET ?? env.YOUTUBE_CLIENT_SECRET;
-
   const auth = betterAuth({
     appName: "RiftPulse",
     baseURL,
     secret: env.BETTER_AUTH_SECRET,
     trustedOrigins: configuredOrigins,
-    socialProviders: googleClientId && googleClientSecret ? {
-      google: {
-        clientId: googleClientId,
-        clientSecret: googleClientSecret,
-        prompt: "select_account",
-        requireEmailVerification: true,
-      },
-    } : undefined,
-    account: {
-      accountLinking: {
-        enabled: true,
-        trustedProviders: ["google"],
-      },
-    },
     advanced: {
       database: { generateId: "uuid" },
       useSecureCookies: !isLocal,
@@ -124,28 +107,12 @@ export function createAuth(env: Env): AuthInstance | null {
       updateAge: 60 * 60 * 24,
     },
     rateLimit: { enabled: true },
-    user: {
-      validateUserInfo: ({ user, source }) => {
-        if (source.oauth?.providerId !== "google") return;
-        const approvedEmails = (env.DEVELOPER_EMAILS ?? "")
-          .split(",")
-          .map((value) => value.trim().toLowerCase())
-          .filter(Boolean);
-        const email = typeof user.email === "string" ? user.email.trim().toLowerCase() : "";
-        if (!approvedEmails.includes(email)) {
-          return {
-            error: "developer_access_required",
-            errorDescription: "This Google account is not approved for the RiftPulse developer preview.",
-          };
-        }
-      },
-    },
     databaseHooks: {
       user: {
         create: {
           before: async (user) => {
-            // Google sign-in may provision accounts, but only the private preview
-            // allowlist may create an account through this API.
+            // Only allowlisted developer email addresses may create an account
+            // through the private preview login flow.
             const approvedEmails = (env.DEVELOPER_EMAILS ?? "")
               .split(",")
               .map((value) => value.trim().toLowerCase())
