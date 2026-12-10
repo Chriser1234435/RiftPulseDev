@@ -48,6 +48,8 @@ async function getDeveloperAccess(request: Request, env: Env) {
 function isPublicServiceApi(request: Request): boolean {
   const path = new URL(request.url).pathname;
   const method = request.method.toUpperCase();
+  if (path === "/api/v1/health" && method === "GET") return true;
+  if (path === "/api/v1/version" && method === "GET") return true;
   if (path.startsWith("/api/v1/device/")) return true;
   if (path === "/api/v1/pairing/challenges" && method === "POST") return true;
   if (path === "/api/v1/pairing/challenges/create" && method === "GET") return true;

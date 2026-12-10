@@ -343,11 +343,12 @@ test("Google social sign-in is removed from the developer auth endpoints", async
   assert.equal((await response.json()).error.code, "google_signin_removed");
 });
 
-test("health and version routes identify the V1 API and supported modules", async () => {
-  const health = await call("/api/v1/health");
+test("health and version routes stay public when developer allowlisting is enabled", async () => {
+  const bindings: Env = { ...env(), DEVELOPER_EMAILS: "developer@example.com" };
+  const health = await call("/api/v1/health", {}, bindings);
   assert.equal(health.status, 200);
   assert.equal((await health.json()).apiVersion, "v1");
-  const version = await call("/api/v1/version");
+  const version = await call("/api/v1/version", {}, bindings);
   assert.deepEqual((await version.json()).modules, ["chat", "bsr-song-request", "tts-sound-alerts"]);
 });
 
