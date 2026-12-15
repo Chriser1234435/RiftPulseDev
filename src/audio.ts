@@ -1,8 +1,9 @@
 import type { Env } from "./env.ts";
 import { createAuth } from "./auth.ts";
+import { getDeveloperSession } from "./developer-session.ts";
 
 import {
-  AUDIO_LIMITS, DEFAULT_AUDIO_CONFIG, applyAudioTierLimits, applyAudioTtsPassLimits, inspectWav, sanitizeAudioConfig,
+  AUDIO_LIMITS, AUDIO_EVENT_KINDS, AUDIO_PROVIDERS, DEFAULT_AUDIO_CONFIG, applyAudioTierLimits, applyAudioTtsPassLimits, inspectWav, sanitizeAudioConfig,
 } from "../packages/shared/src/audio-config.ts";
 
 const JSON_HEADERS = {
@@ -35,6 +36,11 @@ function isTrustedOrigin(request: Request, env: Env): boolean {
  * against the connected Railway API instead.
  */
 export async function resolveAudioAccountId(request: Request, env: Env): Promise<string | null> {
+  // Private dashboard login uses a signed, allowlisted developer cookie rather than a Better Auth session.
+  // Resolve that account first so its in-game audio settings and preview queue are authorized.
+  const developerSession = await getDeveloperSession(request, env);
+  if (developerSession) return developerSession.userId;
+
   const localAuth = createAuth(env);
   if (localAuth) {
     const session = await localAuth.api.getSession({ headers: request.headers });
@@ -181,7 +187,7 @@ export async function handleAudioRequest(request: Request, env: Env, requestId: 
   const url = new URL(request.url);
   const path = url.pathname;
   const isDevicePath = path === "/api/v1/device/audio/config" || path === "/api/v1/device/audio/tts-preview" || path.startsWith("/api/v1/device/audio/assets/");
-  const isAccountPath = path === "/api/v1/audio" || path === "/api/v1/audio/config"
+  const isAccountPath = path === "/api/v1/audio" || path === "/api/v1/audio/config" || path === "/api/v1/audio/tts-preview" || path === "/api/v1/audio/sound-preview"
     || path === "/api/v1/audio/assets" || path.startsWith("/api/v1/audio/assets/");
   if (!isDevicePath && !isAccountPath) return null;
   if (!env.DB) return error(503, "database_unavailable", "Audio settings storage is unavailable.", requestId);
@@ -309,14 +315,23 @@ export async function handleAudioRequest(request: Request, env: Env, requestId: 
       const [config, assets, moduleSetting] = await Promise.all([
         getConfig(env, accountId),
         listAssets(env, accountId),
-        env.DB.prepare("SELECT enabled FROM module_settings WHERE account_id = ? AND module_key = 'tts-sound-alerts' LIMIT 1")
-          .bind(accountId).first<{ enabled: number }>(),
+        env.DB.prepare("SELECT enabled, settings_json AS settingsJson FROM module_settings WHERE account_id = ? AND module_key = 'tts-sound-alerts' LIMIT 1")
+          .bind(accountId).first<{ enabled: number; settingsJson: string }>(),
       ]);
       if (!assets) return error(503, "audio_asset_store_unavailable", "Could not load audio assets.", requestId);
+      let moduleSettings: Record<string, unknown> = {};
+      try {
+        const parsed = moduleSetting?.settingsJson ? JSON.parse(moduleSetting.settingsJson) as unknown : {};
+        if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) moduleSettings = parsed as Record<string, unknown>;
+      } catch { moduleSettings = {}; }
       return json(200, {
         config: applyAccountAudioLimits(config, tier, hasTtsPass),
         assets, tier, hasTtsPass, limits: effectiveLimits(tier, hasTtsPass),
         moduleEnabled: moduleSetting ? moduleSetting.enabled === 1 : true,
+        deviceTtsPreviewId: typeof moduleSettings.deviceTtsPreviewId === "string" ? moduleSettings.deviceTtsPreviewId : null,
+        deviceSoundPreviewId: typeof moduleSettings.deviceSoundPreviewId === "string" ? moduleSettings.deviceSoundPreviewId : null,
+        deviceSoundPreviewProvider: typeof moduleSettings.deviceSoundPreviewProvider === "string" ? moduleSettings.deviceSoundPreviewProvider : "default",
+        deviceSoundPreviewEventKind: typeof moduleSettings.deviceSoundPreviewEventKind === "string" ? moduleSettings.deviceSoundPreviewEventKind : null,
         storageAvailable: !!env.AUDIO_BUCKET,
       });
     }
@@ -352,6 +367,60 @@ export async function handleAudioRequest(request: Request, env: Env, requestId: 
 
   const accountId = await resolveAudioAccountId(request, env);
   if (!accountId) return error(401, "authentication_required", "Your RiftPulse sign-in session could not be verified for audio settings. Refresh the page and try again.", requestId);
+  if (path === "/api/v1/audio/tts-preview" && request.method === "POST") {
+    if (!isTrustedOrigin(request, env)) return error(403, "untrusted_origin", "This origin is not allowed to request an in-game TTS preview.", requestId);
+    const current = await env.DB.prepare(
+      "SELECT settings_json FROM module_settings WHERE account_id = ? AND module_key = 'tts-sound-alerts' LIMIT 1",
+    ).bind(accountId).first<{ settings_json: string }>();
+    let settings: Record<string, unknown> = {};
+    try {
+      const parsed = current?.settings_json ? JSON.parse(current.settings_json) as unknown : {};
+      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) settings = parsed as Record<string, unknown>;
+    } catch { settings = {}; }
+    const previewId = crypto.randomUUID();
+    settings.deviceTtsPreviewId = previewId;
+    const saved = await env.DB.prepare(
+      "INSERT INTO module_settings (id, account_id, module_key, enabled, settings_json, updated_at) VALUES (?, ?, 'tts-sound-alerts', 1, ?, ?) ON CONFLICT(account_id, module_key) DO UPDATE SET settings_json = excluded.settings_json, updated_at = excluded.updated_at",
+    ).bind(crypto.randomUUID(), accountId, JSON.stringify(settings), new Date().toISOString()).run();
+    if (!saved.success) return error(503, "tts_preview_request_failed", "Could not send the TTS preview to your paired game.", requestId);
+    return json(200, { requested: true, previewId, destination: "paired-game" });
+  }
+  if (path === "/api/v1/audio/sound-preview" && request.method === "POST") {
+    if (!isTrustedOrigin(request, env)) return error(403, "untrusted_origin", "This origin is not allowed to request an in-game sound preview.", requestId);
+    const body = await request.json().catch(() => null) as { provider?: unknown; eventKind?: unknown } | null;
+    const provider = body?.provider;
+    const eventKind = body?.eventKind;
+    if (typeof provider !== "string" || (provider !== "default" && !AUDIO_PROVIDERS.includes(provider as typeof AUDIO_PROVIDERS[number])) ||
+        typeof eventKind !== "string" || !AUDIO_EVENT_KINDS.includes(eventKind as typeof AUDIO_EVENT_KINDS[number])) {
+      return error(400, "invalid_sound_preview", "Choose a valid platform and event type for the sound preview.", requestId);
+    }
+    const moduleSetting = await env.DB.prepare(
+      "SELECT enabled, settings_json AS settingsJson FROM module_settings WHERE account_id = ? AND module_key = 'tts-sound-alerts' LIMIT 1",
+    ).bind(accountId).first<{ enabled: number; settingsJson: string }>();
+    if (moduleSetting && moduleSetting.enabled !== 1)
+      return error(409, "audio_module_disabled", "Enable TTS & Sound Alerts in the in-game module settings before testing sounds.", requestId);
+    const config = await getConfig(env, accountId);
+    const override = provider === "default" ? undefined : config.platformOverrides[provider as typeof AUDIO_PROVIDERS[number]];
+    const sounds = override?.soundAlerts
+      ? { ...config.defaults.soundAlerts, ...override.soundAlerts, events: { ...config.defaults.soundAlerts.events, ...override.soundAlerts.events } }
+      : config.defaults.soundAlerts;
+    const mapping = sounds.events[eventKind as typeof AUDIO_EVENT_KINDS[number]];
+    if (!mapping?.assetId) return error(400, "sound_asset_not_selected", "Choose an uploaded sound for this event before previewing it.", requestId);
+    let settings: Record<string, unknown> = {};
+    try {
+      const parsed = moduleSetting?.settingsJson ? JSON.parse(moduleSetting.settingsJson) as unknown : {};
+      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) settings = parsed as Record<string, unknown>;
+    } catch { settings = {}; }
+    const previewId = crypto.randomUUID();
+    settings.deviceSoundPreviewId = previewId;
+    settings.deviceSoundPreviewProvider = provider;
+    settings.deviceSoundPreviewEventKind = eventKind;
+    const saved = await env.DB.prepare(
+      "INSERT INTO module_settings (id, account_id, module_key, enabled, settings_json, updated_at) VALUES (?, ?, 'tts-sound-alerts', 1, ?, ?) ON CONFLICT(account_id, module_key) DO UPDATE SET settings_json = excluded.settings_json, updated_at = excluded.updated_at",
+    ).bind(crypto.randomUUID(), accountId, JSON.stringify(settings), new Date().toISOString()).run();
+    if (!saved.success) return error(503, "sound_preview_request_failed", "Could not send the sound preview to your paired game.", requestId);
+    return json(200, { requested: true, previewId, destination: "paired-game" });
+  }
   const [tier, hasTtsPass] = await Promise.all([getTier(env, accountId), hasActiveTtsPass(env, accountId)]);
   const limits = effectiveLimits(tier, hasTtsPass);
 
