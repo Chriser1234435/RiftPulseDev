@@ -1,13 +1,13 @@
 {
     "$schema":  "https://raw.githubusercontent.com/beat-saber-modding-group/BSIPA-MetadataFileSchema/master/Schema.json",
     "id":  "RiftPulse.Pcvr",
-    "name":  "RiftPulse",
+    "name":  "RiftPulse Core",
     "author":  "RiftPulse Team",
-    "version": "0.4.10",
+    "version":  "0.7.1",
     "gameVersion":  "1.40.8",
     "description":  [
-                        "RiftPulse PCVR adapter for Beat Saber 1.40.8.",
-                        "Includes secure pairing, Chat and Song Request, movable floating panels, local Text-to-Speech, and custom Sound Alerts."
+                        "RiftPulse Core dependency for Beat Saber 1.40.8.",
+                        "Provides the single RiftPulse menu, secure device pairing, shared account/config services and module discovery."
                     ],
     "dependsOn":  {
                       "BSIPA":  "^4.2.0",

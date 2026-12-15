@@ -1769,10 +1769,10 @@ function App() {
           </section>
 
           <section className="section-block downloads-block" id="downloads" data-tour-target="downloads">
-            <div className="section-heading"><div><div className="section-overline">LATEST MOD BUILDS</div><h3>Beat Saber downloads <span className="subtle-count">03</span></h3><p>Choose the package that matches your Beat Saber platform and game version.</p></div><span className="settings-badge">PCVR 0.4.10 | Quest 1.40.8 0.4.4 | Quest 1.45.3 0.4.6</span></div>
+            <div className="section-heading"><div><div className="section-overline">LATEST MOD BUILDS</div><h3>Beat Saber downloads <span className="subtle-count">03</span></h3><p>Choose the package that matches your Beat Saber platform and game version.</p></div><span className="settings-badge">PCVR 0.7.1 | Quest 1.40.8 0.7.0 | Quest 1.45.3 0.7.0</span></div>
             <div className="downloads-grid">
               <article className="panel-card download-card">
-                <div className="download-card-head"><div className="download-platform-icon pcvr-download"><Monitor size={20} /></div><div><b>PCVR</b><small>Windows / Beat Saber 1.40.8</small></div><span className="download-state">v0.4.10 | ZIP</span></div>
+                <div className="download-card-head"><div className="download-platform-icon pcvr-download"><Monitor size={20} /></div><div><b>PCVR</b><small>Windows / Beat Saber 1.40.8</small></div><span className="download-state">v0.7.1 | Copy-ready ZIP</span></div>
                 <p className="download-step-title">Install PCVR</p>
                 <ol className="download-steps">
                   <li>Download the PCVR ZIP.</li>
@@ -1781,10 +1781,10 @@ function App() {
                   <li>Start Beat Saber once to complete the installation.</li>
                 </ol>
                 <p className="download-platform-note">PCVR only - Windows ZIP - Beat Saber 1.40.8</p>
-                <a className="primary-button download-link" href="/downloads/RiftPulse.Pcvr-0.4.10.zip" download="RiftPulse.Pcvr-0.4.10.zip"><Download size={15} /> Download PCVR ZIP</a>
+                <a className="primary-button download-link" href="/downloads/RiftPulse.Pcvr-0.7.1.zip" download="RiftPulse.Pcvr-0.7.1.zip"><Download size={15} /> Download PCVR ZIP</a>
               </article>
               <article className="panel-card download-card">
-                <div className="download-card-head"><div className="download-platform-icon quest-download"><Gamepad2 size={20} /></div><div><b>Quest Standalone</b><small>Meta Quest / Beat Saber 1.40.8</small></div><span className="download-state">v0.4.4 | QMOD</span></div>
+                <div className="download-card-head"><div className="download-platform-icon quest-download"><Gamepad2 size={20} /></div><div><b>Quest Standalone</b><small>Meta Quest / Beat Saber 1.40.8</small></div><span className="download-state">v0.7.0 | Modular ZIP</span></div>
                 <p className="download-step-title">Install Quest 1.40.8</p>
                 <ol className="download-steps">
                   <li>Make sure standalone Beat Saber 1.40.8 is installed on the headset.</li>
@@ -1793,10 +1793,10 @@ function App() {
                   <li>Start Beat Saber once to complete the installation.</li>
                 </ol>
                 <p className="download-platform-note">Quest Standalone only - QMOD - Beat Saber 1.40.8</p>
-                <a className="primary-button download-link" href="/downloads/RiftPulse-Quest-1.40.8-0.4.4.qmod" download="RiftPulse-Quest-1.40.8-0.4.4.qmod"><Download size={15} /> Download Quest 1.40.8 QMOD</a>
+                <a className="primary-button download-link" href="/downloads/RiftPulse-Quest-1.40.8-Modular-0.7.0.zip" download="RiftPulse-Quest-1.40.8-Modular-0.7.0.zip"><Download size={15} /> Download Quest 1.40.8 Modular ZIP</a>
               </article>
               <article className="panel-card download-card">
-                <div className="download-card-head"><div className="download-platform-icon quest-download"><Gamepad2 size={20} /></div><div><b>Quest Standalone</b><small>Meta Quest / Beat Saber 1.45.3</small></div><span className="download-state">v0.4.6 | QMOD</span></div>
+                <div className="download-card-head"><div className="download-platform-icon quest-download"><Gamepad2 size={20} /></div><div><b>Quest Standalone</b><small>Meta Quest / Beat Saber 1.45.3</small></div><span className="download-state">v0.7.0 | Modular ZIP</span></div>
                 <p className="download-step-title">Install Quest 1.45.3</p>
                 <ol className="download-steps">
                   <li>Make sure standalone Beat Saber 1.45.3 is installed on the headset.</li>
@@ -1805,7 +1805,7 @@ function App() {
                   <li>Start Beat Saber once to complete the installation.</li>
                 </ol>
                 <p className="download-platform-note">Quest Standalone only - QMOD - Beat Saber 1.45.3</p>
-                <a className="primary-button download-link" href="/downloads/RiftPulse-Quest-1.45.3-0.4.6.qmod" download="RiftPulse-Quest-1.45.3-0.4.6.qmod"><Download size={15} /> Download Quest 1.45.3 QMOD</a>
+                <a className="primary-button download-link" href="/downloads/RiftPulse-Quest-1.45.3-Modular-0.7.0.zip" download="RiftPulse-Quest-1.45.3-Modular-0.7.0.zip"><Download size={15} /> Download Quest 1.45.3 Modular ZIP</a>
               </article>
             </div>
           </section>

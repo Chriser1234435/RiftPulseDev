@@ -1,18 +1,49 @@
-RiftPulse Beat Saber Mod Downloads — Version 0.4.2
+RIFTPULSE BEAT SABER DOWNLOADS
 
-PCVR — Beat Saber 1.40.8
-- RiftPulse.Pcvr-0.4.2.zip: https://app.riftpulse.me/downloads/RiftPulse.Pcvr-0.4.2.zip
+ALL PLATFORMS - PCVR v0.7.1 / Quest v0.7.0
+Combined PCVR + Quest 1.40.8 + Quest 1.45.3 archive:
+https://app.riftpulse.me/downloads/RiftPulse-Modular-0.7.0-All-Versions.zip
 
-Quest Standalone — Beat Saber 1.40.8
-- RiftPulse-Quest-1.40.8-0.4.2.qmod: https://app.riftpulse.me/downloads/RiftPulse-Quest-1.40.8-0.4.2.qmod
+PCVR - BEAT SABER 1.40.8 - v0.7.1
+All-in-one ZIP:
+https://app.riftpulse.me/downloads/RiftPulse.Pcvr-0.7.1.zip
 
-Quest Standalone — Beat Saber 1.45.3
-- RiftPulse-Quest-1.45.3-0.4.2.qmod: https://app.riftpulse.me/downloads/RiftPulse-Quest-1.45.3-0.4.2.qmod
+Easy install:
+1. Fully close Beat Saber.
+2. Open the ZIP and copy its Plugins folder.
+3. Paste Plugins into the Beat Saber folder containing Beat Saber.exe.
+4. Choose Merge and Replace if Windows asks.
+5. Start Beat Saber.
 
-TTS and Sound Alerts
-- Open app.riftpulse.me and go to Modules.
-- Speech synthesis is local to PCVR/Quest; no external TTS API key is required.
-- Upload PCM 16-bit WAV files. Audio is private to your account and only fetched with paired-device authentication.
-- Free and Premium limits are server-enforced. Premium checkout is currently in Paddle sandbox mode; live payments are not enabled.
+The ZIP contains Core, Chat, Song Requests and Audio DLLs. Core is required.
+Individual PCVR module ZIPs:
+Core: https://app.riftpulse.me/downloads/RiftPulse.Pcvr-Core-0.7.1.zip
+Chat: https://app.riftpulse.me/downloads/RiftPulse.Pcvr-Chat-0.7.1.zip
+Song Requests: https://app.riftpulse.me/downloads/RiftPulse.Pcvr-BSR-0.7.1.zip
+Audio: https://app.riftpulse.me/downloads/RiftPulse.Pcvr-Audio-0.7.1.zip
 
-Quest downloads are .qmod files. PCVR is a separate ZIP. These are alpha/dev builds; test each build on its matching Beat Saber version before streaming.
+QUEST STANDALONE - BEAT SABER 1.40.8 - v0.7.0
+Modular ZIP:
+https://app.riftpulse.me/downloads/RiftPulse-Quest-1.40.8-Modular-0.7.0.zip
+
+QUEST STANDALONE - BEAT SABER 1.45.3 - v0.7.0
+Modular ZIP:
+https://app.riftpulse.me/downloads/RiftPulse-Quest-1.45.3-Modular-0.7.0.zip
+
+Each Quest modular ZIP contains four individual QMOD files at the top level:
+- Core (required)
+- Chat (optional)
+- BSR / Song Requests (optional)
+- Audio / TTS and Sound Alerts (optional)
+
+Quest install:
+1. Extract the ZIP.
+2. Import RiftPulse Core first using MBF or QuestPatcher.
+3. Import only the optional Chat, BSR and/or Audio QMODs you want.
+4. Launch Beat Saber.
+
+Do not extract Quest QMOD files into the Beat Saber game folder. Install each .qmod through your Quest mod manager.
+
+TTS AND SOUND ALERTS
+Configure TTS and Sound Alerts in app.riftpulse.me under Modules.
+Audio is played inside Beat Saber on the paired device.

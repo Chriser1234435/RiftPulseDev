@@ -1,25 +1,28 @@
-# RiftPulse PCVR 0.3.48
+RiftPulse PCVR 0.5.0
+Beat Saber PCVR 1.40.8 (1.40.8_7379)
 
-PCVR plugin for Beat Saber 1.40.8 (1.40.8_7379). RiftPulse provides account pairing, live chat, viewer events, a movable BSR song-request queue, and account-synced TTS and Sound Alerts.
+Install
+1. Close Beat Saber.
+2. Extract this ZIP into the Beat Saber game folder.
+3. Keep the Plugins folder structure so Plugins/RiftPulse.Pcvr.dll is installed.
+4. Start Beat Saber and open RiftPulse from the Mods panel.
 
-## In-game modules
+What's included
+- Combined Twitch, YouTube, and TikTok chat and viewer events.
+- Movable Chat and Song Request floating panels with saved placement.
+- Song requests, queue review, moderation, and downloads.
+- Account-synced TTS and Sound Alerts, played inside Beat Saber.
 
-- Chat and BSR settings are loaded from the signed-in RiftPulse account.
-- Floating chat and BSR panels have saved placement and display controls.
-- The BSR queue supports request approval/removal and refresh while open.
-- TTS and custom event sounds use the paired account's server-enforced audio configuration.
-- The pairing menu shows the current account plan: Free, RiftPulse Premium, or a 24-hour TTS pass.
+In-game audio
+- The website stores settings and queues preview requests; it does not speak live chat.
+- PCVR synthesizes TTS through the installed Windows voice and plays it through Beat Saber's audio output.
+- Custom event sounds are downloaded privately to the paired device and played through the game's audio source.
+- TTS and event-sound previews are sent to the paired game and play in-game.
+- Free, Premium, and 24-hour TTS entitlements are enforced by the server.
 
-## Audio and access
+Fresh-install BSR rendering
+- The queue owns its dark panel, viewport, detail card, and button surfaces.
+- Background and button colors are baked into small solid-color sprites. Rendering no longer depends on a local BSML/HMUI material honoring Image.color, which caused white, unreadable panels on some fresh installs.
+- The panel retains the queue/detail layout, downloaded-song navigation, and XR-origin placement persistence.
 
-- Configure Text-to-Speech and Sound Alerts on the RiftPulse website under Modules.
-- PCVR speech synthesis uses installed Windows voices; custom sounds are private paired-account WAV downloads.
-- Premium entitlement and temporary TTS passes are account-wide and sync to paired PCVR and Quest builds.
-- A 24-hour TTS pass unlocks expanded TTS settings only; Premium unlocks the full Premium audio feature set.
-- Free and Premium limits are enforced by the server, not by the mod UI.
-
-## Install
-
-The BSIPA manifest and BSML views are embedded in `RiftPulse.Pcvr.dll`. The release ZIP contains `Plugins/RiftPulse.Pcvr.dll` and `README.txt`; it intentionally has no loose manifest. Extract the ZIP into the Beat Saber game root. This package is PCVR only and must not be installed on Quest Standalone.
-
-The package was built successfully. A real in-game test is still needed to confirm menu interaction, panel placement/grabbing, BSR navigation, and TTS/Sound Alerts on the target PCVR installation.
+This package is PCVR only. Do not install it on Quest Standalone.

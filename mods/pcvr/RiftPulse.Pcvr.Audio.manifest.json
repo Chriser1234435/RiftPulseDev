@@ -1,0 +1,25 @@
+{
+    "$schema":  "https://raw.githubusercontent.com/beat-saber-modding-group/BSIPA-MetadataFileSchema/master/Schema.json",
+    "id":  "RiftPulse.Pcvr.Audio",
+    "name":  "RiftPulse Audio \u0026 Events",
+    "author":  "RiftPulse Team",
+    "version":  "0.7.1",
+    "gameVersion":  "1.40.8",
+    "description":  [
+                        "Optional in-game text-to-speech and stream sound alerts.",
+                        "Requires RiftPulse Core 0.7.1 or later."
+                    ],
+    "dependsOn":  {
+                      "BSIPA":  "^4.2.0",
+                      "RiftPulse.Pcvr":  "^0.7.0"
+                  },
+    "misc":  {
+                 "plugin-hint":  "RiftPulse.Pcvr.AudioModulePlugin"
+             },
+    "links":  {
+                  "project-source":  "https://github.com/Chriser1234435/RiftPulseDev"
+              },
+    "files":  [
+                  "Plugins/RiftPulse.Pcvr.Audio.dll"
+              ]
+}

@@ -25,7 +25,9 @@ namespace RiftPulse.Pcvr
             var camera = Camera.main;
             if (camera == null) return;
             var forward = RiftPulseChatPanelPreferences.HorizontalForward(camera.transform);
-            var position = RiftPulseChatPanelPreferences.AnchorPosition(camera.transform) + forward * 1.45f + Vector3.up * 0.05f;
+            // Keep the compact picker at eye height; anchoring it to the floor made
+            // the controls appear near the player's feet on room-scale setups.
+            var position = camera.transform.position + forward * 1.45f - Vector3.up * 0.15f;
             var rotation = RiftPulseChatPanelPreferences.HorizontalCameraRotation(camera.transform) * Quaternion.Euler(0f, 180f, 0f);
             _screen = FloatingScreen.CreateFloatingScreen(new Vector2(34f, 30f), true, position, rotation, 0f, true);
             if (_screen == null) return;
@@ -45,10 +47,12 @@ namespace RiftPulse.Pcvr
             surfaceRect.offsetMax = Vector2.zero;
             surfaceRect.SetAsFirstSibling();
             var surfaceImage = surface.GetComponent<Image>();
-            surfaceImage.color = PanelColor;
+            RiftPulseTextureFactory.ApplySolidColor(surfaceImage, PanelColor, false);
             surfaceImage.raycastTarget = false;
 
-            CreateLabel(root, provider.ToUpperInvariant() + "  /  CHAT COLOR", new Vector2(0f, 11.6f), new Vector2(32f, 3.2f), 2.1f);
+            var displayTarget = provider.StartsWith("display-", StringComparison.OrdinalIgnoreCase);
+            var title = displayTarget ? provider.Substring("display-".Length) : provider;
+            CreateLabel(root, title.ToUpperInvariant() + "  /  CHAT COLOR", new Vector2(0f, 11.6f), new Vector2(32f, 3.2f), 2.1f);
             CreateLabel(root, "Choose a hue and shade", new Vector2(0f, 8.8f), new Vector2(32f, 2.2f), 1.5f);
 
             var radii = new[] { 7.6f, 5.2f, 2.8f };
@@ -68,6 +72,7 @@ namespace RiftPulse.Pcvr
             CreateLabel(root, "SELECT A COLOR TO APPLY", new Vector2(0f, -10.5f), new Vector2(32f, 2.4f), 1.4f);
             CreateButton(root, "CANCEL", new Vector2(0f, -13.2f), new Vector2(12f, 2.8f),
                 () => Close());
+            RiftPulseTextureFactory.ApplyUiMaterialToSubtree(root);
         }
 
         private static void CreateSwatch(Transform parent, string provider, Color color, Vector2 position)
@@ -81,14 +86,17 @@ namespace RiftPulse.Pcvr
             rect.anchoredPosition = position;
             rect.sizeDelta = new Vector2(3.0f, 3.0f);
             var image = gameObject.GetComponent<Image>();
-            image.color = color;
+            RiftPulseTextureFactory.ApplySolidColor(image, color, true);
             image.raycastTarget = true;
             var button = gameObject.GetComponent<Button>();
             button.transition = Selectable.Transition.None;
             button.targetGraphic = image;
             button.onClick.AddListener(() =>
             {
-                RiftPulseChatPanelPreferences.SetProviderColor(provider, color);
+                if (provider.StartsWith("display-", StringComparison.OrdinalIgnoreCase))
+                    RiftPulseChatPanelPreferences.SetDisplayColor(provider.Substring("display-".Length), color);
+                else
+                    RiftPulseChatPanelPreferences.SetProviderColor(provider, color);
                 Close();
             });
         }
@@ -104,7 +112,7 @@ namespace RiftPulse.Pcvr
             rect.anchoredPosition = position;
             rect.sizeDelta = size;
             var image = gameObject.GetComponent<Image>();
-            image.color = new Color(0.14f, 0.20f, 0.31f, 1f);
+            RiftPulseTextureFactory.ApplySolidColor(image, new Color(0.14f, 0.20f, 0.31f, 1f), true);
             var button = gameObject.GetComponent<Button>();
             button.transition = Selectable.Transition.None;
             button.targetGraphic = image;

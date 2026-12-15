@@ -47,16 +47,22 @@ namespace RiftPulse.Pcvr
             // Subscribe while the plugin is enabled and register only when BSML
             // signals that those instances are ready.
             MainMenuAwaiter.MainMenuInitializing -= OnMainMenuInitializing;
-            RiftPulseChatPanel.Shutdown();
-            RiftPulseSongRequestPanel.Shutdown();
-            RiftPulseChatColorPicker.Shutdown();
             MainMenuAwaiter.MainMenuInitializing += OnMainMenuInitializing;
             // A soft restart may re-enable the plugin after BSML's menu-ready
             // event already fired. Register against the live registry immediately.
-            if (MenuButtons.Instance != null)
-                OnMainMenuInitializing();
-            else
-                _logger?.Info("Waiting for BSML main-menu initialization.");
+            try
+            {
+                if (MenuButtons.Instance != null)
+                    OnMainMenuInitializing();
+                else
+                    _logger?.Info("Waiting for BSML main-menu initialization.");
+            }
+            catch (InvalidOperationException)
+            {
+                // BSML throws while its menu registry is being constructed.
+                // The MainMenuInitializing subscription above will retry once ready.
+                _logger?.Info("BSML menu registry is not ready yet; waiting for MainMenuInitializing.");
+            }
         }
 
         private void OnMainMenuInitializing()
@@ -86,8 +92,6 @@ namespace RiftPulse.Pcvr
                 var button = new MenuButton("RiftPulse", ShowRiftPulse);
                 menuButtons.RegisterButton(button);
                 _menuButton = button;
-                RiftPulseChatPanel.Initialize();
-                RiftPulseSongRequestPanel.Initialize();
                 _logger?.Info("RiftPulse menu button registered in the Beat Saber main-menu mods panel.");
             }
             catch (Exception exception)
@@ -125,9 +129,6 @@ namespace RiftPulse.Pcvr
                 _menuWatcherHost = null;
             }
             MainMenuAwaiter.MainMenuInitializing -= OnMainMenuInitializing;
-            RiftPulseChatPanel.Shutdown();
-            RiftPulseSongRequestPanel.Shutdown();
-            RiftPulseChatColorPicker.Shutdown();
 
             try
             {
@@ -204,6 +205,11 @@ namespace RiftPulse.Pcvr
     {
         private void Update()
         {
+            // Account settings are interval-gated; the chat adapter's Update is
+            // state-change-gated and returns immediately on unchanged frames.
             RiftPulseFlowCoordinator.ActivePairingView?.PollAccountSettingsIfDue();
+            RiftPulseModuleRegistry.Chat?.Update();
+            RiftPulseModuleRegistry.Audio?.Update();
+            RiftPulseDeviceFeedRuntime.Update();
         }
     }}

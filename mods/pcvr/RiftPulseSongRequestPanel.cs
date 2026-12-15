@@ -15,6 +15,7 @@ using TMPro;
 using UnityEngine;
 using UnityEngine.Events;
 using UnityEngine.UI;
+using Newtonsoft.Json.Linq;
 
 namespace RiftPulse.Pcvr
 {
@@ -24,7 +25,7 @@ namespace RiftPulse.Pcvr
         private const long MaxDownloadBytes = 100L * 1024L * 1024L;
         private const long MaxExpandedBytes = 700L * 1024L * 1024L;
         private static readonly HttpClient Http = new HttpClient { Timeout = TimeSpan.FromSeconds(25) };
-        private static Sprite? _buttonBackgroundSprite;
+        private static readonly HttpClient DownloadHttp = new HttpClient { Timeout = TimeSpan.FromMinutes(5) };
         private static RiftPulseSongRequestPanel? _instance;
         private static bool _activeGameplayProfile;
         private static bool _profileInitialized;
@@ -32,11 +33,13 @@ namespace RiftPulse.Pcvr
         private static string _pendingSongHash = "";
         private static string _pendingSongName = "";
         private static bool _pendingSongAutoOpen;
-        private static int _songRefreshAttempts;
         private static float _nextSongAttemptAt;
-        private static float _nextSongRefreshAt;
-        private static object? _pendingSongSelectionLevel;
-        private static object? _pendingSongSelectionFlow;
+
+        // The default BSR preset sits above the information panel on the right.
+        // It is a fixed placement preset in the XR origin frame, not a gaze target.
+        private static readonly Vector3 DefaultPanelOffset = RiftPulsePcvrDefaults.BsrPanelPosition;
+        private static readonly Vector3 DefaultPanelRotation = RiftPulsePcvrDefaults.BsrPanelRotation;
+        private static readonly Quaternion DefaultPanelRotationOffset = RiftPulsePcvrDefaults.BsrPanelRotationOffset;
 
         private sealed class SongRequest
         {
@@ -86,15 +89,32 @@ namespace RiftPulse.Pcvr
         private float _nextPollAt;
         private bool _polling;
         private bool _moduleEnabled = true;
+        private bool _panelOpenRequested;
+        private float _gameplayPanelReadyAt;
         private bool _actionInProgress;
-        private Vector3 _panelOffset = new Vector3(0.25f, 3.15f, 3.5f);
-        private Quaternion _panelRotationOffset = Quaternion.identity;
+        private Vector3 _panelOffset = DefaultPanelOffset;
+        private Quaternion _panelRotationOffset = DefaultPanelRotationOffset;
         private Vector3 _panelEulerRotation = new Vector3(0f, 180f, 0f);
-        private float _panelWidth = 142f;
-        private float _panelHeight = 88f;
+        private float _panelWidth = 180f;
+        private float _panelHeight = 112f;
         private Vector3 _lastPersistedPosition;
         private Quaternion _lastPersistedRotation = Quaternion.identity;
+        // A panel pose is expressed in the XR-origin basis that existed when
+        // the panel was created. Camera.main can be replaced during menu/game
+        // transitions; using the new camera to decode the old world pose
+        // corrupts the saved offsets and makes the panel jump on next launch.
+        private Vector3 _poseAnchor;
+        private Vector3 _poseRight = Vector3.right;
+        private Vector3 _poseForward = Vector3.forward;
+        private Quaternion _poseBaseRotation = Quaternion.identity;
+        private bool _poseBasisCaptured;
+        private bool _pendingProfilePoseApply;
+        private string _lastQueuePayload = string.Empty;
         private float _nextPoseSaveAt;
+        private string _lastQueueError = "";
+        private int _lastLoggedQueueCount = -1;
+        private bool? _lastLoggedModuleEnabled;
+        private bool _scrollToNewestAfterRender;
 
         private static string PanelPosePath
         {
@@ -109,12 +129,34 @@ namespace RiftPulse.Pcvr
         public static void Initialize()
         {
             if (_instance != null) return;
-            _activeGameplayProfile = RiftPulseChatPanelPreferences.CurrentIsGameplayScene;
+            _activeGameplayProfile = RiftPulsePcvrSceneContext.CurrentIsGameplayScene;
             _profileInitialized = true;
             var host = new GameObject("RiftPulse BSR Queue Driver");
             DontDestroyOnLoad(host);
             _instance = host.AddComponent<RiftPulseSongRequestPanel>();
+            var modules = RiftPulsePcvrConfigStore.Data.modules;
+            _instance._moduleEnabled = !modules.initialized || modules.bsr;
             _instance.LoadPanelPose();
+        }
+
+        internal static void SetModuleEnabled(bool enabled)
+        {
+            Initialize();
+            var panel = _instance;
+            if (panel == null) return;
+            panel._moduleEnabled = enabled;
+            if (!enabled)
+            {
+                panel._panelOpenRequested = false;
+                panel._gameplayPanelReadyAt = 0f;
+                if (panel._panel != null && panel._panel.gameObject.activeSelf)
+                    panel._panel.gameObject.SetActive(false);
+                return;
+            }
+
+            // Module enable starts the request service; it must not create a
+            // large queue FloatingScreen during a song/scene transition.
+            panel._nextPollAt = Time.realtimeSinceStartup + 3.0f;
         }
 
         public static bool EditingGameplayProfile => _activeGameplayProfile;
@@ -130,25 +172,25 @@ namespace RiftPulse.Pcvr
             var panel = _instance;
             if (panel != null)
             {
-                panel.PersistDraggedPose();
+                panel.PersistDraggedPose(force: true);
                 panel.SavePanelPose();
             }
             _activeGameplayProfile = gameplay;
             _profileInitialized = true;
             if (panel == null) return;
-            panel._panelOffset = new Vector3(0.25f, 3.15f, 3.5f);
-            panel._panelEulerRotation = new Vector3(0f, 180f, 0f);
-            panel._panelRotationOffset = Quaternion.identity;
-            panel._panelWidth = 142f;
-            panel._panelHeight = 88f;
+            panel._panelOffset = DefaultPanelOffset;
+            panel._panelEulerRotation = DefaultPanelRotation;
+            panel._panelRotationOffset = DefaultPanelRotationOffset;
+            panel._panelWidth = 180f;
+            panel._panelHeight = 112f;
             panel.LoadPanelPose();
             panel.SavePanelPose();
             panel.DestroyPanel();
-            if (panel._moduleEnabled)
-            {
-                panel.EnsurePanel();
-                panel.RenderQueue();
-            }
+            // If the player explicitly opened the queue, rebuild only after
+            // the new placement profile and XR camera have settled.
+            panel._gameplayPanelReadyAt = Time.realtimeSinceStartup + 2.25f;
+            if (panel._panelOpenRequested)
+                panel._nextPollAt = panel._gameplayPanelReadyAt;
         }
 
         public static void SelectPlacementProfile(bool gameplay)
@@ -164,11 +206,11 @@ namespace RiftPulse.Pcvr
             _settingsProfileOverride = null;
         }
 
-        public static float PanelX { get { Initialize(); return _instance != null ? _instance._panelOffset.x : 0.25f; } set { UpdatePanelPreference(panel => panel._panelOffset.x = Mathf.Clamp(value, -5f, 5f)); } }
-        public static float PanelY { get { Initialize(); return _instance != null ? _instance._panelOffset.y : 3.15f; } set { UpdatePanelPreference(panel => panel._panelOffset.y = Mathf.Clamp(value, -4f, 4f)); } }
-        public static float PanelZ { get { Initialize(); return _instance != null ? _instance._panelOffset.z : 3.5f; } set { UpdatePanelPreference(panel => panel._panelOffset.z = Mathf.Clamp(value, 0.3f, 8f)); } }
-        public static float PanelWidth { get { Initialize(); return _instance != null ? _instance._panelWidth : 142f; } set { UpdatePanelPreference(panel => panel._panelWidth = Mathf.Clamp(value, 60f, 240f)); } }
-        public static float PanelHeight { get { Initialize(); return _instance != null ? _instance._panelHeight : 88f; } set { UpdatePanelPreference(panel => panel._panelHeight = Mathf.Clamp(value, 40f, 180f)); } }
+        public static float PanelX { get { Initialize(); return _instance != null ? _instance._panelOffset.x : DefaultPanelOffset.x; } set { UpdatePanelPreference(panel => panel._panelOffset.x = Mathf.Clamp(value, -5f, 5f)); } }
+        public static float PanelY { get { Initialize(); return _instance != null ? _instance._panelOffset.y : DefaultPanelOffset.y; } set { UpdatePanelPreference(panel => panel._panelOffset.y = Mathf.Clamp(value, -4f, 4f)); } }
+        public static float PanelZ { get { Initialize(); return _instance != null ? _instance._panelOffset.z : DefaultPanelOffset.z; } set { UpdatePanelPreference(panel => panel._panelOffset.z = Mathf.Clamp(value, 0.3f, 8f)); } }
+        public static float PanelWidth { get { Initialize(); return _instance != null ? _instance._panelWidth : 180f; } set { UpdatePanelPreference(panel => panel._panelWidth = Mathf.Clamp(value, 60f, 240f)); } }
+        public static float PanelHeight { get { Initialize(); return _instance != null ? _instance._panelHeight : 112f; } set { UpdatePanelPreference(panel => panel._panelHeight = Mathf.Clamp(value, 40f, 180f)); } }
         public static float PanelRotationX { get { Initialize(); return _instance != null ? _instance._panelEulerRotation.x : 0f; } set { UpdatePanelPreference(panel => panel._panelEulerRotation.x = Mathf.Clamp(value, -180f, 180f)); } }
         public static float PanelRotationY { get { Initialize(); return _instance != null ? _instance._panelEulerRotation.y : 180f; } set { UpdatePanelPreference(panel => panel._panelEulerRotation.y = Mathf.Clamp(value, 0f, 360f)); } }
         public static float PanelRotationZ { get { Initialize(); return _instance != null ? _instance._panelEulerRotation.z : 0f; } set { UpdatePanelPreference(panel => panel._panelEulerRotation.z = Mathf.Clamp(value, -180f, 180f)); } }
@@ -178,7 +220,9 @@ namespace RiftPulse.Pcvr
             Initialize();
             var panel = _instance;
             if (panel == null) return;
-            if (panel._panel != null) panel.PersistDraggedPose();
+            // A settings change must not discard a drag that happened inside
+            // the normal pose-save throttle window.
+            if (panel._panel != null) panel.PersistDraggedPose(force: true);
             update(panel);
             panel.SavePanelPose();
             if (panel._panel == null) return;
@@ -186,14 +230,14 @@ namespace RiftPulse.Pcvr
             if (camera != null)
             {
                 var cameraTransform = camera.transform;
-                var position = RiftPulseChatPanelPreferences.AnchorPosition(cameraTransform)
-                    + RiftPulseChatPanelPreferences.HorizontalRight(cameraTransform) * panel._panelOffset.x
+                panel.CapturePoseBasis(cameraTransform);
+                var position = panel._poseAnchor
+                    + panel._poseRight * panel._panelOffset.x
                     + Vector3.up * panel._panelOffset.y
-                    + RiftPulseChatPanelPreferences.HorizontalForward(cameraTransform) * panel._panelOffset.z;
+                    + panel._poseForward * panel._panelOffset.z;
                 panel._panel.ScreenPosition = position;
                 panel._panel.ScreenRotation =
-                    RiftPulseChatPanelPreferences.HorizontalCameraRotation(cameraTransform) *
-                    Quaternion.Euler(panel._panelEulerRotation) * panel._panelRotationOffset;
+                    panel._poseBaseRotation * panel._panelRotationOffset;
             }
             panel.RelayoutPanel();
             panel.RenderQueue();
@@ -202,6 +246,10 @@ namespace RiftPulse.Pcvr
         public static void Shutdown()
         {
             if (_instance == null) return;
+            // Flush the final controller-dragged transform even if shutdown
+            // happens inside the normal 250 ms persistence throttle window.
+            _instance.PersistDraggedPose(force: true);
+            _instance.SavePanelPose();
             _instance.DestroyPanel();
             Destroy(_instance.gameObject);
             _instance = null;
@@ -210,7 +258,9 @@ namespace RiftPulse.Pcvr
         public static void Show()
         {
             Initialize();
-            if (_instance == null) return;
+            if (_instance == null || !_instance._moduleEnabled) return;
+            _instance._panelOpenRequested = true;
+            _instance._gameplayPanelReadyAt = 0f;
             _instance.EnsurePanel();
             if (_instance._panel != null) _instance._panel.gameObject.SetActive(_instance._moduleEnabled);
             _instance._showingHistory = false;
@@ -226,17 +276,22 @@ namespace RiftPulse.Pcvr
         {
             Initialize();
             if (_instance == null) return;
-            _instance._panelOffset = new Vector3(0f, 3.15f, 3.5f);
-            _instance._panelEulerRotation = new Vector3(0f, 180f, 0f);
-            _instance._panelRotationOffset = Quaternion.identity;
-            _instance.SavePanelPose();
+            // Flush the current custom pose, then explicitly select the named
+            // default preset. Recenter must not mean "in front of current gaze".
+            _instance.PersistDraggedPose(force: true);
             _instance.DestroyPanel();
+            _instance._panelOffset = DefaultPanelOffset;
+            _instance._panelEulerRotation = DefaultPanelRotation;
+            _instance._panelRotationOffset = DefaultPanelRotationOffset;
+            _instance._panelWidth = 180f;
+            _instance._panelHeight = 112f;
+            _instance.SavePanelPose();
             Show();
         }
 
         private void Update()
         {
-            var gameplayProfile = _settingsProfileOverride ?? RiftPulseChatPanelPreferences.CurrentIsGameplayScene;
+            var gameplayProfile = _settingsProfileOverride ?? RiftPulsePcvrSceneContext.CurrentIsGameplayScene;
             if (!_profileInitialized)
             {
                 _activeGameplayProfile = gameplayProfile;
@@ -244,21 +299,63 @@ namespace RiftPulse.Pcvr
             }
             else if (gameplayProfile != _activeGameplayProfile)
             {
-                PersistDraggedPose();
+                PersistDraggedPose(force: true);
                 SavePanelPose();
                 _activeGameplayProfile = gameplayProfile;
-                _panelOffset = new Vector3(0.25f, 3.15f, 3.5f);
-                _panelEulerRotation = new Vector3(0f, 180f, 0f);
-                _panelRotationOffset = Quaternion.identity;
-                _panelWidth = 142f;
-                _panelHeight = 88f;
+                _panelOffset = DefaultPanelOffset;
+                _panelEulerRotation = DefaultPanelRotation;
+                _panelRotationOffset = DefaultPanelRotationOffset;
+                _panelWidth = 180f;
+                _panelHeight = 112f;
                 LoadPanelPose();
-                DestroyPanel();
-                _nextPollAt = 0f;
+                // Keep the detached persistent queue hierarchy alive. Rebuilding
+                // its many TMP controls on every lobby/game transition was costly;
+                // only recapture the XR basis and reposition/relayout the existing UI.
+                _pendingProfilePoseApply = _panel != null;
+                _nextPollAt = Time.realtimeSinceStartup + 0.5f;
             }
-            // Recreate the floating screen if Beat Saber replaces its scene canvas.
+            if (_pendingProfilePoseApply && _moduleEnabled && _panel != null &&
+                RiftPulsePcvrPlacementReadiness.TryGetReadyCamera(out var profileCamera))
+            {
+                CapturePoseBasis(profileCamera.transform);
+                _panel.ScreenPosition = _poseAnchor + _poseRight * _panelOffset.x +
+                    Vector3.up * _panelOffset.y + _poseForward * _panelOffset.z;
+                _panel.ScreenRotation = _poseBaseRotation * _panelRotationOffset;
+                RelayoutPanel();
+                _lastPersistedPosition = _panel.ScreenPosition;
+                _lastPersistedRotation = _panel.ScreenRotation;
+                _nextPoseSaveAt = Time.realtimeSinceStartup + 0.25f;
+                _pendingProfilePoseApply = false;
+            }
+            // A disabled module must not keep a hidden panel or poll the queue.
+            // Account module settings are refreshed by the pairing watcher.
+            if (!_moduleEnabled)
+            {
+                _panelOpenRequested = false;
+                _gameplayPanelReadyAt = 0f;
+                if (_panel != null && _panel.gameObject.activeSelf)
+                    _panel.gameObject.SetActive(false);
+                return;
+            }
+
+            // The Song Requests feed can remain active without placing a queue
+            // over the player. Only Open Live Queue / Recenter creates it.
+            if (!_panelOpenRequested)
+            {
+                _gameplayPanelReadyAt = 0f;
+                if (_panel != null && _panel.gameObject.activeSelf)
+                    _panel.gameObject.SetActive(false);
+                if (Time.realtimeSinceStartup >= _nextPollAt && !_polling && !_actionInProgress)
+                {
+                    _nextPollAt = Time.realtimeSinceStartup + 3.0f;
+                    _ = RefreshQueue();
+                }
+                return;
+            }
             if (_panel == null)
             {
+                if (_gameplayPanelReadyAt > 0f &&
+                    Time.realtimeSinceStartup < _gameplayPanelReadyAt) return;
                 if (!EnsurePanel()) return;
                 _nextPollAt = 0f;
                 RenderQueue();
@@ -270,9 +367,21 @@ namespace RiftPulse.Pcvr
             PersistDraggedPose();
             if (Time.realtimeSinceStartup >= _nextPollAt && !_polling && !_actionInProgress)
             {
-                _nextPollAt = Time.realtimeSinceStartup + 1.25f;
+                _nextPollAt = Time.realtimeSinceStartup + 3.0f;
                 _ = RefreshQueue();
             }
+        }
+
+        private void OnApplicationQuit()
+        {
+            PersistDraggedPose(force: true);
+            SavePanelPose();
+        }
+
+        private void OnDestroy()
+        {
+            PersistDraggedPose(force: true);
+            SavePanelPose();
         }
 
         private void LoadPanelPose()
@@ -289,16 +398,26 @@ namespace RiftPulse.Pcvr
                     Mathf.Clamp(saved.rotation.x, -180f, 180f),
                     Mathf.Clamp(saved.rotation.y, 0f, 360f),
                     Mathf.Clamp(saved.rotation.z, -180f, 180f));
-                _panelWidth = Mathf.Clamp(saved.width, 60f, 240f);
-                _panelHeight = Mathf.Clamp(saved.height, 40f, 180f);
+                if (Mathf.Abs(saved.width - 142f) < 0.01f && Mathf.Abs(saved.height - 88f) < 0.01f)
+                {
+                    // Migrate the previous cramped default to the new readable BSR layout.
+                    _panelWidth = 180f;
+                    _panelHeight = 112f;
+                    SavePanelPose();
+                }
+                else
+                {
+                    _panelWidth = Mathf.Clamp(saved.width, 60f, 240f);
+                    _panelHeight = Mathf.Clamp(saved.height, 40f, 180f);
+                }
                 return;
             }
 
-            _panelOffset = new Vector3(0.25f, 3.15f, 3.5f);
-            _panelEulerRotation = new Vector3(0f, 180f, 0f);
-            _panelRotationOffset = Quaternion.identity;
-            _panelWidth = 142f;
-            _panelHeight = 88f;
+            _panelOffset = DefaultPanelOffset;
+            _panelEulerRotation = DefaultPanelRotation;
+            _panelRotationOffset = DefaultPanelRotationOffset;
+            _panelWidth = 180f;
+            _panelHeight = 112f;
             SavePanelPose();
         }
         private void SavePanelPose()
@@ -307,23 +426,37 @@ namespace RiftPulse.Pcvr
                 _panelRotationOffset, _panelEulerRotation, _panelWidth, _panelHeight);
         }
 
-        private void PersistDraggedPose()
+        private void CapturePoseBasis(Transform cameraTransform)
+        {
+            _poseAnchor = RiftPulsePcvrSceneContext.AnchorPosition(cameraTransform);
+            _poseRight = RiftPulsePcvrSceneContext.HorizontalRight(cameraTransform);
+            _poseForward = RiftPulsePcvrSceneContext.HorizontalForward(cameraTransform);
+            _poseBaseRotation =
+                RiftPulsePcvrSceneContext.HorizontalCameraRotation(cameraTransform) *
+                Quaternion.Euler(_panelEulerRotation);
+            _poseBasisCaptured = true;
+        }
+
+        private void PersistDraggedPose(bool force = false)
         {
             if (_panel == null) return;
             var position = _panel.ScreenPosition;
             var rotation = _panel.ScreenRotation;
             if (Vector3.Distance(position, _lastPersistedPosition) < 0.005f &&
                 Quaternion.Angle(rotation, _lastPersistedRotation) < 0.5f) return;
-            if (Time.realtimeSinceStartup < _nextPoseSaveAt) return;
-            var camera = Camera.main;
-            if (camera == null) return;
-            var transform = camera.transform;
-            var delta = position - RiftPulseChatPanelPreferences.AnchorPosition(transform);
-            _panelOffset.x = Mathf.Clamp(Vector3.Dot(delta, RiftPulseChatPanelPreferences.HorizontalRight(transform)), -5f, 5f);
+            if (!force && Time.realtimeSinceStartup < _nextPoseSaveAt) return;
+
+            // Never decode a persistent FloatingScreen against the current
+            // scene camera. Beat Saber replaces cameras and XR-origin transforms
+            // when switching lobby/gameplay scenes. EnsurePanel always captures
+            // this basis before creating the screen, so a missing basis is unsafe.
+            if (!_poseBasisCaptured) return;
+
+            var delta = position - _poseAnchor;
+            _panelOffset.x = Mathf.Clamp(Vector3.Dot(delta, _poseRight), -5f, 5f);
             _panelOffset.y = Mathf.Clamp(delta.y, -4f, 4f);
-            _panelOffset.z = Mathf.Clamp(Vector3.Dot(delta, RiftPulseChatPanelPreferences.HorizontalForward(transform)), 0.3f, 8f);
-            var baseRotation = RiftPulseChatPanelPreferences.HorizontalCameraRotation(transform) * Quaternion.Euler(_panelEulerRotation);
-            _panelRotationOffset = Quaternion.Inverse(baseRotation) * rotation;
+            _panelOffset.z = Mathf.Clamp(Vector3.Dot(delta, _poseForward), 0.3f, 8f);
+            _panelRotationOffset = Quaternion.Inverse(_poseBaseRotation) * rotation;
             SavePanelPose();
             _lastPersistedPosition = position;
             _lastPersistedRotation = rotation;
@@ -333,18 +466,24 @@ namespace RiftPulse.Pcvr
         private bool EnsurePanel()
         {
             if (_panel != null) return true;
-            var camera = Camera.main;
-            if (camera == null) return false;
+            // Chat and BSR share the same settled XR-origin gate so their
+            // initial world poses cannot be captured from different camera states.
+            if (!RiftPulsePcvrPlacementReadiness.TryGetReadyCamera(out var camera))
+                return false;
             LoadPanelPose();
-            var transform = camera.transform;
-            var forward = RiftPulseChatPanelPreferences.HorizontalForward(transform);
-            var right = RiftPulseChatPanelPreferences.HorizontalRight(transform);
-            var position = RiftPulseChatPanelPreferences.AnchorPosition(transform) + right * _panelOffset.x + Vector3.up * _panelOffset.y + forward * _panelOffset.z;
-            var cameraRotation = RiftPulseChatPanelPreferences.HorizontalCameraRotation(transform);
+            CapturePoseBasis(camera.transform);
+            var position = _poseAnchor + _poseRight * _panelOffset.x +
+                Vector3.up * _panelOffset.y + _poseForward * _panelOffset.z;
             // The standard 180-degree local yaw presents the canvas face toward the player.
-            var rotation = cameraRotation * Quaternion.Euler(_panelEulerRotation) * _panelRotationOffset;
+            var rotation = _poseBaseRotation * _panelRotationOffset;
             _panel = FloatingScreen.CreateFloatingScreen(new Vector2(_panelWidth, _panelHeight), true, position, rotation, 0f, true);
             if (_panel == null) return false;
+            // FloatingScreen may report a different world pose on its first frame.
+            // Seed the persistence baseline now so creation is never mistaken for a drag.
+            _lastPersistedPosition = _panel.ScreenPosition;
+            _lastPersistedRotation = _panel.ScreenRotation;
+            _pendingProfilePoseApply = false;
+            _nextPoseSaveAt = Time.realtimeSinceStartup + 0.25f;
             _panel.ShowHandle = true;
             _panel.HighlightHandle = true;
             // Detach from scene-owned menu canvases before making the queue persistent.
@@ -352,9 +491,35 @@ namespace RiftPulse.Pcvr
                 _panel.transform.SetParent(null, true);
             DontDestroyOnLoad(_panel.gameObject);
             var root = _panel.GetComponent<RectTransform>();
-            // Cover the FloatingScreen prefab surface with an explicit dark layer.
-            // Its inherited HMUI/world-space surface can remain white even when its
-            // root Image color is changed, so every BSR control renders over this layer.
+
+            // BSML's FloatingScreen creates its own "Background" HMUI.ImageView
+            // using the MainScreenMask sprite and a fog material. That stock image
+            // can render above a child surface with a bright/washed tint on fresh
+            // installations. Remove only that prefab background; keep the root
+            // Canvas, CurvedCanvasSettings, raycaster, and grab handle untouched.
+            // FloatingScreen prefab hierarchy differs between BSML/HMUI versions.
+            // Disable inherited ImageViewBase fog surfaces recursively, not only
+            // a direct child literally named "Background".
+            var disabledStockSurfaces = 0;
+            foreach (var inheritedImage in root.GetComponentsInChildren<Image>(true))
+            {
+                if (inheritedImage == null || inheritedImage.gameObject.name == "RiftPulse BSR Panel Surface")
+                    continue;
+                if (inheritedImage is ImageViewBase ||
+                    string.Equals(inheritedImage.gameObject.name, "Background", StringComparison.OrdinalIgnoreCase))
+                {
+                    inheritedImage.raycastTarget = false;
+                    inheritedImage.enabled = false;
+                    if (inheritedImage.transform != root)
+                        inheritedImage.gameObject.SetActive(false);
+                    disabledStockSurfaces++;
+                }
+            }
+            Debug.Log("[RiftPulse] BSR disabled inherited HMUI background surfaces: " + disabledStockSurfaces);
+
+            // Use a RiftPulse-owned, fully opaque surface as the only panel backing.
+            // It is inserted before the controls so the queue/detail/buttons render
+            // above it, and it no longer competes with BSML's stock ImageView.
             var panelSurfaceObject = new GameObject("RiftPulse BSR Panel Surface", typeof(RectTransform), typeof(Image));
             var panelSurfaceRect = panelSurfaceObject.GetComponent<RectTransform>();
             panelSurfaceRect.SetParent(root, false);
@@ -364,14 +529,21 @@ namespace RiftPulse.Pcvr
             panelSurfaceRect.offsetMax = Vector2.zero;
             panelSurfaceRect.SetAsFirstSibling();
             var panelSurfaceImage = panelSurfaceObject.GetComponent<Image>();
-            panelSurfaceImage.sprite = GetButtonBackgroundSprite();
+            var panelSurfaceColor = new Color(0.008f, 0.012f, 0.028f, 1f);
+            panelSurfaceImage.sprite = GetSolidColorSprite(panelSurfaceColor);
             panelSurfaceImage.type = Image.Type.Simple;
-            panelSurfaceImage.color = new Color(0.008f, 0.012f, 0.028f, 0.98f);
-            panelSurfaceImage.material = null;
+            panelSurfaceImage.color = Color.white;
+            panelSurfaceImage.material = GetBsrUiMaterial();
             panelSurfaceImage.raycastTarget = false;
             panelSurfaceImage.SetAllDirty();
             var background = root.gameObject.GetComponent<Image>();
-            if (background != null) background.color = new Color(0.018f, 0.028f, 0.060f, 0.75f);
+            if (background != null)
+            {
+                background.sprite = GetSolidColorSprite(new Color(0.018f, 0.028f, 0.060f, 1f));
+                background.material = GetBsrUiMaterial();
+                background.color = Color.white;
+                background.raycastTarget = false;
+            }
 
             _header = CreateText(root, "RiftPulse", new Vector2(-_panelWidth * 0.07f, _panelHeight * 0.5f - 5f), new Vector2(_panelWidth * 0.70f, 7f), 4.2f, TextAlignmentOptions.Center);
             _backButton = CreateButton(root, "BSR Back To Queue", "BACK", new Vector2(_panelWidth * 0.42f, _panelHeight * 0.5f - 5f), new Vector2(_panelWidth * 0.13f, _panelHeight * 0.065f), ShowQueueTab);
@@ -385,8 +557,9 @@ namespace RiftPulse.Pcvr
             detailCardRect.anchoredPosition = new Vector2(_panelWidth * 0.255f, _panelHeight * 0.13f);
             detailCardRect.sizeDelta = new Vector2(_panelWidth * 0.45f, _panelHeight * 0.46f);
             _detailCardBackground = detailCardObject.GetComponent<Image>();
-            _detailCardBackground.sprite = GetButtonBackgroundSprite();
-            _detailCardBackground.color = new Color(0.018f, 0.032f, 0.058f, 0.92f);
+            _detailCardBackground.sprite = GetSolidColorSprite(new Color(0.018f, 0.032f, 0.058f, 1f));
+            _detailCardBackground.material = GetBsrUiMaterial();
+            _detailCardBackground.color = Color.white;
             _detailCardBackground.raycastTarget = false;
             // The right-hand half is the selected-song detail pane. Cover art
             // sits above the metadata; approval/removal controls remain below it.
@@ -400,8 +573,9 @@ namespace RiftPulse.Pcvr
             artworkRect.sizeDelta = new Vector2(13f, 13f);
             _lastArtworkKey = "";
             _detailArtwork = artworkObject.GetComponent<Image>();
-            _detailArtwork.color = new Color(0.10f, 0.18f, 0.30f, 1f);
-            _detailArtwork.sprite = GetButtonBackgroundSprite();
+            _detailArtwork.material = GetBsrUiMaterial();
+            _detailArtwork.sprite = GetSolidColorSprite(new Color(0.10f, 0.18f, 0.30f, 1f));
+            _detailArtwork.color = Color.white;
             _detailArtwork.preserveAspect = true;
             _detailArtwork.raycastTarget = false;
             _detailArtwork.enabled = false;
@@ -429,10 +603,11 @@ namespace RiftPulse.Pcvr
             SetButtonTint(_previousPageButton, new Color(0.035f, 0.075f, 0.14f, 1f));
             SetButtonTint(_nextPageButton, new Color(0.035f, 0.075f, 0.14f, 1f));
             var hint = CreateText(root, "DRAG TO MOVE", new Vector2(0f, -_panelHeight * 0.5f + 2.2f), new Vector2(70f, 3.5f), 1.65f, TextAlignmentOptions.Center);
-            hint.color = new Color(0.34f, 0.88f, 1f, 1f);
+            hint.color = new Color(0.34f, 0.112f, 1f, 1f);
             ApplyGrabHandleStyle();
             _lastPersistedPosition = _panel.ScreenPosition;
             _lastPersistedRotation = _panel.ScreenRotation;
+            RelayoutPanel();
             ApplyPanelBackgroundOpacity();
             RenderQueue();
             return true;
@@ -446,12 +621,23 @@ namespace RiftPulse.Pcvr
             foreach (var image in _panel.GetComponentsInChildren<Image>(true))
             {
                 if (image == null) continue;
+                if (image is ImageViewBase)
+                {
+                    // Custom BSR controls use plain Unity Images. HMUI ImageViewBase
+                    // instances in this FloatingScreen are inherited prefab surfaces.
+                    image.enabled = false;
+                    image.raycastTarget = false;
+                    continue;
+                }
+                    image.material = GetBsrUiMaterial();
                 if (image.gameObject.name == "RiftPulse BSR Panel Surface" || image.gameObject.name == "RiftPulse BSR Detail Card") continue;
-                // Preserve our button backgrounds; darken only inherited surfaces.
+                // Preserve our button backgrounds; bake the dark shade into inherited prefab
+                // surfaces too, instead of trusting that HMUI's material respects Image.color.
                 if (image.gameObject.name.StartsWith("BSR ", StringComparison.Ordinal) &&
                     image.gameObject.name.EndsWith(" Background", StringComparison.Ordinal))
                     continue;
-                image.color = new Color(0.018f, 0.028f, 0.060f, 0.75f);
+                image.sprite = GetSolidColorSprite(new Color(0.018f, 0.028f, 0.060f, 1f));
+                image.color = Color.white;
             }
         }
 
@@ -467,9 +653,10 @@ namespace RiftPulse.Pcvr
             viewportRect.anchoredPosition = new Vector2(-_panelWidth * 0.255f, -_panelHeight * 0.005f);
             viewportRect.sizeDelta = new Vector2(_panelWidth * 0.44f, _panelHeight * 0.55f);
             var viewportImage = viewportObject.GetComponent<Image>();
-            viewportImage.sprite = GetButtonBackgroundSprite();
+            viewportImage.sprite = GetSolidColorSprite(new Color(0.025f, 0.04f, 0.075f, 1f));
             viewportImage.type = Image.Type.Simple;
-            viewportImage.color = new Color(0.025f, 0.04f, 0.075f, 0.75f);
+            viewportImage.material = GetBsrUiMaterial();
+            viewportImage.color = Color.white;
             viewportImage.raycastTarget = true;
             viewportObject.GetComponent<Mask>().showMaskGraphic = false;
 
@@ -515,7 +702,7 @@ namespace RiftPulse.Pcvr
             rect.anchoredPosition = position;
             rect.sizeDelta = size;
             var text = go.GetComponent<TextMeshProUGUI>();
-            var font = RiftPulseChatPanel.ResolvePanelFont();
+            var font = RiftPulseModuleRegistry.Chat?.ResolvePanelFont();
             if (font != null) text.font = font;
             text.text = value;
             text.fontStyle = FontStyles.Bold;
@@ -527,7 +714,7 @@ namespace RiftPulse.Pcvr
             return text;
         }
 
-        private float TextScale => Mathf.Clamp(1f / Mathf.Min(_panelWidth / 142f, _panelHeight / 88f), 1f, 1.5f);
+        private float TextScale => Mathf.Clamp(1f / Mathf.Min(_panelWidth / 180f, _panelHeight / 112f), 1f, 1.5f);
 
         private void ApplyGrabHandleStyle()
         {
@@ -566,66 +753,101 @@ namespace RiftPulse.Pcvr
             _panel.ScreenSize = new Vector2(_panelWidth, _panelHeight);
             var panelBackground = _panel.GetComponent<Image>();
             if (panelBackground != null)
-                panelBackground.color = new Color(0.018f, 0.028f, 0.060f, 1f);
+            {
+                panelBackground.sprite = GetSolidColorSprite(new Color(0.018f, 0.028f, 0.060f, 1f));
+                panelBackground.material = GetBsrUiMaterial();
+                panelBackground.color = Color.white;
+                panelBackground.raycastTarget = false;
+            }
             ApplyPanelBackgroundOpacity();
+
+            // BSR is a two-pane review console: requests stay on the left and
+            // the selected map gets a dedicated details/actions area on the right.
             if (_header != null)
             {
                 var rect = _header.GetComponent<RectTransform>();
-                rect.anchoredPosition = new Vector2(-_panelWidth * 0.07f, _panelHeight * 0.5f - 5f);
-                rect.sizeDelta = new Vector2(_panelWidth * 0.70f, 7f);
+                rect.anchoredPosition = new Vector2(-_panelWidth * 0.04f, _panelHeight * 0.5f - 5f);
+                rect.sizeDelta = new Vector2(_panelWidth * 0.76f, 7f);
                 _header.fontSize = 4.2f * TextScale;
             }
-            SetButtonLayout(_backButton, new Vector2(_panelWidth * 0.42f, _panelHeight * 0.5f - 5f), new Vector2(_panelWidth * 0.13f, _panelHeight * 0.065f));
+            SetButtonLayout(_backButton,
+                new Vector2(_panelWidth * 0.42f, _panelHeight * 0.5f - 5f),
+                new Vector2(_panelWidth * 0.13f, _panelHeight * 0.065f));
+
             if (_status != null)
             {
                 var rect = _status.GetComponent<RectTransform>();
-                rect.anchoredPosition = new Vector2(0f, -_panelHeight * 0.5f + 4f);
-                rect.sizeDelta = new Vector2(_panelWidth - 14f, 4f);
-                _status.fontSize = 2.0f * TextScale;
+                rect.anchoredPosition = new Vector2(0f, -_panelHeight * 0.5f + 2.8f);
+                rect.sizeDelta = new Vector2(_panelWidth - 14f, 3.2f);
+                _status.fontSize = 1.9f * TextScale;
+                _status.enableWordWrapping = false;
+                _status.overflowMode = TextOverflowModes.Ellipsis;
             }
+
             if (_detailCardBackground != null)
             {
                 var cardRect = _detailCardBackground.GetComponent<RectTransform>();
-                cardRect.anchoredPosition = new Vector2(_panelWidth * 0.255f, _panelHeight * 0.13f);
-                cardRect.sizeDelta = new Vector2(_panelWidth * 0.45f, _panelHeight * 0.46f);
+                cardRect.anchoredPosition = new Vector2(_panelWidth * 0.255f, _panelHeight * 0.02f);
+                cardRect.sizeDelta = new Vector2(_panelWidth * 0.47f, _panelHeight * 0.50f);
             }
             if (_detailArtwork != null)
             {
                 var artworkRect = _detailArtwork.GetComponent<RectTransform>();
-                artworkRect.anchoredPosition = new Vector2(_panelWidth * 0.255f, _panelHeight * 0.245f);
-                artworkRect.sizeDelta = new Vector2(13f, 13f);
+                artworkRect.anchoredPosition = new Vector2(_panelWidth * 0.255f - 27f, _panelHeight * 0.17f);
+                artworkRect.sizeDelta = new Vector2(18f, 18f);
             }
             if (_detail != null)
             {
                 var rect = _detail.GetComponent<RectTransform>();
-                rect.anchoredPosition = new Vector2(_panelWidth * 0.255f, _panelHeight * 0.035f);
-                rect.sizeDelta = new Vector2(_panelWidth * 0.405f, _panelHeight * 0.17f);
-                _detail.fontSize = 1.9f * TextScale;
+                rect.anchoredPosition = new Vector2(_panelWidth * 0.255f + 13f, _panelHeight * 0.10f);
+                rect.sizeDelta = new Vector2(_panelWidth * 0.285f, _panelHeight * 0.34f);
+                _detail.fontSize = 2.35f * TextScale;
+                _detail.enableWordWrapping = true;
+                _detail.overflowMode = TextOverflowModes.Ellipsis;
             }
             if (_queueViewport != null)
             {
-                _queueViewport.anchoredPosition = new Vector2(-_panelWidth * 0.255f, -_panelHeight * 0.005f);
-                _queueViewport.sizeDelta = new Vector2(_panelWidth * 0.44f, _panelHeight * 0.55f);
+                _queueViewport.anchoredPosition = new Vector2(-_panelWidth * 0.255f, -_panelHeight * 0.01f);
+                _queueViewport.sizeDelta = new Vector2(_panelWidth * 0.44f, _panelHeight * 0.60f);
             }
-            SetButtonLayout(_clearQueueButton, new Vector2(-_panelWidth * 0.36f, _panelHeight * 0.34f), new Vector2(_panelWidth * 0.205f, _panelHeight * 0.075f));
-            SetButtonLayout(_historyTabButton, new Vector2(-_panelWidth * 0.12f, _panelHeight * 0.34f), new Vector2(_panelWidth * 0.205f, _panelHeight * 0.075f));
-            SetButtonLayout(_queueToggleButton, new Vector2(_panelWidth * 0.12f, _panelHeight * 0.34f), new Vector2(_panelWidth * 0.205f, _panelHeight * 0.075f));
-            SetButtonLayout(_blocklistButton, new Vector2(_panelWidth * 0.36f, _panelHeight * 0.34f), new Vector2(_panelWidth * 0.205f, _panelHeight * 0.075f));
-            SetButtonLayout(_previousPageButton, new Vector2(-_panelWidth * 0.36f, -_panelHeight * 0.34f), new Vector2(_panelWidth * 0.20f, _panelHeight * 0.075f));
-            SetButtonLayout(_nextPageButton, new Vector2(-_panelWidth * 0.145f, -_panelHeight * 0.34f), new Vector2(_panelWidth * 0.20f, _panelHeight * 0.075f));
-            SetButtonLayout(_yesButton, new Vector2(_panelWidth * 0.246f, -_panelHeight * 0.125f), new Vector2(_panelWidth * 0.338f, _panelHeight * 0.075f));
-            SetButtonLayout(_noButton, new Vector2(_panelWidth * 0.246f, -_panelHeight * 0.225f), new Vector2(_panelWidth * 0.338f, _panelHeight * 0.075f));
-            SetButtonLayout(_blockSelectedButton, new Vector2(_panelWidth * 0.246f, -_panelHeight * 0.325f), new Vector2(_panelWidth * 0.338f, _panelHeight * 0.075f));
-            SetButtonLayout(_refreshButton, new Vector2(-_panelWidth * 0.255f, -_panelHeight * 0.34f), new Vector2(_panelWidth * 0.18f, _panelHeight * 0.075f));            ApplyGrabHandleStyle();
+
+            var toolbarY = _panelHeight * 0.35f;
+            var toolbarSize = new Vector2(_panelWidth * 0.19f, _panelHeight * 0.075f);
+            SetButtonLayout(_clearQueueButton, new Vector2(-_panelWidth * 0.36f, toolbarY), toolbarSize);
+            SetButtonLayout(_historyTabButton, new Vector2(-_panelWidth * 0.12f, toolbarY), toolbarSize);
+            SetButtonLayout(_queueToggleButton, new Vector2(_panelWidth * 0.12f, toolbarY), toolbarSize);
+            SetButtonLayout(_blocklistButton, new Vector2(_panelWidth * 0.36f, toolbarY), toolbarSize);
+
+            // Approval and removal sit side-by-side; blocking gets its own
+            // full-width row below them instead of a cramped vertical stack.
+            var actionY = -_panelHeight * 0.33f;
+            var actionSize = new Vector2(_panelWidth * 0.22f, _panelHeight * 0.075f);
+            SetButtonLayout(_yesButton, new Vector2(_panelWidth * 0.135f, actionY), actionSize);
+            SetButtonLayout(_noButton, new Vector2(_panelWidth * 0.375f, actionY), actionSize);
+            SetButtonLayout(_blockSelectedButton,
+                new Vector2(_panelWidth * 0.255f, -_panelHeight * 0.415f),
+                new Vector2(_panelWidth * 0.44f, _panelHeight * 0.075f));
+            SetButtonLayout(_refreshButton,
+                new Vector2(-_panelWidth * 0.255f, -_panelHeight * 0.415f),
+                new Vector2(_panelWidth * 0.30f, _panelHeight * 0.075f));
+
+            if (_previousPageButton != null) _previousPageButton.gameObject.SetActive(false);
+            if (_nextPageButton != null) _nextPageButton.gameObject.SetActive(false);
+            ApplyGrabHandleStyle();
+
             foreach (var row in _rowButtons)
             {
                 if (row == null) continue;
                 var rowRect = row.GetComponent<RectTransform>();
                 rowRect.sizeDelta = new Vector2(_panelWidth * 0.425f, _panelHeight * 0.095f);
                 var label = row.GetComponentInChildren<TextMeshProUGUI>();
-                if (label != null) label.fontSize = 2.7f * TextScale;
+                if (label != null) label.fontSize = 2.45f * TextScale;
                 var element = row.GetComponent<LayoutElement>();
-                if (element != null) { element.preferredWidth = _panelWidth * 0.465f; element.preferredHeight = _panelHeight * 0.102f; }
+                if (element != null)
+                {
+                    element.preferredWidth = _panelWidth * 0.425f;
+                    element.preferredHeight = _panelHeight * 0.095f;
+                }
             }
             if (_queueContent != null) LayoutRebuilder.ForceRebuildLayoutImmediate(_queueContent);
         }
@@ -646,15 +868,18 @@ namespace RiftPulse.Pcvr
 
         private static Sprite GetButtonBackgroundSprite()
         {
-            // Use Unity's built-in white sprite so the standard UI Image shader
-            // applies its vertex tint reliably on the Beat Saber 1.40.8 canvas.
-            if (_buttonBackgroundSprite != null) return _buttonBackgroundSprite;
-            _buttonBackgroundSprite = Sprite.Create(
-                Texture2D.whiteTexture, new Rect(0f, 0f, 1f, 1f), new Vector2(0.5f, 0.5f));
-            _buttonBackgroundSprite.name = "RiftPulse BSR White UI Sprite";
-            return _buttonBackgroundSprite;
+            return RiftPulseTextureFactory.GetSolidColorSprite(Color.white);
         }
 
+        private static Sprite GetSolidColorSprite(Color color)
+        {
+            return RiftPulseTextureFactory.GetSolidColorSprite(color);
+        }
+
+        private static Material? GetBsrUiMaterial()
+        {
+            return RiftPulseTextureFactory.GetUiMaterial();
+        }
         private Button CreateButton(Transform parent, string name, string label, Vector2 position, Vector2 size, Action action)
         {
             // Do not use HMUI.ImageView for the BSR controls. Its world-space
@@ -680,10 +905,11 @@ namespace RiftPulse.Pcvr
             backgroundRect.localScale = Vector3.one;
 
             var backgroundImage = backgroundObject.GetComponent<Image>();
-            backgroundImage.sprite = GetButtonBackgroundSprite();
+            var buttonColor = new Color(0.055f, 0.085f, 0.15f, 1f);
+            backgroundImage.sprite = GetSolidColorSprite(buttonColor);
             backgroundImage.type = Image.Type.Simple;
-            backgroundImage.color = new Color(0.055f, 0.085f, 0.15f, 1f);
-            backgroundImage.material = null;
+            backgroundImage.color = Color.white;
+            backgroundImage.material = GetBsrUiMaterial();
             backgroundImage.raycastTarget = true;
             // Keep the child image independent from any inherited Beat Saber UI material.
             backgroundImage.preserveAspect = false;
@@ -709,10 +935,10 @@ namespace RiftPulse.Pcvr
             // avoids modifying an unrelated text graphic or prefab background.
             var image = button.targetGraphic as Image;
             if (image == null) return;
-            image.sprite = GetButtonBackgroundSprite();
+            image.sprite = GetSolidColorSprite(tint);
             image.type = Image.Type.Simple;
-            image.color = tint;
-            image.material = null;
+            image.color = Color.white;
+            image.material = GetBsrUiMaterial();
             image.SetAllDirty();
         }
 
@@ -773,8 +999,8 @@ namespace RiftPulse.Pcvr
 
             _lastArtworkKey = item.Key;
             var requestId = ++_artworkRequestId;
-            _detailArtwork.sprite = GetButtonBackgroundSprite();
-            _detailArtwork.color = new Color(0.10f, 0.18f, 0.30f, 1f);
+            _detailArtwork.sprite = GetSolidColorSprite(new Color(0.10f, 0.18f, 0.30f, 1f));
+            _detailArtwork.color = Color.white;
             _detailArtwork.enabled = true;
             try
             {
@@ -865,47 +1091,17 @@ namespace RiftPulse.Pcvr
                 ? new Color(0.30f, 0.30f, 0.34f, 1f)
                 : new Color(0.10f, 0.38f, 0.22f, 1f));
 
-            if (_clearConfirmation || _blockConfirmation)
+            // Always render the request rows first. Selection controls only the
+            // detail pane; it must never be a prerequisite for creating the rows.
+            if (!_clearConfirmation && !_blockConfirmation)
             {
-                SetDetailPaneVisible(true);
-                if (_detail != null) _detail.text = _clearConfirmation
-                    ? "ARE YOU SURE YOU WANT TO CLEAR THE ENTIRE QUEUE?\n\nThis removes every active song request from your account."
-                    : "ARE YOU SURE YOU WANT TO BLOCK THIS SONG?\n\nIt will be removed from the queue and future requests will be rejected.";
-                SetButtonLabel(_yesButton, _clearConfirmation ? "YES, CLEAR" : "YES, BLOCK");
-                SetButtonLabel(_noButton, "NO, CANCEL");
-                SetActionButtons(!_actionInProgress);
-                if (_blockSelectedButton != null) { _blockSelectedButton.gameObject.SetActive(false); _blockSelectedButton.interactable = false; }
-            }
-            else if (_selectedIndex < 0 || _selectedIndex >= visible.Count)
-            {
-                SetDetailPaneVisible(false);
-                SetActionButtons(false);
-                if (_blockSelectedButton != null) { _blockSelectedButton.gameObject.SetActive(false); _blockSelectedButton.interactable = false; }
-                if (_status != null && !_actionInProgress) _status.text = !_queueOpen && !_showingHistory && !_showingBlocklist ? "QUEUE CLOSED  /  OPEN QUEUE TO ACCEPT REQUESTS" : visible.Count == 0 ? (_showingBlocklist ? "No blocked songs." : _showingHistory ? "No recent songs." : "QUEUE OPEN  /  Waiting for viewer requests") : "Select a song to review it";
-            }
-            else if (visible.Count == 0)
-            {
-                if (_detailArtwork != null) _detailArtwork.enabled = false;
-                if (_detail != null)
-                    _detail.text = _showingBlocklist
-                        ? "BLOCKLIST EMPTY\n\nSongs you block from the request queue will appear here."
-                        : _showingHistory
-                            ? "NO RECENT SONGS YET\n\nYour latest 15 request results will appear here."
-                            : "NO REQUESTS YET\n\nViewer requests from Twitch, YouTube, and TikTok will appear here.";
-                SetActionButtons(false);
-                if (_blockSelectedButton != null) { _blockSelectedButton.gameObject.SetActive(false); _blockSelectedButton.interactable = false; }
-                if (_status != null && !_actionInProgress)
-                    _status.text = _showingBlocklist ? "No blocked songs." :
-                        _showingHistory ? "No recent songs." : !_queueOpen ? "QUEUE CLOSED  /  OPEN QUEUE TO ACCEPT REQUESTS" : "QUEUE OPEN  /  Waiting for viewer requests";
-            }
-            else
-            {
-                SetDetailPaneVisible(true);
                 for (var i = start; i < end; i++)
                 {
                     var item = visible[i];
-                    var song = string.IsNullOrWhiteSpace(item.Song) ? (string.IsNullOrWhiteSpace(item.Key) ? "Invalid song request" : "BeatSaver " + item.Key) : item.Song;
-                    if (song.Length > 34) song = song.Substring(0, 31) + "...";
+                        var song = string.IsNullOrWhiteSpace(item.Song)
+                        ? (string.IsNullOrWhiteSpace(item.Key) ? "Invalid song request" : "BeatSaver " + item.Key)
+                        : item.Song;
+                    if (song.Length > 44) song = song.Substring(0, 41) + "...";
                     var stateLabel = _showingBlocklist ? "  /  BLOCKED" : _showingHistory
                         ? (item.Status == "downloaded" ? "  /  DOWNLOADED"
                             : item.Status == "played" ? "  /  PLAYED"
@@ -926,24 +1122,72 @@ namespace RiftPulse.Pcvr
                     layout.flexibleHeight = 0f;
                     button.interactable = true;
                     var rowLabel = button.GetComponentInChildren<TextMeshProUGUI>();
-                    if (rowLabel != null) { rowLabel.enableWordWrapping = false; rowLabel.fontSize = 2.35f * TextScale; rowLabel.fontStyle = FontStyles.Bold; }
+                    if (rowLabel != null)
+                    {
+                        rowLabel.enableWordWrapping = false;
+                        rowLabel.fontSize = 2.35f * TextScale;
+                        rowLabel.fontStyle = FontStyles.Bold;
+                    }
                     SetButtonTint(button, selected
                         ? new Color(0.25f, 0.15f, 0.43f, 1f)
                         : new Color(0.055f, 0.09f, 0.16f, 1f));
                     _rowButtons.Add(button);
                 }
+            }
 
+            if (_clearConfirmation || _blockConfirmation)
+            {
+                SetDetailPaneVisible(true);
+                if (_detail != null) _detail.text = _clearConfirmation
+                    ? "ARE YOU SURE YOU WANT TO CLEAR THE ENTIRE QUEUE?\n\nThis removes every active song request from your account."
+                    : "ARE YOU SURE YOU WANT TO BLOCK THIS SONG?\n\nIt will be removed from the queue and future requests will be rejected.";
+                SetButtonLabel(_yesButton, _clearConfirmation ? "YES, CLEAR" : "YES, BLOCK");
+                SetButtonLabel(_noButton, "NO, CANCEL");
+                SetActionButtons(!_actionInProgress);
+                if (_blockSelectedButton != null) { _blockSelectedButton.gameObject.SetActive(false); _blockSelectedButton.interactable = false; }
+            }
+            else if (visible.Count == 0)
+            {
+                SetDetailPaneVisible(true);
+                if (_detailArtwork != null) _detailArtwork.enabled = false;
+                if (_detail != null)
+                    _detail.text = _showingBlocklist
+                        ? "BLOCKLIST EMPTY\n\nSongs you block from the request queue will appear here."
+                        : _showingHistory
+                            ? "NO RECENT SONGS YET\n\nYour latest 15 request results will appear here."
+                            : "NO REQUESTS YET\n\nViewer requests from Twitch, YouTube, and TikTok will appear here.";
+                SetActionButtons(false);
+                if (_blockSelectedButton != null) { _blockSelectedButton.gameObject.SetActive(false); _blockSelectedButton.interactable = false; }
+                if (_status != null && !_actionInProgress)
+                    _status.text = _showingBlocklist ? "No blocked songs." :
+                        _showingHistory ? "No recent songs." : !_queueOpen ? "QUEUE CLOSED  /  OPEN QUEUE TO ACCEPT REQUESTS" : "QUEUE OPEN  /  Waiting for viewer requests";
+            }
+            else if (_selectedIndex < 0 || _selectedIndex >= visible.Count)
+            {
+                SetDetailPaneVisible(false);
+                SetActionButtons(false);
+                if (_blockSelectedButton != null) { _blockSelectedButton.gameObject.SetActive(false); _blockSelectedButton.interactable = false; }
+                if (_status != null && !_actionInProgress) _status.text = "Select a song to review it";
+            }
+            else
+            {
+                SetDetailPaneVisible(true);
                 var selectedRequest = visible[_selectedIndex];
                 _ = LoadSelectedArtwork(selectedRequest);
                 if (_detail != null)
                 {
-                    _detail.text = (_showingBlocklist ? "BLOCKLIST" : _showingHistory ? "RECENT SONGS" : "SELECTED REQUEST") +
-                        "\n\n<b>" + Escape(string.IsNullOrEmpty(selectedRequest.Song) ? (string.IsNullOrEmpty(selectedRequest.Key) ? "Invalid song request" : "BeatSaver " + selectedRequest.Key) : selectedRequest.Song, 90) +
-                        "</b>\n\nREQUESTED BY\n" + Escape(selectedRequest.Requester, 40) +
-                        "\n\nPLATFORM  /  " + Escape(selectedRequest.Provider.ToUpperInvariant(), 18) +
-                        "\nMAP KEY  /  " + Escape(selectedRequest.Key, 18) +
-                        (_showingBlocklist ? "\n\nSTATUS  /  BLOCKED\nWOULD YOU LIKE TO UNBLOCK THIS SONG?"
-                            : _showingHistory ? "\n\nSTATUS  /  " + Escape(selectedRequest.Status.ToUpperInvariant(), 18) + (string.IsNullOrEmpty(selectedRequest.ResultCode) ? "" : "\nREASON  /  " + Escape(selectedRequest.ResultCode.Replace("_", " ").ToUpperInvariant(), 40)) : "");
+                    var selectedSongName = string.IsNullOrEmpty(selectedRequest.Song)
+                        ? (string.IsNullOrEmpty(selectedRequest.Key) ? "Invalid song request" : "BeatSaver " + selectedRequest.Key)
+                        : selectedRequest.Song;
+                    if (selectedSongName.Length > 52) selectedSongName = selectedSongName.Substring(0, 49) + "...";
+                    _detail.text = (_showingBlocklist ? "BLOCKED MAP" : _showingHistory ? "REQUEST HISTORY" : "SELECTED REQUEST") +
+                        "\n<b>" + Escape(selectedSongName, 52) + "</b>" +
+                        "\n\nREQUESTER  " + Escape(selectedRequest.Requester, 24) +
+                        "\nPLATFORM  " + Escape(selectedRequest.Provider.ToUpperInvariant(), 12) +
+                        "\nMAP KEY  " + Escape(selectedRequest.Key, 10) +
+                        (_showingBlocklist ? "\n\nSTATUS  /  BLOCKED\nUNBLOCK THIS MAP?"
+                            : _showingHistory ? "\nSTATUS  " + Escape(selectedRequest.Status.ToUpperInvariant(), 18) +
+                                (string.IsNullOrEmpty(selectedRequest.ResultCode) ? "" : "\nRESULT  " + Escape(selectedRequest.ResultCode.Replace("_", " ").ToUpperInvariant(), 28)) : "");
                 }
                 if (_showingBlocklist)
                 {
@@ -967,8 +1211,23 @@ namespace RiftPulse.Pcvr
 
             if (_previousPageButton != null) _previousPageButton.gameObject.SetActive(false);
             if (_nextPageButton != null) _nextPageButton.gameObject.SetActive(false);
-            if (_queueContent != null) LayoutRebuilder.ForceRebuildLayoutImmediate(_queueContent);
-            if (_queueScroll != null) _queueScroll.vertical = true;
+            if (_queueContent != null)
+            {
+                _queueContent.ForceUpdateRectTransforms();
+                LayoutRebuilder.ForceRebuildLayoutImmediate(_queueContent);
+            }
+            if (_queueScroll != null)
+            {
+                _queueScroll.vertical = true;
+                if (_scrollToNewestAfterRender)
+                {
+                    _queueScroll.verticalNormalizedPosition = 0f;
+                    _scrollToNewestAfterRender = false;
+                }
+            }
+
+            if (_panel != null)
+                RiftPulseTextureFactory.ApplyUiMaterialToSubtree(_panel.transform);
         }
 
         private void SetActionButtons(bool enabled) { if (_yesButton != null) { _yesButton.gameObject.SetActive(enabled); _yesButton.interactable = enabled; } if (_noButton != null) { _noButton.gameObject.SetActive(enabled); _noButton.interactable = enabled; } }
@@ -1148,9 +1407,31 @@ namespace RiftPulse.Pcvr
             }
         }
 
+        private static List<SongRequest> ParseRequestItems(JToken? token, bool blocklist, int limit)
+        {
+            var result = new List<SongRequest>();
+            if (!(token is JArray items)) return result;
+            foreach (var entry in items.OfType<JObject>().Take(limit))
+            {
+                var item = new SongRequest
+                {
+                    Id = entry.Value<string>("id") ?? "",
+                    Key = entry.Value<string>("beatsaverKey") ?? "",
+                    Song = entry.Value<string>("songName") ?? "",
+                    Requester = entry.Value<string>("requesterName") ?? "",
+                    Provider = entry.Value<string>("provider") ?? "",
+                    Status = blocklist ? "blocked" : entry.Value<string>("status") ?? "",
+                    ResultCode = entry.Value<string>("resultCode") ?? ""
+                };
+                if (blocklist ? !string.IsNullOrWhiteSpace(item.Key) : !string.IsNullOrWhiteSpace(item.Id))
+                    result.Add(item);
+            }
+            return result;
+        }
+
         private async Task RefreshQueue()
         {
-            if (_polling || _panel == null) return;
+            if (_polling) return;
             _polling = true;
             try
             {
@@ -1161,100 +1442,47 @@ namespace RiftPulse.Pcvr
                     {
                         var payload = await response.Content.ReadAsStringAsync().ConfigureAwait(false);
                         if (!response.IsSuccessStatusCode) throw new InvalidOperationException("Queue unavailable (HTTP " + (int)response.StatusCode + ").");
-                        var enabledMatch = Regex.Match(payload, "\\\"enabled\\\"\\s*:\\s*(true|false)");
-                        if (enabledMatch.Success)
+                        // Queue snapshots are polled periodically. Avoid rebuilding
+                        // the complete request/detail UI when the server returned the
+                        // exact same snapshot as the previous poll.
+                        if (string.Equals(_lastQueuePayload, payload, StringComparison.Ordinal))
                         {
-                            var moduleEnabled = enabledMatch.Groups[1].Value == "true";
-                            MainThread(() =>
-                            {
-                                _moduleEnabled = moduleEnabled;
-                                if (_panel != null && _panel.gameObject != null)
-                                    _panel.gameObject.SetActive(moduleEnabled);
-                            });
+                            _lastQueueError = "";
+                            return;
                         }
-                        var arrayStart = payload.IndexOf("\"requests\"", StringComparison.Ordinal);
-                        arrayStart = arrayStart < 0 ? -1 : payload.IndexOf('[', arrayStart);
-                        var arrayEnd = FindArrayEnd(payload, arrayStart);
-                        if (arrayEnd < 0) throw new InvalidOperationException("Queue response could not be read.");
-                        var next = new List<SongRequest>();
-                        var cursor = arrayStart + 1;
-                        while (cursor < arrayEnd)
+                        _lastQueuePayload = payload;
+                        // Parse the API contract as JSON rather than scanning for property names.
+                        // The queueOpen setting is nested under "settings", not at the response root.
+                        var root = JObject.Parse(payload);
+                        var moduleEnabled = root.Value<bool?>("enabled") ?? true;
+                        var queueOpen = root["settings"]?.Value<bool?>("queueOpen") ?? true;
+                        var next = ParseRequestItems(root["requests"], false, 500);
+                        var history = ParseRequestItems(root["history"], false, 50);
+                        var blocklist = ParseRequestItems(root["blocklist"], true, 500);
+                        MainThread(() =>
                         {
-                            while (cursor < arrayEnd && (char.IsWhiteSpace(payload[cursor]) || payload[cursor] == ',')) cursor++;
-                            if (cursor >= arrayEnd) break;
-                            if (payload[cursor] != '{') { cursor++; continue; }
-                            var objectEnd = FindObjectEnd(payload, cursor);
-                            if (objectEnd < 0 || objectEnd > arrayEnd) break;
-                            var json = payload.Substring(cursor, objectEnd - cursor + 1);
-                            cursor = objectEnd + 1;
-                            var item = new SongRequest {
-                                Id = ReadString(json, "id"), Key = ReadString(json, "beatsaverKey"),
-                                Song = ReadString(json, "songName"), Requester = ReadString(json, "requesterName"),
-                                Provider = ReadString(json, "provider"), Status = ReadString(json, "status"),
-                                ResultCode = ReadString(json, "resultCode")
-                            };
-                            if (!string.IsNullOrEmpty(item.Id)) next.Add(item);
-                        }
-                        // The device queue response also includes the same
-                        // recent-song history consumed by the Quest panel.
-                        var history = new List<SongRequest>();
-                        var historyStart = payload.IndexOf("\"history\"", StringComparison.Ordinal);
-                        historyStart = historyStart < 0 ? -1 : payload.IndexOf('[', historyStart);
-                        var historyEnd = FindArrayEnd(payload, historyStart);
-                        if (historyEnd >= 0)
-                        {
-                            cursor = historyStart + 1;
-                            while (cursor < historyEnd && history.Count < 50)
-                            {
-                                while (cursor < historyEnd && (char.IsWhiteSpace(payload[cursor]) || payload[cursor] == ',')) cursor++;
-                                if (cursor >= historyEnd) break;
-                                if (payload[cursor] != '{') { cursor++; continue; }
-                                var objectEnd = FindObjectEnd(payload, cursor);
-                                if (objectEnd < 0 || objectEnd > historyEnd) break;
-                                var json = payload.Substring(cursor, objectEnd - cursor + 1);
-                                cursor = objectEnd + 1;
-                                var item = new SongRequest {
-                                    Id = ReadString(json, "id"), Key = ReadString(json, "beatsaverKey"),
-                                    Song = ReadString(json, "songName"), Requester = ReadString(json, "requesterName"),
-                                    Provider = ReadString(json, "provider"), Status = ReadString(json, "status"),
-                                ResultCode = ReadString(json, "resultCode")
-                                };
-                                if (!string.IsNullOrEmpty(item.Id)) history.Add(item);
-                            }
-                        }
+                            _moduleEnabled = moduleEnabled;
+                            if (_panel != null && _panel.gameObject != null)
+                                _panel.gameObject.SetActive(moduleEnabled);
+                        });
 
-                        var blocklist = new List<SongRequest>();
-                        var blocklistStart = payload.IndexOf("\"blocklist\"", StringComparison.Ordinal);
-                        blocklistStart = blocklistStart < 0 ? -1 : payload.IndexOf('[', blocklistStart);
-                        var blocklistEnd = FindArrayEnd(payload, blocklistStart);
-                        if (blocklistEnd >= 0)
+                        if (_lastLoggedQueueCount != next.Count || _lastLoggedModuleEnabled != moduleEnabled)
                         {
-                            cursor = blocklistStart + 1;
-                            while (cursor < blocklistEnd && blocklist.Count < 500)
-                            {
-                                while (cursor < blocklistEnd && (char.IsWhiteSpace(payload[cursor]) || payload[cursor] == ',')) cursor++;
-                                if (cursor >= blocklistEnd) break;
-                                if (payload[cursor] != '{') { cursor++; continue; }
-                                var objectEnd = FindObjectEnd(payload, cursor);
-                                if (objectEnd < 0 || objectEnd > blocklistEnd) break;
-                                var json = payload.Substring(cursor, objectEnd - cursor + 1);
-                                cursor = objectEnd + 1;
-                                var item = new SongRequest {
-                                    Id = ReadString(json, "id"), Key = ReadString(json, "beatsaverKey"),
-                                    Song = ReadString(json, "songName"), Status = "blocked"
-                                };
-                                if (!string.IsNullOrEmpty(item.Key)) blocklist.Add(item);
-                            }
+                            Debug.Log("[RiftPulse] BSR queue sync: enabled=" + moduleEnabled +
+                                ", active=" + next.Count + ", history=" + history.Count);
+                            _lastLoggedQueueCount = next.Count;
+                            _lastLoggedModuleEnabled = moduleEnabled;
                         }
-                        var queueOpenMatch = Regex.Match(payload, "\\\"queueOpen\\\"\\s*:\\s*(true|false)");
-                        var queueOpen = !queueOpenMatch.Success || queueOpenMatch.Groups[1].Value == "true";
-
+                        _lastQueueError = "";
                         var activeBeforeRefresh = _showingBlocklist ? _blocklistRequests
                             : _showingHistory ? _historyRequests : _requests;
                         var selectedId = _selectedIndex >= 0 && _selectedIndex < activeBeforeRefresh.Count
                             ? activeBeforeRefresh[_selectedIndex].Id : "";
                         MainThread(() =>
                         {
+                            var hasNewRequest = next.Any(item => !_requests.Any(existing => existing.Id == item.Id));
+                            _scrollToNewestAfterRender = hasNewRequest &&
+                                !_showingHistory && !_showingBlocklist && string.IsNullOrEmpty(selectedId);
                             _requests.Clear();
                             _requests.AddRange(next);
                             _historyRequests.Clear();
@@ -1264,7 +1492,8 @@ namespace RiftPulse.Pcvr
                             _queueOpen = queueOpen;
                             var visible = VisibleRequests;
                             _selectedIndex = string.IsNullOrEmpty(selectedId) ? -1 : visible.FindIndex(item => item.Id == selectedId);
-                                            RenderQueue();
+                            if (_panelOpenRequested && _panel != null && _panel.gameObject != null)
+                                RenderQueue();
                         });
                     }
                 }
@@ -1272,6 +1501,11 @@ namespace RiftPulse.Pcvr
             catch (Exception ex)
             {
                 var message = ex.Message;
+                if (!string.Equals(_lastQueueError, message, StringComparison.Ordinal))
+                {
+                    Debug.LogWarning("[RiftPulse] BSR queue refresh failed: " + message);
+                    _lastQueueError = message;
+                }
                 MainThread(() => { if (_status != null) _status.text = message; });
             }
             finally { _polling = false; }
@@ -1285,14 +1519,15 @@ namespace RiftPulse.Pcvr
             if (_actionInProgress || _selectedIndex < 0 || _selectedIndex >= _requests.Count) return;
             var item = _requests[_selectedIndex];
             _actionInProgress = true;
-            MainThread(() => { SetActionButtons(false); if (_status != null) _status.text = "Downloading " + item.Song + "..."; });
+            var completionMessage = "";
+            MainThread(() => { SetActionButtons(false); if (_status != null) _status.text = "Starting download for " + item.Song + "..."; });
             try
             {
                 await DownloadAndInstall(item).ConfigureAwait(false);
                 await UpdateRequestStatus(item.Id, "downloaded").ConfigureAwait(false);
+                completionMessage = "Installed. Opening " + item.Song + " in Solo > Custom Levels...";
                 MainThread(() =>
                 {
-                    if (_status != null) _status.text = "Installed. Opening " + item.Song + " in Solo > Custom Levels...";
                     _requests.RemoveAll(value => value.Id == item.Id);
                     _selectedIndex = -1;
                     RenderQueue();
@@ -1300,10 +1535,21 @@ namespace RiftPulse.Pcvr
             }
             catch (Exception ex)
             {
-                var message = "Download failed: " + ex.Message;
-                MainThread(() => { if (_status != null) _status.text = message; });
+                completionMessage = "Download failed: " + ex.Message;
+                Debug.LogWarning("[RiftPulse] " + completionMessage);
             }
-            finally { _actionInProgress = false; MainThread(() => RenderQueue()); }
+            finally
+            {
+                _actionInProgress = false;
+                MainThread(() =>
+                {
+                    RenderQueue();
+                    // RenderQueue normally writes the queue count into the footer.
+                    // Preserve the actual download result so a timeout/failure is visible.
+                    if (_status != null && !string.IsNullOrEmpty(completionMessage))
+                        _status.text = completionMessage;
+                });
+            }
         }
 
         private async Task RejectSelected()
@@ -1347,6 +1593,17 @@ namespace RiftPulse.Pcvr
         private async Task DownloadAndInstall(SongRequest item)
         {
             if (!Regex.IsMatch(item.Key, "^[a-fA-F0-9]{5,8}$")) throw new InvalidOperationException("This request does not contain a valid BeatSaver map key.");
+
+            // Application.dataPath is a Unity API. Capture it synchronously from
+            // the button's main-thread callback before the first ConfigureAwait(false)
+            // continuation moves this method onto a worker thread.
+            var gameDataPath = Application.dataPath;
+            if (string.IsNullOrWhiteSpace(gameDataPath) || !Directory.Exists(gameDataPath))
+                throw new InvalidOperationException("Beat Saber did not provide a valid game data directory. Restart the game and retry the request.");
+            Debug.Log("[RiftPulse] BSR install target captured on Unity main thread: " + gameDataPath);
+
+            MainThread(() => { if (_status != null) _status.text = "Checking BeatSaver map details..."; });
+            Debug.Log("[RiftPulse] BSR download started: " + item.Key + " / " + item.Song);
             var metadata = await Http.GetStringAsync("https://api.beatsaver.com/maps/id/" + Uri.EscapeDataString(item.Key)).ConfigureAwait(false);
             var urlMatch = Regex.Match(metadata, "\"downloadURL\"\\s*:\\s*\"((?:\\\\.|[^\"\\\\])+)\"");
             if (!urlMatch.Success) throw new InvalidOperationException("BeatSaver did not provide a download link.");
@@ -1363,7 +1620,7 @@ namespace RiftPulse.Pcvr
                 MainThread(() => BeginAutoOpenDownloadedSong(item, mapHash));
                 return;
             }
-            var customLevels = Path.Combine(Application.dataPath, "CustomLevels");
+            var customLevels = Path.Combine(gameDataPath, "CustomLevels");
             Directory.CreateDirectory(customLevels);
 
             // SongCore indexes custom levels by their content hash, not the short BeatSaver map ID.
@@ -1371,21 +1628,10 @@ namespace RiftPulse.Pcvr
             // RiftPulse stores PCVR maps under the BeatSaver key folder name;
             // SongCore's SHA-1 hash is stored in the archive metadata, not the folder prefix.
             var existingSongDirectory = Directory.GetDirectories(customLevels, item.Key + "*")
-                .FirstOrDefault(path =>
-                    File.Exists(Path.Combine(path, "Info.dat")) ||
-                    File.Exists(Path.Combine(path, "info.dat")));
-            // A folder containing Info.dat is not proof that SongCore indexed
-            // the map. If the hash lookup above failed, replace this stale or
-            // partial install instead of claiming it is ready and trying to open
-            // a level that does not exist in SongCore's collection.
-            if (!string.IsNullOrEmpty(existingSongDirectory))
-            {
-                try { Directory.Delete(existingSongDirectory, true); }
-                catch (Exception exception)
-                {
-                    throw new IOException("An old song folder exists but could not be replaced: " + exception.Message);
-                }
-            }
+                .FirstOrDefault(HasUsableSongFolder);
+            // Keep an earlier extraction when SongCore has not indexed it yet.
+            // A retry should refresh the existing files, not delete and redownload
+            // the same archive every time the user presses Download.
 
             var downloadUrl = ReadJsonString(urlMatch.Groups[1].Value);
             if (!Uri.TryCreate(downloadUrl, UriKind.Absolute, out var uri) || uri.Scheme != Uri.UriSchemeHttps ||
@@ -1393,39 +1639,50 @@ namespace RiftPulse.Pcvr
                   uri.Host.EndsWith(".beatsaver.com", StringComparison.OrdinalIgnoreCase)))
                 throw new InvalidOperationException("BeatSaver returned an untrusted download host.");
 
-            var bytes = await Http.GetByteArrayAsync(uri).ConfigureAwait(false);
+            MainThread(() => { if (_status != null) _status.text = "Downloading map archive (up to 100 MB)..."; });
+            Debug.Log("[RiftPulse] BSR archive download started: " + item.Key + " from " + uri.Host);
+            var bytes = await DownloadHttp.GetByteArrayAsync(uri).ConfigureAwait(false);
+            Debug.Log("[RiftPulse] BSR archive received: " + item.Key + ", " + bytes.LongLength + " bytes");
             if (bytes.LongLength < 100 || bytes.LongLength > MaxDownloadBytes) throw new InvalidOperationException("The map archive has an unexpected size.");
             var safeName = Regex.Replace(item.Song ?? "BeatSaver Map", "[^a-zA-Z0-9 _-]", "").Trim();
             if (safeName.Length > 42) safeName = safeName.Substring(0, 42);
             if (safeName.Length == 0) safeName = "BeatSaver Map";
-            var destination = Path.Combine(customLevels, item.Key + " (" + safeName + ")");
-            var root = Path.GetFullPath(destination) + Path.DirectorySeparatorChar;
-            if (Directory.Exists(destination) &&
-                !File.Exists(Path.Combine(destination, "Info.dat")) &&
-                !File.Exists(Path.Combine(destination, "info.dat")))
+            var destination = !string.IsNullOrEmpty(existingSongDirectory)
+                ? existingSongDirectory
+                : Path.Combine(customLevels, item.Key + " (" + safeName + ")");
+            var needsExtraction = !Directory.Exists(destination) || !HasUsableSongFolder(destination);
+            if (needsExtraction)
             {
-                Directory.Delete(destination, true);
-            }
-            if (!Directory.Exists(destination))
-            {
-                Directory.CreateDirectory(destination);
+                if (Directory.Exists(destination))
+                {
+                    Debug.LogWarning("[RiftPulse] Replacing incomplete BSR extraction: " + destination);
+                    Directory.Delete(destination, true);
+                }
+
+                // Extract to a clean staging directory first. BeatSaver archives can
+                // contain a wrapper folder; the actual map root is the directory
+                // containing Info.dat, not necessarily the archive root.
+                var staging = Path.Combine(Path.GetTempPath(), "RiftPulse-BSR-" + Guid.NewGuid().ToString("N"));
                 try
                 {
+                    Directory.CreateDirectory(staging);
+                    MainThread(() => { if (_status != null) _status.text = "Extracting " + item.Song + "..."; });
+                    var stagingRoot = Path.GetFullPath(staging) + Path.DirectorySeparatorChar;
                     using (var memory = new MemoryStream(bytes, false))
                     using (var archive = new ZipArchive(memory, ZipArchiveMode.Read, false))
                     {
                         long expandedBytes = 0;
                         foreach (var entry in archive.Entries)
                         {
-                            var relative = entry.FullName.Replace('/', Path.DirectorySeparatorChar);
+                            var relative = entry.FullName.Replace('/', Path.DirectorySeparatorChar).Replace('\\', Path.DirectorySeparatorChar);
                             if (Path.IsPathRooted(relative) ||
                                 relative.Split(Path.DirectorySeparatorChar).Any(part => part == ".." || part == "."))
                                 throw new InvalidDataException("The BeatSaver archive contains an unsafe file path.");
                             expandedBytes += entry.Length;
                             if (expandedBytes > MaxExpandedBytes)
                                 throw new InvalidDataException("The extracted song exceeds the 700 MB safety limit.");
-                            var target = Path.GetFullPath(Path.Combine(destination, relative));
-                            if (!target.StartsWith(root, StringComparison.OrdinalIgnoreCase))
+                            var target = Path.GetFullPath(Path.Combine(staging, relative));
+                            if (!target.StartsWith(stagingRoot, StringComparison.OrdinalIgnoreCase))
                                 throw new InvalidDataException("The BeatSaver archive contains an unsafe file path.");
                             if (string.IsNullOrEmpty(entry.Name))
                             {
@@ -1439,30 +1696,44 @@ namespace RiftPulse.Pcvr
                         }
                     }
 
-                    var infoPath = File.Exists(Path.Combine(destination, "Info.dat"))
-                        ? Path.Combine(destination, "Info.dat")
-                        : File.Exists(Path.Combine(destination, "info.dat"))
-                            ? Path.Combine(destination, "info.dat")
-                            : Directory.GetFiles(destination, "Info.dat", SearchOption.AllDirectories)
-                                .Concat(Directory.GetFiles(destination, "info.dat", SearchOption.AllDirectories))
-                                .FirstOrDefault();
+                    var infoPath = FindSongInfoFile(staging);
                     if (string.IsNullOrEmpty(infoPath))
-                        throw new InvalidDataException("The BeatSaver archive does not contain an Info.dat file.");
+                        throw new InvalidDataException("BeatSaver's archive did not contain Info.dat. Archive entries: " +
+                            string.Join(", ", Directory.GetFiles(staging, "*", SearchOption.AllDirectories).Select(path => Path.GetFileName(path)).Take(12)));
                     var songRoot = Path.GetDirectoryName(infoPath)!;
-                    if (!string.Equals(songRoot, destination, StringComparison.OrdinalIgnoreCase))
+                    var info = JObject.Parse(File.ReadAllText(infoPath));
+                    var audioName = info.Value<string>("_songFilename")
+                        ?? info["audio"]?.Value<string>("songFilename")
+                        ?? info["audio"]?["songFilename"]?.Value<string>()
+                        ?? string.Empty;
+                    if (string.IsNullOrWhiteSpace(audioName))
+                        throw new InvalidDataException("Info.dat is missing its song audio filename.");
+                    var audioRelative = audioName.Replace('/', Path.DirectorySeparatorChar).Replace('\\', Path.DirectorySeparatorChar);
+                    if (Path.IsPathRooted(audioRelative) ||
+                        audioRelative.Split(Path.DirectorySeparatorChar).Any(part => part == ".." || part == "."))
+                        throw new InvalidDataException("Info.dat contains an unsafe audio path: " + audioName);
+                    var stagedAudio = Path.GetFullPath(Path.Combine(songRoot, audioRelative));
+                    var songRootPrefix = Path.GetFullPath(songRoot) + Path.DirectorySeparatorChar;
+                    if (!stagedAudio.StartsWith(songRootPrefix, StringComparison.OrdinalIgnoreCase) || !File.Exists(stagedAudio))
+                        throw new InvalidDataException("Info.dat references an audio file that is missing from the archive: " + audioName);
+
+                    // Copy the entire map-root tree, preserving subfolders referenced
+                    // by Info.dat, and normalize the metadata filename for SongCore.
+                    Directory.CreateDirectory(destination);
+                    foreach (var file in Directory.GetFiles(songRoot, "*", SearchOption.AllDirectories))
                     {
-                        foreach (var file in Directory.GetFiles(songRoot, "*", SearchOption.TopDirectoryOnly))
-                        {
-                            var target = Path.Combine(destination, Path.GetFileName(file));
-                            if (File.Exists(target)) File.Delete(file);
-                            else File.Move(file, target);
-                        }
-                        foreach (var folder in Directory.GetDirectories(songRoot, "*", SearchOption.TopDirectoryOnly))
-                        {
-                            var target = Path.Combine(destination, Path.GetFileName(folder));
-                            if (Directory.Exists(target)) MergeDirectoryContents(folder, target);
-                            else Directory.Move(folder, target);
-                        }
+                        var relative = file.Substring(songRoot.Length).TrimStart(Path.DirectorySeparatorChar);
+                        var target = Path.Combine(destination, relative);
+                        Directory.CreateDirectory(Path.GetDirectoryName(target)!);
+                        File.Copy(file, target, true);
+                    }
+                    var copiedInfo = Path.Combine(destination, "Info.dat");
+                    if (!File.Exists(copiedInfo))
+                    {
+                        var copiedInfoSource = FindSongInfoFile(destination);
+                        if (string.IsNullOrEmpty(copiedInfoSource))
+                            throw new InvalidDataException("Info.dat could not be placed at the root of the installed map folder.");
+                        File.Copy(copiedInfoSource, copiedInfo, true);
                     }
                 }
                 catch
@@ -1470,33 +1741,94 @@ namespace RiftPulse.Pcvr
                     try { if (Directory.Exists(destination)) Directory.Delete(destination, true); } catch { }
                     throw;
                 }
+                finally
+                {
+                    try { if (Directory.Exists(staging)) Directory.Delete(staging, true); } catch { }
+                }
             }
-            // Do not report this request as downloaded until SongCore has
-            // indexed the exact BeatSaver hash. Extraction and Info.dat alone
-            // are not sufficient: Beat Saber can still omit a malformed map.
-            var indexed = false;
-            MainThread(() =>
-            {
-                if (!TryRefreshSongCore())
-                    Debug.LogWarning("[RiftPulse] Could not start SongCore refresh after extracting " + item.Key);
-            });
 
-            // SongCore/Unity reflection must run on Beat Saber's main thread.
-            // Poll through the panel's main-thread queue rather than calling
-            // IL2CPP-backed APIs from this asynchronous download worker.
-            for (var attempt = 0; !indexed && attempt < 90; attempt++)
-            {
-                var indexCheck = new TaskCompletionSource<bool>();
-                MainThread(() => indexCheck.TrySetResult(IsSongCoreMapInstalled(mapHash)));
-                indexed = await indexCheck.Task.ConfigureAwait(false);
-                if (!indexed) await Task.Delay(500).ConfigureAwait(false);
-            }
+            // SongCore scans immediate CustomLevels children. Validate the final
+            // installed layout after staging has been copied, including the exact
+            // audio path referenced by Info.dat.
+            if (!HasUsableSongFolder(destination))
+                throw new InvalidDataException("The map was extracted, but its root Info.dat or referenced audio file is missing from " + destination +
+                    ". Check the RiftPulse log for the archive's Info.dat/audio validation details.");
+
+            var installedInfoPath = FindSongInfoFile(destination);
+            var installedInfo = JObject.Parse(File.ReadAllText(installedInfoPath!));
+            var installedAudio = installedInfo.Value<string>("_songFilename")
+                ?? installedInfo["audio"]?.Value<string>("songFilename")
+                ?? installedInfo["audio"]?["songFilename"]?.Value<string>();
+            Debug.Log("[RiftPulse] BSR extraction verified: folder=" + destination +
+                ", topLevelFiles=" + Directory.GetFiles(destination, "*", SearchOption.TopDirectoryOnly).Length +
+                ", audio=" + installedAudio);
+
+            // SongCore's loader and Unity scene APIs are touched only on Beat
+            // Saber's main thread. Wait for an existing scan to finish, request
+            // one incremental scan, then poll its public load-state properties.
+            // This avoids relying on a reflected event delegate that can fail to
+            // complete even though SongCore has finished its scan.
+            MainThread(() => { if (_status != null) _status.text = "Waiting for SongCore to index the downloaded map..."; });
+            var indexed = await RefreshSongCoreAndWait(mapHash).ConfigureAwait(false);
             if (!indexed)
                 throw new InvalidDataException(
-                    "The song files were extracted, but SongCore did not index this map. " +
-                    "The request was left queued so you can retry after checking the song files.");
+                    "The map archive was extracted, but SongCore did not load its beatmap within 45 seconds. The files remain in CustomLevels and the request is still queued. Check that the map contains a valid Info.dat and audio file, then retry.");
+            Debug.Log("[RiftPulse] BSR map indexed by SongCore: " + item.Key + " / " + mapHash);
 
             MainThread(() => BeginAutoOpenDownloadedSong(item, mapHash));
+        }
+
+        private static string? FindSongInfoFile(string directory)
+        {
+            try
+            {
+                if (!Directory.Exists(directory)) return null;
+                return Directory.GetFiles(directory, "*", SearchOption.AllDirectories)
+                    .Where(path => string.Equals(Path.GetFileName(path), "Info.dat", StringComparison.OrdinalIgnoreCase))
+                    .OrderBy(path => path.Length)
+                    .FirstOrDefault();
+            }
+            catch
+            {
+                return null;
+            }
+        }
+
+        private static bool HasUsableSongFolder(string directory)
+        {
+            try
+            {
+                // SongCore scans only immediate CustomLevels children, so an
+                // Info.dat buried in a wrapper folder is not an installed map.
+                var infoPath = Directory.Exists(directory)
+                    ? Directory.GetFiles(directory, "*", SearchOption.TopDirectoryOnly)
+                        .FirstOrDefault(path => string.Equals(Path.GetFileName(path), "Info.dat", StringComparison.OrdinalIgnoreCase))
+                    : null;
+                if (string.IsNullOrEmpty(infoPath)) return false;
+
+                var info = JObject.Parse(File.ReadAllText(infoPath));
+                var audioName = info.Value<string>("_songFilename")
+                    ?? info["audio"]?.Value<string>("songFilename")
+                    ?? info["audio"]?["songFilename"]?.Value<string>()
+                    ?? string.Empty;
+                if (string.IsNullOrWhiteSpace(audioName)) return false;
+
+                var audioRelative = audioName.Replace('/', Path.DirectorySeparatorChar)
+                    .Replace('\\', Path.DirectorySeparatorChar);
+                if (Path.IsPathRooted(audioRelative) ||
+                    audioRelative.Split(Path.DirectorySeparatorChar).Any(part => part == ".." || part == "."))
+                    return false;
+
+                var songRoot = Path.GetDirectoryName(infoPath)!;
+                var root = Path.GetFullPath(songRoot) + Path.DirectorySeparatorChar;
+                var audioPath = Path.GetFullPath(Path.Combine(songRoot, audioRelative));
+                if (!audioPath.StartsWith(root, StringComparison.OrdinalIgnoreCase)) return false;
+                return File.Exists(audioPath) && new FileInfo(audioPath).Length > 0;
+            }
+            catch
+            {
+                return false;
+            }
         }
 
         private static void MergeDirectoryContents(string source, string destination)
@@ -1554,23 +1886,146 @@ namespace RiftPulse.Pcvr
                 ?? loader.GetProperty("Instance", flags)?.GetValue(null, null);
         }
 
-        private static bool TryRefreshSongCore()
+        private static async Task<bool> RefreshSongCoreAndWait(string mapHash)
         {
-            try
+            var refreshRequested = false;
+            var completedScanWithoutMap = false;
+            var initial = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+
+            if (!MainThread(() =>
             {
-                var loader = GetSongCoreLoaderType();
-                var instance = loader == null ? null : GetSongCoreLoaderInstance(loader);
-                var refresh = loader?.GetMethod("RefreshSongs",
-                    BindingFlags.Public | BindingFlags.Instance, null, new[] { typeof(bool) }, null);
-                if (instance == null || refresh == null) return false;
-                refresh.Invoke(instance, new object[] { false });
+                try
+                {
+                    var loader = GetSongCoreLoaderType();
+                    if (loader == null)
+                        throw new InvalidOperationException("SongCore is not loaded. Install or enable SongCore, then retry the request.");
+
+                    if (IsSongCoreMapInstalled(mapHash))
+                    {
+                        initial.TrySetResult(true);
+                        return;
+                    }
+
+                    var sceneName = UnityEngine.SceneManagement.SceneManager.GetActiveScene().name ?? string.Empty;
+                    if (string.Equals(sceneName, "GameCore", StringComparison.OrdinalIgnoreCase))
+                        throw new InvalidOperationException("The map is extracted correctly. Return to the Beat Saber main menu, then retry Download so SongCore can index it.");
+
+                    var instance = GetSongCoreLoaderInstance(loader);
+                    if (instance == null)
+                        throw new InvalidOperationException("SongCore's Loader instance is not initialized yet.");
+
+                    const BindingFlags staticFlags = BindingFlags.Public | BindingFlags.Static;
+                    var loading = loader.GetProperty("AreSongsLoading", staticFlags)?.GetValue(null, null) as bool? ?? false;
+                    var refresh = loader.GetMethod("RefreshSongs",
+                        BindingFlags.Public | BindingFlags.Instance, null, new[] { typeof(bool) }, null);
+                    if (refresh == null)
+                        throw new MissingMethodException("SongCore Loader.RefreshSongs(bool) was not found.");
+
+                    if (!loading)
+                    {
+                        refresh.Invoke(instance, new object[] { false });
+                        refreshRequested = true;
+                        Debug.Log("[RiftPulse] Requested one SongCore incremental refresh for map " + mapHash + ".");
+                    }
+                    else
+                    {
+                        Debug.Log("[RiftPulse] Waiting for the SongCore scan already in progress before requesting the map refresh.");
+                    }
+
+                    initial.TrySetResult(false);
+                }
+                catch (Exception exception)
+                {
+                    initial.TrySetException(exception);
+                }
+            }))
+                throw new InvalidOperationException("The BSR panel is not active, so SongCore cannot be refreshed.");
+
+            if (await initial.Task.ConfigureAwait(false))
                 return true;
-            }
-            catch (Exception exception)
+
+            // SongCore 3.15.3 exposes AreSongsLoaded / AreSongsLoading as its
+            // authoritative completion state. Poll those properties on Unity's
+            // main thread rather than depending on a reflected event subscription.
+            const int maxAttempts = 360; // 90 seconds at 250 ms
+            for (var attempt = 0; attempt < maxAttempts; attempt++)
             {
-                Debug.LogWarning("[RiftPulse] SongCore refresh failed: " + exception.Message);
-                return false;
+                var check = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+                if (!MainThread(() =>
+                {
+                    try
+                    {
+                        var loader = GetSongCoreLoaderType();
+                        if (loader == null)
+                            throw new InvalidOperationException("SongCore unloaded while indexing the downloaded map.");
+
+                        var sceneName = UnityEngine.SceneManagement.SceneManager.GetActiveScene().name ?? string.Empty;
+                        if (string.Equals(sceneName, "GameCore", StringComparison.OrdinalIgnoreCase))
+                            throw new InvalidOperationException("The map is installed. Return to the Beat Saber main menu to let SongCore finish indexing it.");
+
+                        if (IsSongCoreMapInstalled(mapHash))
+                        {
+                            check.TrySetResult(true);
+                            return;
+                        }
+
+                        const BindingFlags flags = BindingFlags.Public | BindingFlags.Static;
+                        var loading = loader.GetProperty("AreSongsLoading", flags)?.GetValue(null, null) as bool? ?? false;
+                        var loaded = loader.GetProperty("AreSongsLoaded", flags)?.GetValue(null, null) as bool? ?? false;
+
+                        if (!loading && loaded)
+                        {
+                            if (!refreshRequested)
+                            {
+                                var instance = GetSongCoreLoaderInstance(loader);
+                                var refresh = loader.GetMethod("RefreshSongs",
+                                    BindingFlags.Public | BindingFlags.Instance, null, new[] { typeof(bool) }, null);
+                                if (instance == null || refresh == null)
+                                    throw new MissingMethodException("SongCore could not start the incremental refresh.");
+                                refresh.Invoke(instance, new object[] { false });
+                                refreshRequested = true;
+                                Debug.Log("[RiftPulse] Existing SongCore scan completed; requested one incremental refresh for the downloaded map.");
+                            }
+                            else
+                            {
+                                completedScanWithoutMap = true;
+                            }
+                        }
+
+                        check.TrySetResult(false);
+                    }
+                    catch (Exception exception)
+                    {
+                        check.TrySetException(exception);
+                    }
+                }))
+                    throw new InvalidOperationException("The BSR panel closed before SongCore indexing could be verified.");
+
+                if (await check.Task.ConfigureAwait(false))
+                    return true;
+                if (completedScanWithoutMap)
+                {
+                    Debug.LogWarning("[RiftPulse] SongCore completed its incremental scan but did not register map hash " + mapHash + ".");
+                    return false;
+                }
+
+                if (attempt % 8 == 0)
+                {
+                    var seconds = attempt / 4;
+                    MainThread(() =>
+                    {
+                        if (_instance != null && _instance._status != null)
+                            _instance._status.text = refreshRequested
+                                ? "SongCore is indexing the map... " + seconds + "s"
+                                : "Waiting for SongCore's current scan... " + seconds + "s";
+                    });
+                }
+
+                await Task.Delay(250).ConfigureAwait(false);
             }
+
+            Debug.LogWarning("[RiftPulse] Timed out waiting for SongCore to finish indexing map " + mapHash + ".");
+            return false;
         }
 
         private static bool IsSongCoreMapInstalled(string mapHash)
@@ -1585,7 +2040,9 @@ namespace RiftPulse.Pcvr
                 var loading = loader.GetProperty("AreSongsLoading", flags)?.GetValue(null, null) as bool? ?? false;
                 if (!loaded || loading) return false;
                 var lookup = loader.GetMethod("GetLevelByHash", flags, null, new[] { typeof(string) }, null);
-                return lookup?.Invoke(null, new object[] { mapHash }) != null;
+                if (lookup == null) return false;
+                return lookup.Invoke(null, new object[] { mapHash.ToUpperInvariant() }) != null
+                    || lookup.Invoke(null, new object[] { mapHash }) != null;
             }
             catch (Exception exception)
             {
@@ -1593,19 +2050,17 @@ namespace RiftPulse.Pcvr
                 return false;
             }
         }
+        private static bool _pendingSongFlowPresented;
+
         private static void BeginAutoOpenDownloadedSong(SongRequest item, string mapHash)
         {
             _pendingSongHash = mapHash;
             _pendingSongName = item.Song;
             _pendingSongAutoOpen = true;
-            _songRefreshAttempts = 0;
+            _pendingSongFlowPresented = false;
             _nextSongAttemptAt = 0f;
-            _nextSongRefreshAt = 0f;
-            TryRefreshSongCore();
-            _songRefreshAttempts = 1;
-            _nextSongRefreshAt = Time.realtimeSinceStartup + 5f;
             if (_instance != null && _instance._status != null)
-                _instance._status.text = "Installed. Refreshing the song list before opening it...";
+                _instance._status.text = "Song indexed. Opening the song filter...";
         }
 
         private void TryOpenPendingDownloadedSong()
@@ -1618,147 +2073,227 @@ namespace RiftPulse.Pcvr
             try
             {
                 var loader = GetSongCoreLoaderType();
-                if (loader == null)
+                if (loader == null || GetSongCoreLoaderInstance(loader) == null)
                 {
-                    if (_status != null) _status.text = "Song installed. Waiting for the SongCore plugin...";
+                    SetAutoOpenStatus("Song installed. Waiting for SongCore...");
                     return;
                 }
 
-                // SongCore 3.x exposes loading state, level lookup and the custom
-                // pack on Loader.Instance (instance members), not static members.
-                var instance = GetSongCoreLoaderInstance(loader);
-                if (instance == null)
-                {
-                    if (_status != null) _status.text = "Song installed. Waiting for SongCore...";
-                    return;
-                }
                 const BindingFlags staticFlags = BindingFlags.Public | BindingFlags.Static;
                 var isLoading = loader.GetProperty("AreSongsLoading", staticFlags)
                     ?.GetValue(null, null) as bool? ?? false;
                 var songsLoaded = loader.GetProperty("AreSongsLoaded", staticFlags)
                     ?.GetValue(null, null) as bool? ?? false;
-                if (isLoading || !songsLoaded) return;
+                if (isLoading || !songsLoaded)
+                {
+                    SetAutoOpenStatus("Song installed. Waiting for SongCore to finish loading...");
+                    return;
+                }
 
+                var hash = _pendingSongHash;
                 var getLevel = loader.GetMethod("GetLevelByHash", staticFlags, null, new[] { typeof(string) }, null);
-                var level = getLevel?.Invoke(null, new object[] { _pendingSongHash });
-                var pack = loader.GetProperty("CustomLevelsPack", staticFlags)
-                    ?.GetValue(null, null);
+                var level = getLevel?.Invoke(null, new object[] { hash.ToUpperInvariant() })
+                    ?? getLevel?.Invoke(null, new object[] { hash });
+                var pack = loader.GetProperty("CustomLevelsPack", staticFlags)?.GetValue(null, null);
                 if (level == null || pack == null)
                 {
-                    if (now >= _nextSongRefreshAt)
-                    {
-                        TryRefreshSongCore();
-                        _songRefreshAttempts++;
-                        _nextSongRefreshAt = now + Mathf.Min(12f, 3f + _songRefreshAttempts);
-                    }
+                    SetAutoOpenStatus("Song installed. Waiting for the indexed song to appear in Custom Songs...");
+                    return;
+                }
+
+                var sceneName = UnityEngine.SceneManagement.SceneManager.GetActiveScene().name ?? string.Empty;
+                if (string.Equals(sceneName, "GameCore", StringComparison.OrdinalIgnoreCase))
+                {
+                    SetAutoOpenStatus("Song ready. Return to the main menu to open its song filter.");
                     return;
                 }
 
                 var mainFlow = Resources.FindObjectsOfTypeAll<MainFlowCoordinator>()
                     .FirstOrDefault(value => value != null && value.gameObject != null && value.gameObject.activeInHierarchy);
-                // Do not interrupt a currently running map; wait for MainMenu.
                 if (mainFlow == null)
                 {
-                    if (_status != null)
-                        _status.text = "Song ready. It will open automatically when Beat Saber returns to the menu.";
+                    SetAutoOpenStatus("Song ready. Waiting for the main menu...");
                     return;
                 }
 
                 var soloField = typeof(MainFlowCoordinator).GetField(
-                    "_soloFreePlayFlowCoordinator", BindingFlags.Instance | BindingFlags.NonPublic);
-                var soloFlow = soloField?.GetValue(mainFlow);
-                if (soloFlow == null) return;
+                    "_soloFreePlayFlowCoordinator", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+                var soloFlow = soloField?.GetValue(mainFlow) as LevelSelectionFlowCoordinator;
+                if (soloFlow == null)
+                {
+                    SetAutoOpenStatus("Song ready. Waiting for Beat Saber's Solo menu...");
+                    return;
+                }
 
-                var stateType = typeof(LevelSelectionFlowCoordinator).GetNestedType(
-                    "State", BindingFlags.Public | BindingFlags.NonPublic);
-                if (stateType == null) return;
-                // Enter the custom-level pack first. Selecting the concrete level
-                // is deferred until Beat Saber has activated its collection controller.
-                var state = Activator.CreateInstance(stateType, BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic, null, new object[] { pack }, CultureInfo.InvariantCulture);
-                if (state == null) return;
+                var transitionProperty = typeof(FlowCoordinator).GetProperty(
+                    "isInTransition", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+                if (transitionProperty != null &&
+                    ((transitionProperty.GetValue(mainFlow, null) is bool mainTransition && mainTransition) ||
+                     (transitionProperty.GetValue(soloFlow, null) is bool soloTransition && soloTransition)))
+                {
+                    SetAutoOpenStatus("Song ready. Waiting for the song browser to finish opening...");
+                    return;
+                }
 
-                var setup = typeof(LevelSelectionFlowCoordinator).GetMethod(
-                    "Setup", BindingFlags.Instance | BindingFlags.Public);
-                var present = typeof(MainFlowCoordinator).GetMethod(
-                    "PresentFlowCoordinatorOrAskForTutorial", BindingFlags.Instance | BindingFlags.Public);
-                if (setup == null || present == null) return;
+                if (!_pendingSongFlowPresented)
+                {
+                    var stateType = typeof(LevelSelectionFlowCoordinator).GetNestedType(
+                        "State", BindingFlags.Public | BindingFlags.NonPublic);
+                    if (stateType == null)
+                        throw new MissingMemberException("Beat Saber song-selection state is unavailable.");
 
-                setup.Invoke(soloFlow, new[] { state });
-                present.Invoke(mainFlow, new[] { soloFlow });
-                _pendingSongSelectionLevel = level;
-                _pendingSongSelectionFlow = soloFlow;
+                    // Open the Owned Songs category.
+                    // The separate song-list filter below it is reset to All.
+                    // This is the category selector, not the Filter Parameters dialog.
+                    //
+                    var stateConstructor = stateType.GetConstructors(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic)
+                        .FirstOrDefault(constructor =>
+                        {
+                            var parameters = constructor.GetParameters();
+                            return parameters.Length == 4 &&
+                                parameters[0].ParameterType.IsGenericType &&
+                                Nullable.GetUnderlyingType(parameters[0].ParameterType) != null &&
+                                parameters[1].ParameterType.IsInstanceOfType(pack) &&
+                                parameters[2].ParameterType.IsByRef &&
+                                parameters[3].ParameterType.IsInstanceOfType(level);
+                        });
+                    if (stateConstructor == null)
+                        throw new MissingMethodException("Beat Saber 1.40.8 does not expose State(LevelCategory, BeatmapLevelPack, BeatmapKey, BeatmapLevel).");
+
+                    var stateParameters = stateConstructor.GetParameters();
+                    var categoryType = Nullable.GetUnderlyingType(stateParameters[0].ParameterType);
+                    if (categoryType == null || !categoryType.IsEnum)
+                        throw new MissingMemberException("Beat Saber song category enum is unavailable.");
+                    var ownedSongsCategory = Enum.Parse(categoryType, "CustomSongs");
+                    var nullableCategory = Activator.CreateInstance(stateParameters[0].ParameterType, ownedSongsCategory);
+                    var beatmapKeyType = stateParameters[2].ParameterType.GetElementType();
+                    if (beatmapKeyType == null)
+                        throw new MissingMemberException("Beat Saber BeatmapKey type is unavailable.");
+                    var emptyBeatmapKey = Activator.CreateInstance(beatmapKeyType);
+                    // Do not preselect the just-downloaded level: an empty BeatmapKey paired with a selected level
+                    // drives LevelPackDetailViewController into an invalid detail state on 1.40.8.
+                    var state = stateConstructor.Invoke(new object?[] { nullableCategory, pack, emptyBeatmapKey, null });
+                    var setup = typeof(LevelSelectionFlowCoordinator).GetMethod(
+                        "Setup", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic,
+                        null, new[] { stateType }, null);
+                    if (setup == null)
+                        throw new MissingMethodException("Beat Saber does not expose LevelSelectionFlowCoordinator.Setup(State).");
+
+                    var present = typeof(MainFlowCoordinator).GetMethods(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic)
+                        .Where(method => method.Name == "PresentFlowCoordinatorOrAskForTutorial" && !method.ContainsGenericParameters)
+                        .OrderBy(method => method.GetParameters().Length)
+                        .FirstOrDefault(method =>
+                        {
+                            var parameters = method.GetParameters();
+                            return parameters.Length >= 1 && parameters[0].ParameterType.IsInstanceOfType(soloFlow);
+                        });
+                    if (present == null)
+                        throw new MissingMethodException("Beat Saber does not expose a compatible Solo presentation method.");
+
+                    var presentParameters = present.GetParameters();
+                    var presentArguments = new object?[presentParameters.Length];
+                    presentArguments[0] = soloFlow;
+                    for (var i = 1; i < presentParameters.Length; i++)
+                    {
+                        var parameter = presentParameters[i];
+                        if (parameter.HasDefaultValue) presentArguments[i] = parameter.DefaultValue;
+                        else if (parameter.ParameterType.IsValueType) presentArguments[i] = Activator.CreateInstance(parameter.ParameterType);
+                    }
+
+                    setup.Invoke(soloFlow, new object[] { state });
+                    present.Invoke(mainFlow, presentArguments);
+                    _pendingSongFlowPresented = true;
+                    SetAutoOpenStatus("Opening the song browser. Preparing the filter search...");
+                    return;
+                }
+
+                // Use Beat Saber's actual LevelSearchViewController, rather than
+                // forcing a selected BeatmapLevel through a guessed flow state.
+                var searchField = typeof(LevelSelectionFlowCoordinator).GetField(
+                    "_levelSearchViewController", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+                var searchView = searchField?.GetValue(soloFlow);
+                if (searchView == null)
+                {
+                    SetAutoOpenStatus("Song browser opened. Waiting for its Filter search...");
+                    return;
+                }
+                var searchViewComponent = searchView as Component;
+                if (searchViewComponent != null && !searchViewComponent.gameObject.activeInHierarchy)
+                {
+                    SetAutoOpenStatus("Song browser is opening. Waiting for the Filter search to become active...");
+                    return;
+                }
+
+                var searchType = searchView.GetType();
+                var inputField = searchType.GetField(
+                    "_searchTextInputFieldView", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic)?.GetValue(searchView);
+                if (inputField == null)
+                {
+                    SetAutoOpenStatus("Song browser opened. Waiting for its song-search field...");
+                    return;
+                }
+
+                var inputType = inputField.GetType();
+                var textProperty = inputType.GetProperty("text", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+                if (textProperty == null || !textProperty.CanWrite)
+                    throw new MissingMemberException("Beat Saber search input does not expose a writable text property.");
+
+                // Reset the song-list filter to its All/default state first.
+                // This is the dropdown filter shown below Owned Songs, not the
+                // separate Filter Parameters dialog.
+                var resetAllFilters = searchType.GetMethod(
+                    "ResetAllFilterSettings", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic,
+                    null, new[] { typeof(bool) }, null);
+                if (resetAllFilters == null)
+                    throw new MissingMethodException("Beat Saber song browser does not expose ResetAllFilterSettings(bool).");
+                resetAllFilters.Invoke(searchView, new object[] { true });
+
+                var indexedSongName = level?.GetType().GetProperty(
+                    "songName", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic)?.GetValue(level!, null) as string;
+                var songName = !string.IsNullOrWhiteSpace(indexedSongName)
+                    ? indexedSongName!.Trim()
+                    : _pendingSongName;
+                if (string.IsNullOrWhiteSpace(songName))
+                    throw new InvalidOperationException("SongCore indexed the map without a searchable song title.");
+                textProperty.SetValue(inputField, songName, null);
+                var updateInput = searchType.GetMethod(
+                    "SearchTextInputFieldViewOnValueChanged", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic,
+                    null, new[] { inputField.GetType() }, null);
+                if (updateInput == null)
+                    throw new MissingMethodException("Beat Saber song browser does not expose its text-search callback.");
+
+                // In Beat Saber 1.40.8 this callback copies the text into the
+                // LevelFilter and refreshes the selected Owned Songs category.
+                // The song-list filter is All; never open Filter Parameters.
+                updateInput.Invoke(searchView, new[] { inputField });
 
                 _pendingSongAutoOpen = false;
-                if (_status != null) _status.text = "Opening " + _pendingSongName + " in Custom Songs...";
+                _pendingSongFlowPresented = false;
                 _pendingSongHash = "";
                 _pendingSongName = "";
+                Debug.Log("[RiftPulse] Opened Beat Saber Owned Songs (CustomSongs), reset the song-list filter to All, and searched for downloaded BSR map: " + songName + " / " + hash);
+                SetAutoOpenStatus("Searching the song filter for " + songName + ". Select the result and press PLAY.");
             }
             catch (Exception exception)
             {
-                Debug.LogWarning("[RiftPulse] Could not open downloaded song automatically yet: " + exception.Message);
+                var message = exception.GetBaseException().Message;
+                Debug.LogWarning("[RiftPulse] Could not complete the Beat Saber song-filter handoff yet; will retry: " + message);
+                SetAutoOpenStatus("Song installed. Waiting to search the song filter: " + message);
             }
         }
 
-        private void TrySelectPendingDownloadedSong()
+        private void SetAutoOpenStatus(string message)
         {
-            if (_pendingSongSelectionLevel == null || _pendingSongSelectionFlow == null) return;
-            try
-            {
-                const BindingFlags flags = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
-                var flow = _pendingSongSelectionFlow;
-                var flowGameObject = flow.GetType().GetProperty("gameObject", flags)?.GetValue(flow, null) as GameObject;
-                if (flowGameObject == null || !flowGameObject.activeInHierarchy) return;
-
-                // These controllers are declared on private base-class members
-                // in some Beat Saber builds. Type.GetField on the concrete type
-                // alone does not return private fields inherited from a base.
-                object? navigation = null;
-                for (var type = flow.GetType(); type != null && navigation == null; type = type.BaseType)
-                {
-                    navigation = type.GetProperty("levelSelectionNavigationController", flags | BindingFlags.DeclaredOnly)
-                        ?.GetValue(flow, null);
-                    navigation ??= type.GetField("_levelSelectionNavigationController", flags | BindingFlags.DeclaredOnly)
-                        ?.GetValue(flow);
-                }
-                if (navigation == null) return;
-
-                object? collectionNavigation = null;
-                for (var type = navigation.GetType(); type != null && collectionNavigation == null; type = type.BaseType)
-                {
-                    collectionNavigation = type.GetField("_levelCollectionNavigationController",
-                        flags | BindingFlags.DeclaredOnly)?.GetValue(navigation);
-                    collectionNavigation ??= type.GetProperty("levelCollectionNavigationController",
-                        flags | BindingFlags.DeclaredOnly)?.GetValue(navigation, null);
-                    var getter = type.GetMethod("__cordl_internal_get__levelCollectionNavigationController",
-                        flags | BindingFlags.DeclaredOnly);
-                    collectionNavigation ??= getter?.Invoke(navigation, null);
-                }
-                if (collectionNavigation == null) return;
-                var selectLevel = collectionNavigation.GetType().GetMethod("SelectLevel", flags, null,
-                    new[] { _pendingSongSelectionLevel.GetType().BaseType ?? _pendingSongSelectionLevel.GetType() }, null);
-                if (selectLevel == null)
-                    selectLevel = collectionNavigation.GetType().GetMethods(flags).FirstOrDefault(method =>
-                    {
-                        var parameters = method.GetParameters();
-                        return method.Name == "SelectLevel" && parameters.Length == 1 &&
-                            parameters[0].ParameterType.IsInstanceOfType(_pendingSongSelectionLevel);
-                    });
-                if (selectLevel == null) return;
-
-                selectLevel.Invoke(collectionNavigation, new[] { _pendingSongSelectionLevel });
-                _pendingSongSelectionLevel = null;
-                _pendingSongSelectionFlow = null;
-                if (_status != null) _status.text = "Selected the requested song in Custom Songs.";
-            }
-            catch (Exception exception)
-            {
-                Debug.LogWarning("[RiftPulse] Waiting to select requested custom song: " + exception.Message);
-            }
+            if (_status != null && _status.text != message)
+                _status.text = message;
         }
 
-        private static void MainThread(Action action)
+        private static bool MainThread(Action action)
         {
-            if (_instance != null) _instance._pendingUi.Enqueue(action);
+            var instance = _instance;
+            if (instance == null) return false;
+            instance._pendingUi.Enqueue(action);
+            return true;
         }
 
         private readonly System.Collections.Concurrent.ConcurrentQueue<Action> _pendingUi = new System.Collections.Concurrent.ConcurrentQueue<Action>();
@@ -1767,10 +2302,13 @@ namespace RiftPulse.Pcvr
         {
             while (_pendingUi.TryDequeue(out var action))
             {
-                try { action(); } catch { }
+                try { action(); }
+                catch (Exception exception)
+                {
+                    Debug.LogWarning("[RiftPulse] BSR main-thread update failed: " + exception.Message);
+                }
             }
             TryOpenPendingDownloadedSong();
-            TrySelectPendingDownloadedSong();
         }
 
         private static int FindArrayEnd(string json, int start)

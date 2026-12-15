@@ -37,7 +37,12 @@ namespace RiftPulse.Pcvr
         private static bool _configRequestInFlight;
         private static float _nextConfigRefreshAt;
         private static DateTime _nextSpeechAtUtc = DateTime.MinValue;
+        private static bool _ttsPreviewBaseline;
+        private static string _lastTtsPreviewId = "";
+        private static bool _soundPreviewBaseline;
+        private static string _lastSoundPreviewId = "";
 
+        #pragma warning disable CS0649 // JsonUtility populates these DTO fields by reflection.
         [Serializable] private sealed class FeedEnvelope { public FeedMessage[]? messages; }
         [Serializable] private sealed class FeedMessage
         {
@@ -55,6 +60,10 @@ namespace RiftPulse.Pcvr
             public string? tier;
             public bool hasTtsPass;
             public bool moduleEnabled = true;
+            public string? deviceTtsPreviewId;
+            public string? deviceSoundPreviewId;
+            public string deviceSoundPreviewProvider = "default";
+            public string? deviceSoundPreviewEventKind;
         }
         [Serializable] private sealed class AudioConfig
         {
@@ -121,6 +130,7 @@ namespace RiftPulse.Pcvr
         {
             public string? contentBase64;
         }
+        #pragma warning restore CS0649
 
         internal static void Update()
         {
@@ -149,7 +159,10 @@ namespace RiftPulse.Pcvr
             if (!_feedBaseline)
             {
                 foreach (var message in feed.messages)
+                {
+                    if (message == null) continue;
                     RememberMessage(message.id);
+                }
                 _feedBaseline = true;
                 return;
             }
@@ -157,7 +170,7 @@ namespace RiftPulse.Pcvr
             // The API returns newest-first; process the new arrivals oldest-first.
             foreach (var message in feed.messages.Reverse())
             {
-                if (string.IsNullOrWhiteSpace(message.id) || SeenFeedIds.Contains(message.id)) continue;
+                if (message == null || string.IsNullOrWhiteSpace(message.id) || SeenFeedIds.Contains(message.id)) continue;
                 RememberMessage(message.id);
                 if (_config?.config?.defaults == null)
                 {
@@ -170,8 +183,10 @@ namespace RiftPulse.Pcvr
 
         private static void RememberMessage(string? id)
         {
-            if (string.IsNullOrWhiteSpace(id) || !SeenFeedIds.Add(id)) return;
-            SeenFeedOrder.Enqueue(id);
+            if (id is null) return;
+            var messageId = id.Trim();
+            if (messageId.Length == 0 || !SeenFeedIds.Add(messageId)) return;
+            SeenFeedOrder.Enqueue(messageId);
             while (SeenFeedOrder.Count > 400)
                 SeenFeedIds.Remove(SeenFeedOrder.Dequeue());
         }
@@ -223,8 +238,34 @@ namespace RiftPulse.Pcvr
             var plan = _config?.tier == "premium" ? "ACCOUNT PLAN: RIFTPULSE PREMIUM"
                 : _config?.hasTtsPass == true ? "ACCOUNT PLAN: 24H TTS PASS"
                 : _config?.tier == "free" ? "ACCOUNT PLAN: FREE" : "ACCOUNT PLAN: CHECKING";
-            RiftPulseFlowCoordinator.UpdateAccountPlanStatus(plan);
+            RiftPulseFlowCoordinator.UpdateAccountPlanStatus(plan);            // The dashboard only queues a preview ID. The paired game detects a
+            // newly requested ID and synthesizes the preview through game audio.
+            var previewId = _config?.deviceTtsPreviewId ?? "";
+            if (!_ttsPreviewBaseline)
+            {
+                _ttsPreviewBaseline = true;
+                _lastTtsPreviewId = previewId;
+            }
+            else if (!string.IsNullOrWhiteSpace(previewId) &&
+                     !string.Equals(previewId, _lastTtsPreviewId, StringComparison.Ordinal))
+            {
+                _lastTtsPreviewId = previewId;
+                if (_config?.moduleEnabled != false && _config?.config?.defaults?.tts?.enabled == true)
+                    TestTtsPreview();
+            }
 
+            var soundPreviewId = _config?.deviceSoundPreviewId ?? "";
+            if (!_soundPreviewBaseline)
+            {
+                _soundPreviewBaseline = true;
+                _lastSoundPreviewId = soundPreviewId;
+            }
+            else if (!string.IsNullOrWhiteSpace(soundPreviewId) &&
+                     !string.Equals(soundPreviewId, _lastSoundPreviewId, StringComparison.Ordinal))
+            {
+                _lastSoundPreviewId = soundPreviewId;
+                PlaySoundPreview(_config?.deviceSoundPreviewProvider ?? "default", _config?.deviceSoundPreviewEventKind ?? "");
+            }
             if (_config?.config?.defaults != null)
             {
                 while (WaitingForConfig.Count > 0)
@@ -255,9 +296,16 @@ namespace RiftPulse.Pcvr
             var eventKind = message.eventKind ?? "";
             var isEvent = !string.IsNullOrEmpty(eventKind);
 
-            // Live TTS is spoken by the signed-in RiftPulse website. The PCVR
-            // runtime only plays downloaded event sounds so speech is not duplicated
-            // through the headset.
+            // Speak chat and event messages locally through Beat Saber's audio
+            // output. The website can keep its browser preview, but PCVR must not
+            // silently skip local speech.
+            var tts = profile.tts;
+            if (tts != null && tts.enabled &&
+                ((isEvent && tts.speakEvents) || (!isEvent && tts.speakChat)))
+            {
+                QueueSpeech(message, tts, isEvent);
+            }
+
             if (!isEvent) return;
             var sounds = profile.soundAlerts;
             if (sounds == null || !sounds.enabled || sounds.events == null) return;
@@ -440,8 +488,9 @@ namespace RiftPulse.Pcvr
                         if (!response.IsSuccessStatusCode) throw new InvalidOperationException("Audio download returned HTTP " + (int)response.StatusCode);
                         var json = await response.Content.ReadAsStringAsync().ConfigureAwait(false);
                         var envelope = JsonUtility.FromJson<AudioBinaryEnvelope>(json);
-                        if (string.IsNullOrWhiteSpace(envelope?.contentBase64)) throw new InvalidDataException("The sound file response was empty.");
-                        var bytes = Convert.FromBase64String(envelope.contentBase64);
+                        var contentBase64 = envelope?.contentBase64;
+                        if (string.IsNullOrWhiteSpace(contentBase64)) throw new InvalidDataException("The sound file response was empty.");
+                        var bytes = Convert.FromBase64String(contentBase64);
                         if (bytes.Length > 10 * 1024 * 1024) throw new InvalidDataException("The sound file exceeded the local playback limit.");
                         Directory.CreateDirectory(Path.GetDirectoryName(localPath)!);
                         File.WriteAllBytes(localPath, bytes);
@@ -594,6 +643,16 @@ namespace RiftPulse.Pcvr
             });
         }
 
+        private static void PlaySoundPreview(string provider, string eventKind)
+        {
+            if (_config?.moduleEnabled == false || string.IsNullOrWhiteSpace(eventKind)) return;
+            var profile = GetProfile(provider);
+            var sounds = profile?.soundAlerts;
+            if (sounds == null || sounds.events == null) return;
+            var mapping = GetMapping(sounds.events, eventKind);
+            if (mapping == null || string.IsNullOrWhiteSpace(mapping.assetId)) return;
+            PlayOrLoadSound(mapping.assetId!, Mathf.Clamp01(sounds.volume) * Mathf.Clamp01(mapping.volume));
+        }
         internal static void TestSoundPreview(string eventKind)
         {
             if (_config?.moduleEnabled == false) return;
@@ -682,8 +741,9 @@ namespace RiftPulse.Pcvr
                     if (!response.IsSuccessStatusCode) throw new InvalidOperationException("Sound download failed (HTTP " + (int)response.StatusCode + ").");
                     var json = await response.Content.ReadAsStringAsync().ConfigureAwait(false);
                     var envelope = JsonUtility.FromJson<AudioBinaryEnvelope>(json);
-                    if (string.IsNullOrWhiteSpace(envelope?.contentBase64)) return;
-                    var bytes = System.Convert.FromBase64String(envelope.contentBase64);
+                    var contentBase64 = envelope?.contentBase64;
+                    if (string.IsNullOrWhiteSpace(contentBase64)) return;
+                    var bytes = System.Convert.FromBase64String(contentBase64);
                     Directory.CreateDirectory(Path.GetDirectoryName(localPath)!);
                     File.WriteAllBytes(localPath, bytes);
                     PendingMainThread.Enqueue(() =>

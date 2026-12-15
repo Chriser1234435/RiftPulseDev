@@ -1,14 +1,27 @@
-RiftPulse PCVR 0.4.2
-Beat Saber PCVR 1.40.8
+RIFTPULSE PCVR 0.7.1 - MODULAR INSTALL
 
-Install:
-1. Extract RiftPulse.Pcvr-0.4.2.zip into the Beat Saber game folder.
-2. Keep the Plugins folder structure so RiftPulse.Pcvr.dll lands in Plugins.
-3. Start Beat Saber and open RiftPulse from the Mods panel.
+Supported game: Beat Saber PCVR 1.40.8
 
-Audio:
-- Configure TTS and Sound Alerts at app.riftpulse.me under Modules.
-- Speech synthesis is local to PCVR; custom sounds use private, paired-account WAV downloads.
-- Free and Premium quotas are enforced server-side.
+Plugins contains:
+- RiftPulse.Pcvr.dll       - Core (required; BSIPA manifest embedded in DLL)
+- RiftPulse.Pcvr.Chat.dll  - Live Chat
+- RiftPulse.Pcvr.Bsr.dll   - Song Requests
+- RiftPulse.Pcvr.Audio.dll - Audio & Events
 
-This archive is for PCVR only. Do not install it on Quest Standalone.
+All four assemblies embed their own BSIPA manifest. There are no loose manifest
+files in this package. Do not add separate manifest.json or .manifest.json
+files to Plugins; duplicate metadata can prevent a plugin entry point from loading.
+
+EASY INSTALL - COPY THE PLUGINS FOLDER
+1. Fully close Beat Saber.
+2. Open this ZIP file and copy its Plugins folder.
+3. Paste Plugins into the Beat Saber 1.40.8 game folder containing Beat Saber.exe.
+4. If Windows asks, choose Merge folders and Replace the existing RiftPulse DLL files.
+5. Launch Beat Saber. RiftPulse appears in the Mods panel.
+PERFORMANCE:
+- Chat state reconciliation runs only when enabled state changes.
+- Unchanged feed and queue snapshots do not rebuild the complete UI.
+- Chat font discovery is cached.
+- Chat and BSR floating screens are repositioned across lobby/gameplay transitions rather than rebuilt.
+
+Your UserData\RiftPulse account, pairing, and configuration files are preserved.
