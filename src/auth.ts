@@ -84,7 +84,8 @@ export function createAuth(env: Env): AuthInstance | null {
     database: env.DB as never,
     emailAndPassword: {
       enabled: true,
-      disableSignUp: true,
+      // Registration is independently controlled from the private developer-preview gate.
+      disableSignUp: env.PUBLIC_SIGNUP_ENABLED !== "true",
       minPasswordLength: 8,
       maxPasswordLength: 128,
       requireEmailVerification: false,
@@ -111,8 +112,9 @@ export function createAuth(env: Env): AuthInstance | null {
       user: {
         create: {
           before: async (user) => {
-            // Only allowlisted developer email addresses may create an account
-            // through the private preview login flow.
+            // Public registration is controlled by an explicit environment flag.
+            // Until enabled, preserve the private-preview developer allowlist.
+            if (env.PUBLIC_SIGNUP_ENABLED === "true") return { data: user };
             const approvedEmails = (env.DEVELOPER_EMAILS ?? "")
               .split(",")
               .map((value) => value.trim().toLowerCase())

@@ -81,4 +81,6 @@ export interface Env {
   DEVELOPER_EMAILS?: string;
   /** Comma-separated exact trusted browser origins. */
   TRUSTED_ORIGINS?: string;
+  /** Explicitly enables public email/password account registration. Defaults to disabled. */
+  PUBLIC_SIGNUP_ENABLED?: string;
 }

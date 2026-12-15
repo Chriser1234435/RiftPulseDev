@@ -106,6 +106,7 @@ const env = {
   DEVELOPER_SESSION_SECRET: process.env.DEVELOPER_SESSION_SECRET,
   APP_BASE_URL: process.env.APP_BASE_URL || "https://app.riftpulse.me",
   TRUSTED_ORIGINS: process.env.TRUSTED_ORIGINS || "https://app.riftpulse.me,https://riftpulse.me",
+  PUBLIC_SIGNUP_ENABLED: process.env.PUBLIC_SIGNUP_ENABLED || "false",
   TWITCH_CLIENT_ID: process.env.TWITCH_CLIENT_ID,
   TWITCH_CLIENT_SECRET: process.env.TWITCH_CLIENT_SECRET,
   TWITCH_REDIRECT_URI: process.env.TWITCH_REDIRECT_URI,

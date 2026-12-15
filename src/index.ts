@@ -557,8 +557,9 @@ export default {
       if (access.authorized) return Response.redirect(new URL("/developer-dashboard", request.url), 302);
       return htmlResponse(DEVELOPER_ACCESS_HTML);
     }
-    // Private developer preview. Auth routes stay available for sign-in; signup and
-    // password recovery are restricted to approved developer email addresses.
+    // Private developer preview. Public registration is separately controlled by
+    // PUBLIC_SIGNUP_ENABLED; enabling it does not disable the Coming Soon page or
+    // grant access to the private developer dashboard.
     if (url.pathname === "/api/v1/developer-access" && request.method === "GET") {
       const access = await getDeveloperAccess(request, env);
       if (!access.authorized) return jsonError(access.authenticated ? 403 : 401,
@@ -611,14 +612,15 @@ export default {
     }
     if (url.pathname.startsWith("/api/auth/")) {
       const authPath = url.pathname;
-      if (authPath === "/api/auth/sign-up/email" && request.method === "POST") {
-        return jsonError(403, "developer_signup_disabled", "Developer self-signup is disabled. Use the approved email assigned to your developer access.", requestId);
+      if (authPath === "/api/auth/sign-up/email" && request.method === "POST" && env.PUBLIC_SIGNUP_ENABLED !== "true") {
+        return jsonError(403, "public_signup_disabled", "RiftPulse account registration is not open yet. Please try again after public launch.", requestId);
       }
       if (authPath === "/api/auth/sign-in/social" || authPath === "/api/auth/callback/google") {
         return jsonError(404, "google_signin_removed", "Google sign-in has been removed from Developer Access. Use your approved email and the Login button.", requestId);
       }
       const isPublicAuthRoute =
         (authPath === "/api/auth/get-session" && request.method === "GET")
+        || (authPath === "/api/auth/sign-up/email" && request.method === "POST" && env.PUBLIC_SIGNUP_ENABLED === "true")
         || (authPath === "/api/auth/sign-in/email" && request.method === "POST")
         || (authPath === "/api/auth/sign-in/social" && request.method === "POST")
         || (authPath === "/api/auth/callback/google" && request.method === "GET")
@@ -630,7 +632,7 @@ export default {
         if (!access.authorized) return jsonError(access.authenticated ? 403 : 401,
           "developer_access_required", "This authentication action is restricted to approved developer accounts.", requestId);
       }
-      if (authPath === "/api/auth/request-password-reset" && request.method === "POST") {
+      if (authPath === "/api/auth/request-password-reset" && request.method === "POST" && env.PUBLIC_SIGNUP_ENABLED !== "true") {
         const payload = await request.clone().json().catch(() => null) as Record<string, unknown> | null;
         const email = typeof payload?.email === "string" ? payload.email : "";
         if (!isDeveloperEmail(env, email)) return jsonError(403, "developer_access_required",
