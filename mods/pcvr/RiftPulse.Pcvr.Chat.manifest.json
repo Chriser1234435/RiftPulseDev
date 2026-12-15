@@ -3,11 +3,11 @@
     "id":  "RiftPulse.Pcvr.Chat",
     "name":  "RiftPulse Live Chat",
     "author":  "RiftPulse Team",
-    "version":  "0.7.1",
+    "version":  "0.7.2",
     "gameVersion":  "1.40.8",
     "description":  [
                         "Optional Twitch, TikTok and YouTube live chat display.",
-                        "Requires RiftPulse Core 0.7.1 or later."
+                        "Requires RiftPulse Core 0.7.2 or later."
                     ],
     "dependsOn":  {
                       "BSIPA":  "^4.2.0",

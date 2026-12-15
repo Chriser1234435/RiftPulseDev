@@ -3,7 +3,7 @@
     "id":  "RiftPulse.Pcvr",
     "name":  "RiftPulse Core",
     "author":  "RiftPulse Team",
-    "version":  "0.7.1",
+    "version":  "0.7.2",
     "gameVersion":  "1.40.8",
     "description":  [
                         "RiftPulse Core dependency for Beat Saber 1.40.8.",

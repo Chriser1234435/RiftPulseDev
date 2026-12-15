@@ -1,4 +1,4 @@
-<bg>
+<bg background="round-rect-panel" background-color="#07111DE8">
   <vertical id="chatSettingsRoot" bg="round-rect-panel" bg-color="#07111DE8" vertical-fit="PreferredSize" child-expand-height="false" spacing="1" pad-left="3" pad-right="3" pad-top="2" pad-bottom="2">
     <vertical child-expand-height="false" spacing="0">
       <text text="CHAT PANEL SETTINGS" font-size="4.4" align="Center"/>

@@ -1,12 +1,12 @@
 RIFTPULSE BEAT SABER DOWNLOADS
 
-ALL PLATFORMS - PCVR v0.7.1 / Quest v0.7.0
+ALL PLATFORMS - PCVR v0.7.2 / Quest v0.7.0
 Combined PCVR + Quest 1.40.8 + Quest 1.45.3 archive:
 https://app.riftpulse.me/downloads/RiftPulse-Modular-0.7.0-All-Versions.zip
 
-PCVR - BEAT SABER 1.40.8 - v0.7.1
+PCVR - BEAT SABER 1.40.8 - v0.7.2
 All-in-one ZIP:
-https://app.riftpulse.me/downloads/RiftPulse.Pcvr-0.7.1.zip
+https://app.riftpulse.me/downloads/RiftPulse.Pcvr-0.7.2.zip
 
 Easy install:
 1. Fully close Beat Saber.
@@ -17,10 +17,10 @@ Easy install:
 
 The ZIP contains Core, Chat, Song Requests and Audio DLLs. Core is required.
 Individual PCVR module ZIPs:
-Core: https://app.riftpulse.me/downloads/RiftPulse.Pcvr-Core-0.7.1.zip
-Chat: https://app.riftpulse.me/downloads/RiftPulse.Pcvr-Chat-0.7.1.zip
-Song Requests: https://app.riftpulse.me/downloads/RiftPulse.Pcvr-BSR-0.7.1.zip
-Audio: https://app.riftpulse.me/downloads/RiftPulse.Pcvr-Audio-0.7.1.zip
+Core: https://app.riftpulse.me/downloads/RiftPulse.Pcvr-Core-0.7.2.zip
+Chat: https://app.riftpulse.me/downloads/RiftPulse.Pcvr-Chat-0.7.2.zip
+Song Requests: https://app.riftpulse.me/downloads/RiftPulse.Pcvr-BSR-0.7.2.zip
+Audio: https://app.riftpulse.me/downloads/RiftPulse.Pcvr-Audio-0.7.2.zip
 
 QUEST STANDALONE - BEAT SABER 1.40.8 - v0.7.0
 Modular ZIP:

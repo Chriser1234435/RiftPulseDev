@@ -1,4 +1,4 @@
-<bg>
+<bg background="round-rect-panel" background-color="#07111DE8">
   <horizontal id="riftPulseRoot" child-expand-height="false" spacing="3" pad-left="1" pad-right="1" pad-top="2" pad-bottom="2">
     <vertical id="deviceLinkColumn" bg="round-rect-panel" bg-color="#07111DE8" child-expand-height="false" spacing="2" pad-left="3" pad-right="3" pad-top="3" pad-bottom="3">
       <text text="DEVICE LINK" font-size="4.0" align="Center"/>

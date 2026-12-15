@@ -8,40 +8,49 @@ namespace RiftPulse.Pcvr
 {
     /// <summary>
     /// Single rendering path for every PCVR RiftPulse surface.
-    /// Never reads or assigns Beat Saber's skin-specific NoGlow material.
-    /// All Images use Unity's texture-sampling UI/Default shader.
+    /// Uses Beat Saber's native UINoGlow material for game-compatible UI rendering.
+    /// RiftPulse-created Images use the loaded game-owned UINoGlow material.
     /// </summary>
     public static class RiftPulseTextureFactory
     {
         private static readonly Dictionary<uint, Sprite> SolidSprites = new Dictionary<uint, Sprite>();
         private static Material? _uiMaterial;
-        private static bool _reportedMissingShader;
+        private static bool _reportedMissingNoGlow;
+        private static int _lastNoGlowLookupFrame = -1;
         private static Sprite? _mainMenuBackgroundSprite;
 
+        /// <summary>
+        /// Beat Saber renders menu Images with its own UINoGlow material.
+        /// A freshly-created UI/Default material is not equivalent in the
+        /// game's UI pipeline and can produce an opaque white surface.
+        /// Resolve the exact game-owned material once it has been loaded.
+        /// </summary>
         public static Material? GetUiMaterial()
         {
             if (_uiMaterial != null) return _uiMaterial;
 
-            var shader = Shader.Find("UI/Default");
-            if (shader == null)
+            // Retry next frame if the menu material is not loaded yet, but
+            // avoid scanning every material for every Image in one frame.
+            if (_lastNoGlowLookupFrame == Time.frameCount) return null;
+            _lastNoGlowLookupFrame = Time.frameCount;
+
+            foreach (var candidate in Resources.FindObjectsOfTypeAll<Material>())
             {
-                if (!_reportedMissingShader)
-                {
-                    Debug.LogError("[RiftPulse] Unity UI/Default shader is unavailable. No skin-specific fallback will be used.");
-                    _reportedMissingShader = true;
-                }
-                return null;
+                if (candidate == null ||
+                    !string.Equals(candidate.name, "UINoGlow", StringComparison.Ordinal))
+                    continue;
+
+                _uiMaterial = candidate;
+                Debug.Log("[RiftPulse] Using Beat Saber built-in UINoGlow UI material.");
+                return _uiMaterial;
             }
 
-            _uiMaterial = new Material(shader)
+            if (!_reportedMissingNoGlow)
             {
-                name = "RiftPulse UI  /  UI-Default",
-                hideFlags = HideFlags.HideAndDontSave
-            };
-            if (_uiMaterial.HasProperty("_Color"))
-                _uiMaterial.SetColor("_Color", Color.white);
-            Debug.Log("[RiftPulse] All PCVR images use the same UI/Default material.");
-            return _uiMaterial;
+                Debug.LogWarning("[RiftPulse] Beat Saber UINoGlow is not loaded yet; custom surfaces will be left untouched until it becomes available.");
+                _reportedMissingNoGlow = true;
+            }
+            return null;
         }
 
         public static Sprite GetSolidColorSprite(Color color)
@@ -203,36 +212,6 @@ namespace RiftPulse.Pcvr
             if (root == null) return;
             foreach (var image in root.GetComponentsInChildren<Image>(true))
                 ApplyUiMaterial(image);
-        }
-
-        public static void ApplyPanelBackgrounds(Transform panel, Color color)
-        {
-            if (panel == null) return;
-            ApplyUiMaterialToSubtree(panel);
-            var count = 0;
-            foreach (var image in panel.GetComponentsInChildren<Image>(true))
-            {
-                if (image == null || image.GetComponentInParent<Button>() != null)
-                    continue;
-                if (string.Equals(image.gameObject.name, "RiftPulse Main Menu Texture", StringComparison.Ordinal))
-                    continue;
-
-                var name = image.gameObject.name;
-                var isPanelSurface = image is ImageViewBase ||
-                    image.transform == panel ||
-                    name.IndexOf("background", StringComparison.OrdinalIgnoreCase) >= 0 ||
-                    name.IndexOf("surface", StringComparison.OrdinalIgnoreCase) >= 0 ||
-                    name.IndexOf("panel", StringComparison.OrdinalIgnoreCase) >= 0;
-                if (!isPanelSurface) continue;
-
-                ApplyTintedColor(image, color, false);
-                count++;
-            }
-
-            if (count == 0)
-                Debug.LogWarning("[RiftPulse] No panel surface was found under " + panel.name + ".");
-            else
-                Debug.Log("[RiftPulse] Recolored " + count + " PCVR panel surface(s) with the RiftPulse UI shader.");
         }
 
         /// <summary>

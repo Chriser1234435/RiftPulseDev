@@ -21,7 +21,7 @@ namespace RiftPulse.Pcvr
     {
         private const string ApiBase = "https://app.riftpulse.me/api/v1";
         private const string GameVersion = "1.40.8_7379";
-        private const string ModVersion = "0.7.1";
+        private const string ModVersion = "0.7.2";
         private static readonly HttpClient Http = new HttpClient { Timeout = TimeSpan.FromSeconds(12) };
         private bool _connecting;
 
@@ -187,13 +187,9 @@ namespace RiftPulse.Pcvr
                 _accountPlanStatusText.fontSizeMax = 2.0f;
                 _accountPlanStatusText.enableWordWrapping = true;
             }
-            // The BSML <bg> wrapper and both round-rect panels can inherit HMUI ImageViewBase gradient colors.
-            // Force all three surfaces to the same solid dark UI material.
-            if (_riftPulseRoot != null && _riftPulseRoot.parent != null)
-                TintDarkPanel(_riftPulseRoot.parent);
-            TintDarkPanel(_deviceLinkColumn!);
-            TintDarkPanel(_moduleHub!);
-            RiftPulseTextureFactory.ApplyUiMaterialToSubtree(_riftPulseRoot);
+            // BSML Backgroundable components own the dark rounded surfaces.
+            // The root background has an explicit round-rect-panel preset/color;
+            // preserve Beat Saber's native HMUI background graphics.
             ApplyMainMenuBackdrop();
 
             if (_mainTitleText != null)
@@ -347,12 +343,7 @@ namespace RiftPulse.Pcvr
             if (cardsRect != null) LayoutRebuilder.ForceRebuildLayoutImmediate(cardsRect);
         }
 
-        private static Material? GetMenuUiMaterial()
-        {
-            return RiftPulseTextureFactory.GetUiMaterial();
-        }
-
-        private static void ApplyUiGraphicColor(Graphic graphic, Color color)
+private static void ApplyUiGraphicColor(Graphic graphic, Color color)
         {
             if (graphic == null) return;
             graphic.enabled = true;
@@ -367,16 +358,7 @@ namespace RiftPulse.Pcvr
             graphic.SetAllDirty();
         }
 
-        private static Sprite GetSolidPanelSprite()
-        {
-            return RiftPulseTextureFactory.GetSolidColorSprite(new Color(0.008f, 0.018f, 0.036f, 0.96f));
-        }
-        private static void TintDarkPanel(Transform panel)
-        {
-            RiftPulseTextureFactory.ApplyPanelBackgrounds(
-                panel, new Color(0.008f, 0.018f, 0.036f, 0.96f));
-        }
-        private void ApplyMainMenuBackdrop()
+private void ApplyMainMenuBackdrop()
         {
             if (_riftPulseRoot == null) return;
             var rootRect = _riftPulseRoot.GetComponent<RectTransform>();
@@ -405,17 +387,25 @@ namespace RiftPulse.Pcvr
             }
 
             var background = backgroundObject.GetComponent<Image>();
+            var uiMaterial = RiftPulseTextureFactory.GetUiMaterial();
+            if (uiMaterial == null)
+            {
+                // The native BSML round-rect background remains visible. Do not
+                // let a manually-created Image fall back to Unity's white UI material.
+                background.enabled = false;
+                Debug.LogWarning("[RiftPulse] Skipping the optional circuit texture until UINoGlow is available.");
+                return;
+            }
+
             background.enabled = true;
             background.sprite = RiftPulseTextureFactory.GetMainMenuBackgroundSprite();
             background.type = Image.Type.Simple;
             background.color = Color.white;
             background.raycastTarget = false;
             background.preserveAspect = false;
-            var uiMaterial = RiftPulseTextureFactory.GetUiMaterial();
-            if (uiMaterial != null) background.material = uiMaterial;
+            background.material = uiMaterial;
             background.SetAllDirty();
-            Debug.Log("[RiftPulse] Main menu is using its dedicated navy/cyan texture backdrop.");
-        }
+            Debug.Log("[RiftPulse] Main menu is using its dedicated navy/cyan texture backdrop with UINoGlow.");        }
         private static void TintButton(Button button, Color color)
         {
             if (button == null) return;
@@ -1467,7 +1457,6 @@ namespace RiftPulse.Pcvr
         {
             Debug.Log("[RiftPulse] Chat settings view parsed; root bound=" + (_settingsRoot != null));
             RiftPulseSettingsLayout.Apply(_settingsRoot);
-            if (_settingsRoot != null) RiftPulseTextureFactory.ApplyPanelBackgrounds(_settingsRoot, new Color(0.008f, 0.018f, 0.036f, 0.96f));
             RefreshProfileLabel();
             _nameColorModeButtonText = _nameColorModeButton != null ? _nameColorModeButton.GetComponentInChildren<TextMeshProUGUI>() : null;
             RefreshNameColorModeLabel();
@@ -1783,7 +1772,6 @@ namespace RiftPulse.Pcvr
         {
             Debug.Log("[RiftPulse] BSR settings view parsed; root bound=" + (_settingsRoot != null));
             RiftPulseSettingsLayout.Apply(_settingsRoot);
-            if (_settingsRoot != null) RiftPulseTextureFactory.ApplyPanelBackgrounds(_settingsRoot, new Color(0.008f, 0.018f, 0.036f, 0.96f));
             RefreshProfileLabel();
         }
 
@@ -1892,7 +1880,6 @@ namespace RiftPulse.Pcvr
         {
             Debug.Log("[RiftPulse] Module settings view parsed; root bound=" + (_settingsRoot != null));
             if (_settingsRoot == null) return;
-            RiftPulseTextureFactory.ApplyPanelBackgrounds(_settingsRoot, new Color(0.008f, 0.018f, 0.036f, 0.96f));
             var rows = _settingsRoot.GetComponentsInChildren<HorizontalLayoutGroup>(true);
             if (rows.Length > 0)
             {
@@ -2048,7 +2035,6 @@ namespace RiftPulse.Pcvr
         {
             Debug.Log("[RiftPulse] Audio settings view parsed; root bound=" + (_settingsRoot != null));
             RiftPulseSettingsLayout.Apply(_settingsRoot);
-            if (_settingsRoot != null) RiftPulseTextureFactory.ApplyPanelBackgrounds(_settingsRoot, new Color(0.008f, 0.018f, 0.036f, 0.96f));
             _ttsToggleText = _ttsToggleButton != null ? _ttsToggleButton.GetComponentInChildren<TextMeshProUGUI>() : null;
             _soundToggleText = _soundToggleButton != null ? _soundToggleButton.GetComponentInChildren<TextMeshProUGUI>() : null;
             RefreshLabels();
