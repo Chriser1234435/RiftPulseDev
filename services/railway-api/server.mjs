@@ -102,7 +102,7 @@ const env = {
   TIKTOK_CONNECTOR_INGEST_SECRET: process.env.TIKTOK_CONNECTOR_INGEST_SECRET,
   ALLOW_REMOTE_DEV_AUTH: process.env.ALLOW_REMOTE_DEV_AUTH || "false",
   // Keep the existing Railway allowlist intact; this additive variable lets the website add a developer without replacing the base list.
-  DEVELOPER_EMAILS: [process.env.DEVELOPER_EMAILS, process.env.DEVELOPER_EMAILS_EXTRA].filter(Boolean).join(","),
+  DEVELOPER_EMAILS: [process.env.DEVELOPER_EMAILS, process.env.DEVELOPER_EMAILS_EXTRA, process.env.DEVELOPER_EMAILS_EXTRA_2].filter(Boolean).join(","),
   DEVELOPER_SESSION_SECRET: process.env.DEVELOPER_SESSION_SECRET,
   APP_BASE_URL: process.env.APP_BASE_URL || "https://app.riftpulse.me",
   TRUSTED_ORIGINS: process.env.TRUSTED_ORIGINS || "https://app.riftpulse.me,https://riftpulse.me",
