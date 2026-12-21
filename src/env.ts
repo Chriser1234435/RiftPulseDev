@@ -35,6 +35,8 @@ export interface Env {
   RESEND_FROM_EMAIL?: string;
   /** Explicit opt-in for temporary authentication on the isolated HTTPS workers.dev preview only. */
   ALLOW_REMOTE_DEV_AUTH?: string;
+  /** Permit the dedicated dev.riftpulse.me hostname without opening production auth origins. */
+  ALLOW_DEV_DOMAIN_AUTH?: string;
   /** Twitch OAuth application client ID. */
   TWITCH_CLIENT_ID?: string;
   /** Twitch OAuth application client secret; never commit the value. */

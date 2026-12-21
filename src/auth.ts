@@ -60,7 +60,20 @@ export function createAuth(env: Env): AuthInstance | null {
   } catch {
     isCanonicalProductionDomain = false;
   }
-  if (!isLocal && !isAllowedRemotePreview && !isCanonicalProductionDomain) return null;
+  let isAllowedDevDomain = false;
+  try {
+    const origin = new URL(baseURL);
+    isAllowedDevDomain = env.ALLOW_DEV_DOMAIN_AUTH === "true"
+      && origin.protocol === "https:"
+      && origin.hostname === "dev.riftpulse.me"
+      && origin.pathname === "/"
+      && !origin.username && !origin.password && !origin.search && !origin.hash
+      && configuredOrigins.length === 1
+      && configuredOrigins[0] === origin.origin;
+  } catch {
+    isAllowedDevDomain = false;
+  }
+  if (!isLocal && !isAllowedRemotePreview && !isCanonicalProductionDomain && !isAllowedDevDomain) return null;
 
   const key = env.DB as object;
   const cached = cache.get(key);
