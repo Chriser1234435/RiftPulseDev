@@ -13,6 +13,7 @@
 
 #include <unordered_map>
 #include <unordered_set>
+#include <deque>
 #include <cstdio>
 
 
@@ -40,6 +41,9 @@ static UnityEngine::AudioSource* worldAudioTtsSource = nullptr;
 static UnityEngine::AudioClip* worldAudioDefaultPing = nullptr;
 static UnityEngine::AndroidJavaObject* worldAudioTts = nullptr;
 static std::string worldAudioTtsLanguage;
+static float worldAudioTtsReadyAt = 0.0f;
+struct WorldPendingSpeech { std::string message; std::string language; float rate; float pitch; float volume; };
+static std::deque<WorldPendingSpeech> worldAudioPendingSpeech;
 static std::unordered_set<std::string> worldAudioSeenIds;
 static std::vector<std::string> worldAudioSeenOrder;
 static std::vector<std::string> worldAudioPendingMessages;
@@ -47,11 +51,17 @@ static std::unordered_map<std::string, UnityEngine::AudioClip*> worldAudioClipCa
 static std::unordered_set<std::string> worldAudioAssetLoads;
 static std::unordered_map<std::string, std::vector<float>> worldAudioPendingVolumes;
 static bool worldTtsFeatureEnabled = false;
+static bool worldAudioTtsPreviewBaseline = false;
+static bool worldAudioSoundPreviewBaseline = false;
+static std::string worldAudioLastSoundPreviewId;
+static std::string worldAudioLastTtsPreviewId;
 static bool worldSoundAlertsFeatureEnabled = false;
+static float worldAudioTtsRetryAt = 0.0f;
 static bool worldAudioPreloadRunning = false;
 static std::vector<std::string> worldAudioPreloadQueue;
 static void DownloadNextWorldAudioAsset();
 static float GetWorldTtsSetting(const std::string& field, float fallback);
+static void TestWorldAudioTtsPreview();
 
 static std::string AudioJsonObject(const std::string& json, const std::string& key) {
   const auto marker = "\"" + key + "\"";
@@ -253,9 +263,20 @@ static bool EnsureWorldAndroidTts(const std::string& language, float rate, float
       worldAudioTts = UnityEngine::AndroidJavaObject::New_ctor(
           StringW("android.speech.tts.TextToSpeech"), args);
       if (!worldAudioTts) return false;
+
+      // Android binds this service asynchronously. Do not call setLanguage or
+      // speak on the same frame as construction; keep the first speech queued.
+      worldAudioTtsLanguage.clear();
+      worldAudioTtsReadyAt = UnityEngine::Time::get_realtimeSinceStartup() + 1.5f;
+      worldAudioTtsRetryAt = worldAudioTtsReadyAt;
+      return false;
     }
-    if (worldAudioTtsLanguage != language) {
-      const std::string languageTag = language.empty() ? "en-US" : language;
+
+    const float now = UnityEngine::Time::get_realtimeSinceStartup();
+    if (now < worldAudioTtsReadyAt || now < worldAudioTtsRetryAt) return false;
+
+    const std::string languageTag = language.empty() ? "en-US" : language;
+    if (worldAudioTtsLanguage != languageTag) {
       const auto separator = languageTag.find('-');
       const auto languageCode = languageTag.substr(0, separator);
       const auto countryCode = separator == std::string::npos ? std::string{} : languageTag.substr(separator + 1);
@@ -264,31 +285,39 @@ static bool EnsureWorldAndroidTts(const std::string& language, float rate, float
       localeArgs[1] = StringW(countryCode);
       auto* locale = UnityEngine::AndroidJavaObject::New_ctor(
           StringW("java.util.Locale"), localeArgs);
-      if (locale) {
-        auto languageArgs = ArrayW<UnityEngine::AndroidJavaObject*>(1);
-        languageArgs[0] = locale;
-        const auto languageResult = worldAudioTts->Call<int32_t>(StringW("setLanguage"), languageArgs);
-        if (languageResult < 0) return false;
+      if (!locale) {
+        worldAudioTtsRetryAt = now + 1.0f;
+        return false;
       }
-      worldAudioTtsLanguage = language;
+      auto languageArgs = ArrayW<UnityEngine::AndroidJavaObject*>(1);
+      languageArgs[0] = locale;
+      const auto languageResult = worldAudioTts->Call<int32_t>(StringW("setLanguage"), languageArgs);
+      if (languageResult < 0) {
+        // The Java service may still be binding. Retry without dropping speech.
+        worldAudioTtsRetryAt = now + 1.0f;
+        return false;
+      }
+      worldAudioTtsLanguage = languageTag;
     }
+
     auto rateArgs = ArrayW<float_t>(1);
     rateArgs[0] = std::clamp(rate, 0.5f, 2.0f);
     worldAudioTts->Call(StringW("setSpeechRate"), rateArgs);
     auto pitchArgs = ArrayW<float_t>(1);
     pitchArgs[0] = std::clamp(pitch, 0.5f, 2.0f);
     worldAudioTts->Call(StringW("setPitch"), pitchArgs);
+    worldAudioTtsRetryAt = 0.0f;
     return true;
   } catch (...) {
     worldAudioTts = nullptr;
+    worldAudioTtsLanguage.clear();
+    worldAudioTtsReadyAt = 0.0f;
+    worldAudioTtsRetryAt = UnityEngine::Time::get_realtimeSinceStartup() + 1.5f;
     return false;
   }
 }
-
-static void SpeakWorldAudioText(const std::string& message, const std::string& language,
-                                float rate, float pitch, float volume) {
-  if (message.empty()) return;
-  if (!EnsureWorldAndroidTts(language, rate, pitch)) return;
+static bool DispatchWorldAndroidSpeech(const WorldPendingSpeech& pending) {
+  if (!worldAudioTts) return false;
   try {
     ArrayW<StringW> emptyBundleArgs;
     auto* bundle = UnityEngine::AndroidJavaObject::New_ctor(
@@ -297,23 +326,61 @@ static void SpeakWorldAudioText(const std::string& message, const std::string& l
       auto volumeArgs = ArrayW<System::Object*>(2);
       const StringW volumeKey("volume");
       volumeArgs[0] = reinterpret_cast<System::Object*>(volumeKey.convert());
-      volumeArgs[1] = BoxWorldAudioValue(std::clamp(volume, 0.0f, 1.0f));
+      volumeArgs[1] = BoxWorldAudioValue(std::clamp(pending.volume, 0.0f, 1.0f));
       bundle->Call(StringW("putFloat"), volumeArgs);
     }
     auto speakArgs = ArrayW<System::Object*>(4);
-    const StringW speechText(message);
+    const StringW speechText(pending.message);
     speakArgs[0] = reinterpret_cast<System::Object*>(speechText.convert());
-    speakArgs[1] = BoxWorldAudioValue(0); // TextToSpeech.QUEUE_FLUSH: latest utterance replaces an older queued one.
+    speakArgs[1] = BoxWorldAudioValue(1); // TextToSpeech.QUEUE_ADD.
     speakArgs[2] = bundle;
-    const StringW utteranceId("riftpulse-" + std::to_string(static_cast<uint64_t>(UnityEngine::Time::get_realtimeSinceStartup() * 1000.0f)));
+    const StringW utteranceId("riftpulse-" + std::to_string(
+        static_cast<uint64_t>(UnityEngine::Time::get_realtimeSinceStartup() * 1000.0f)));
     speakArgs[3] = reinterpret_cast<System::Object*>(utteranceId.convert());
-    worldAudioTts->Call<int32_t>(StringW("speak"), speakArgs);
+    const auto speakResult = worldAudioTts->Call<int32_t>(StringW("speak"), speakArgs);
+    if (speakResult == 0) return true;
+    worldAudioTtsLanguage.clear();
+    worldAudioTtsRetryAt = UnityEngine::Time::get_realtimeSinceStartup() + 1.0f;
+    return false;
   } catch (...) {
     worldAudioTts = nullptr;
+    worldAudioTtsLanguage.clear();
+    worldAudioTtsReadyAt = 0.0f;
+    worldAudioTtsRetryAt = UnityEngine::Time::get_realtimeSinceStartup() + 1.5f;
+    return false;
   }
 }
 
-static void ProcessWorldAudioMessage(const std::string& object) {
+static void SpeakWorldAudioText(const std::string& message, const std::string& language,
+                                float rate, float pitch, float volume) {
+  if (message.empty()) return;
+  WorldPendingSpeech pending{
+      message, language.empty() ? "en-US" : language, rate, pitch, volume};
+
+  // Preserve FIFO order whenever the Android service is still starting or
+  // a previous utterance is waiting to be retried.
+  if (!worldAudioPendingSpeech.empty() ||
+      !EnsureWorldAndroidTts(pending.language, pending.rate, pending.pitch) ||
+      !DispatchWorldAndroidSpeech(pending)) {
+    if (worldAudioPendingSpeech.size() >= 16)
+      worldAudioPendingSpeech.erase(worldAudioPendingSpeech.begin());
+    worldAudioPendingSpeech.push_back(pending);
+  }
+}
+
+static void FlushWorldAudioPendingSpeech() {
+  size_t dispatched = 0;
+  while (!worldAudioPendingSpeech.empty() && dispatched < 4) {
+    const auto pending = worldAudioPendingSpeech.front();
+    if (!EnsureWorldAndroidTts(pending.language, pending.rate, pending.pitch))
+      return;
+    if (!DispatchWorldAndroidSpeech(pending))
+      return;
+    worldAudioPendingSpeech.erase(worldAudioPendingSpeech.begin());
+    ++dispatched;
+  }
+}
+static void ProcessWorldAudioMessage(const std::string& object, bool skipTts = false) {
   if (!worldAudioModuleEnabled) return;
   const auto provider = ReadJsonStringField(object, "provider");
   auto sender = ReadJsonStringField(object, "senderName");
@@ -321,9 +388,49 @@ static void ProcessWorldAudioMessage(const std::string& object) {
   const auto text = ReadJsonStringField(object, "text");
   const auto eventKind = ReadJsonStringField(object, "eventKind");
   const bool isEvent = !eventKind.empty();
+  // TTS is synthesized and played by the paired Quest client. The website
+  // stores voice preferences only; it must never speak live chat itself.
+  const auto tts = AudioProfileJson(provider, "tts");
+  const bool shouldSpeak = !tts.empty() && AudioJsonBool(tts, "enabled", false) &&
+      AudioJsonBool(tts, isEvent ? "speakEvents" : "speakChat", false);
+  if (!skipTts && shouldSpeak && !text.empty()) {
+    std::string cleanText;
+    cleanText.reserve(text.size());
+    bool insideTag = false;
+    bool pendingSpace = false;
+    for (const auto character : text) {
+      if (character == '<') { insideTag = true; continue; }
+      if (character == '>') { insideTag = false; pendingSpace = true; continue; }
+      if (insideTag) continue;
+      if (std::isspace(static_cast<unsigned char>(character))) {
+        pendingSpace = !cleanText.empty();
+        continue;
+      }
+      if (pendingSpace) cleanText.push_back(' ');
+      pendingSpace = false;
+      cleanText.push_back(character);
+    }
+    if (!cleanText.empty() && !WorldAudioBlockedWord(tts, cleanText)) {
+      const float now = UnityEngine::Time::get_realtimeSinceStartup();
+      const float cooldown = std::clamp(JsonNumber(tts, "cooldownMs", 1800.0f), 500.0f, 15000.0f) / 1000.0f;
+      if (now >= worldAudioNextSpeechAt) {
+        std::string spoken = isEvent ? sender + " " + cleanText : sender + " says " + cleanText;
+        const auto maximum = std::clamp(static_cast<int>(JsonNumber(tts, "maxChars", 160.0f)), 40, 240);
+        if (spoken.size() > static_cast<size_t>(maximum)) {
+          spoken.resize(static_cast<size_t>(maximum - 3));
+          spoken += "...";
+        }
+        auto language = ReadJsonStringField(tts, "language");
+        if (language.empty()) language = "en-US";
+        SpeakWorldAudioText(spoken, language,
+            AudioJsonFloat(tts, "rate", 1.0f),
+            AudioJsonFloat(tts, "pitch", 1.0f),
+            AudioJsonFloat(tts, "volume", 0.8f));
+        worldAudioNextSpeechAt = now + cooldown;
+      }
+    }
+  }
 
-  // Live TTS is spoken by the RiftPulse website from the account chat feed.
-  // Quest only handles downloaded sound alerts locally.
   if (!isEvent) return;
   const auto sounds = AudioProfileJson(provider, "soundAlerts");
   if (sounds.empty() || !AudioJsonBool(sounds, "enabled", false)) return;
@@ -455,7 +562,32 @@ static void RefreshWorldAudioConfig() {
         const auto config = AudioJsonObject(body, "config");
         const auto defaults = AudioJsonObject(config, "defaults");
         worldTtsFeatureEnabled = AudioJsonBool(AudioJsonObject(defaults, "tts"), "enabled", false);
+         const auto previewId = ReadJsonStringField(body, "deviceTtsPreviewId");
+         if (!worldAudioTtsPreviewBaseline) {
+           worldAudioTtsPreviewBaseline = true;
+           worldAudioLastTtsPreviewId = previewId;
+         } else if (!previewId.empty() && previewId != worldAudioLastTtsPreviewId) {
+           worldAudioLastTtsPreviewId = previewId;
+           if (worldAudioModuleEnabled && worldTtsFeatureEnabled)
+             TestWorldAudioTtsPreview();
+         }
         worldSoundAlertsFeatureEnabled = AudioJsonBool(AudioJsonObject(defaults, "soundAlerts"), "enabled", false);
+         const auto soundPreviewId = ReadJsonStringField(body, "deviceSoundPreviewId");
+         if (!worldAudioSoundPreviewBaseline) {
+           worldAudioSoundPreviewBaseline = true;
+           worldAudioLastSoundPreviewId = soundPreviewId;
+         } else if (!soundPreviewId.empty() && soundPreviewId != worldAudioLastSoundPreviewId) {
+           worldAudioLastSoundPreviewId = soundPreviewId;
+           if (worldAudioModuleEnabled) {
+             auto provider = ReadJsonStringField(body, "deviceSoundPreviewProvider");
+             auto eventKind = ReadJsonStringField(body, "deviceSoundPreviewEventKind");
+             if (provider.empty()) provider = "default";
+             if (!eventKind.empty()) {
+               const std::string preview = "{\"provider\":\"" + provider + "\",\"senderName\":\"RiftPulse\",\"text\":\"Sound alert preview\",\"eventKind\":\"" + eventKind + "\"}";
+               ProcessWorldAudioMessage(preview, true);
+             }
+           }
+         }
         const auto tier = ReadJsonStringField(body, "tier");
         const bool hasTtsPass = AudioJsonBool(body, "hasTtsPass", false);
         const std::string planLabel = tier == "premium" ? "ACCOUNT PLAN: PREMIUM"
@@ -474,6 +606,7 @@ static void RefreshWorldAudioConfig() {
 }
 
 static void UpdateWorldAudioRuntime() {
+  FlushWorldAudioPendingSpeech();
   // Feed polling is already the mod's existing 3-second cadence. Configuration
   // refresh is much slower, and clips are stored locally after their first R2 read.
   if (UnityEngine::Time::get_realtimeSinceStartup() >= worldAudioNextConfigRefresh)
@@ -606,28 +739,19 @@ static void SaveWorldAudioFeatureSetting(const std::string& feature, bool enable
         SetStatus(feature == "tts"
             ? (enabled ? "Text-to-speech enabled." : "Text-to-speech disabled.")
             : (enabled ? "Sound alerts enabled." : "Sound alerts disabled."));
-        if (audioSettingsModal) audioSettingsModal->Hide();
+        CloseQuestSettingsSubmenu();
       })) {
     requestInFlight = false;
     SetStatus("Could not start the audio settings update. " + requestDiagnostic);
   }
 }
 
-static void ShowAudioSettingsModal() {
+static void ShowAudioSettingsPage() {
+  if (!moduleInstalledAudio) { SetStatus("The Audio & Events module is not installed."); return; }
   if (!mainMenuRoot || !isPaired) return;
-  if (audioSettingsModal) {
-    audioSettingsModal->Show();
-    return;
-  }
-  audioSettingsModal = BSML::Lite::CreateModal(
-      mainMenuRoot, UnityEngine::Vector2(0.0f, 0.0f),
-      UnityEngine::Vector2(66.0f, 49.0f), []() {}, true);
-  if (!audioSettingsModal) return;
-  ApplyQuestDarkBackground(audioSettingsModal->get_gameObject(),
-      UnityEngine::Color(0.008f, 0.018f, 0.036f, 0.66f));
-  auto* container = BSML::Lite::CreateScrollableModalContainer(audioSettingsModal);
-  if (!container) { audioSettingsModal->Hide(); audioSettingsModal = nullptr; return; }
-  ApplyQuestDarkBackground(container, UnityEngine::Color(0.008f, 0.018f, 0.036f, 0.66f));
+  auto* container = BeginQuestSettingsSubmenu("audio", []() { CloseQuestSettingsSubmenu(); });
+  if (!container) return;
+  ApplyQuestDarkBackground(container, UnityEngine::Color(0.008f, 0.018f, 0.036f, 0.96f));
   BSML::Lite::CreateText(container, "RIFTPULSE  /  TTS + SOUND ALERTS", 3.5f,
       {0.0f, 19.0f}, {60.0f, 4.0f});
   auto* sections = CreateQuestHorizontalLayout(
@@ -669,8 +793,4 @@ static void ShowAudioSettingsModal() {
           UnityEngine::Color(0.22f, 0.48f, 0.92f, 1.0f));
     }
   }
-  BSML::Lite::CreateUIButton(container->get_transform(), "CLOSE", "PracticeButton",
-      UnityEngine::Vector2(0.0f, 0.0f), UnityEngine::Vector2(24.0f, 3.6f),
-      []() { if (audioSettingsModal) audioSettingsModal->Hide(); });
-  audioSettingsModal->Show();
 }

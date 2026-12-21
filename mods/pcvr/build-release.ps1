@@ -1,7 +1,7 @@
 param([switch]$SkipBuild)
 $ErrorActionPreference = 'Stop'
 $root = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
-$version = '0.4.10'
+$version = '0.6.6'
 $project = Join-Path $root 'mods\pcvr\RiftPulse.Pcvr.csproj'
 $manifestPath = Join-Path $root 'mods\pcvr\manifest.json'
 $built = Join-Path $root 'mods\pcvr\bin\Release\net472\RiftPulse.Pcvr.dll'
@@ -48,7 +48,7 @@ $bsmlPath = Join-Path $root 'mods\pcvr\pairing.bsml'
 $controllerPath = Join-Path $root 'mods\pcvr\RiftPulseFlowCoordinator.cs'
 $bsmlText = Get-Content $bsmlPath -Raw
 $controllerText = Get-Content $controllerPath -Raw
-foreach ($componentId in @('pairingCodeText', 'statusText', 'accountPlanStatusText', 'premiumRefreshButton', 'connectButton', 'chatToggleButton', 'bsrToggleButton', 'audioOpenButton', 'settingsButton', 'mainTitleText', 'deviceLinkColumn', 'moduleHub', 'moduleCards', 'chatModuleCard', 'bsrModuleCard', 'audioModuleCard')) {
+foreach ($componentId in @('riftPulseRoot', 'pairingCodeText', 'statusText', 'accountPlanStatusText', 'premiumRefreshButton', 'connectButton', 'chatToggleButton', 'bsrToggleButton', 'audioOpenButton', 'settingsButton', 'mainTitleText', 'deviceLinkColumn', 'moduleHub', 'moduleCards', 'chatModuleCard', 'bsrModuleCard', 'audioModuleCard')) {
     if ($bsmlText -notmatch ('id="' + [regex]::Escape($componentId) + '"')) {
         throw "BSML component ID missing: $componentId"
     }
@@ -60,9 +60,18 @@ if (([regex]::Matches($bsmlText, 'bg="round-rect-panel"')).Count -ne 2 -or
     $bsmlText.Contains('poweredByPanel') -or $bsmlText.Contains('POWERED BY') -or $bsmlText.Contains('INFORMATION')) {
     throw 'PCVR main menu must use exactly two curved panels: Device Link and the module hub.'
 }
-if (-not $controllerText.Contains('TintDarkPanel(_deviceLinkColumn)') -or
-    -not $controllerText.Contains('TintDarkPanel(_moduleHub)')) {
-    throw 'PCVR curved Device Link and module panels are not both styled.'
+if (-not $bsmlText.StartsWith('<bg background="round-rect-panel" background-color="#07111DE8">') -or
+    $controllerText.Contains('TintDarkPanel') -or
+    $controllerText.Contains('ApplyPanelBackgrounds')) {
+    throw 'PCVR dashboard must use the native dark BSML root background without replacing HMUI surfaces.'
+}
+$textureFactoryPath = Join-Path $root 'mods\pcvr\RiftPulseTextureFactory.cs'
+$textureFactoryText = Get-Content $textureFactoryPath -Raw
+if (-not $textureFactoryText.Contains('Resources.FindObjectsOfTypeAll<Material>()') -or
+    -not $textureFactoryText.Contains('candidate.name, "UINoGlow"') -or
+    -not $textureFactoryText.Contains('image.material = material') -or
+    $textureFactoryText.Contains('Shader.Find("UI/Default")')) {
+    throw 'PCVR custom Images must use Beat Saber built-in UINoGlow material.'
 }
 $configPath = Join-Path $root 'mods\pcvr\RiftPulsePcvrConfig.cs'
 $projectText = Get-Content $project -Raw
@@ -71,16 +80,50 @@ if (-not (Test-Path $configPath) -or -not $projectText.Contains('RiftPulsePcvrCo
 }
 $configSource = Get-Content $configPath -Raw
 if (-not $configSource.Contains('ReadValues(fileName)') -or
-    -not $configSource.Contains('StringSplitOptions.RemoveEmptyEntries')) {
+    -not $configSource.Contains('StringSplitOptions.RemoveEmptyEntries') -or
+    -not $configSource.Contains('pcvr-bsr-panel-pose-v3.txt') -or
+    -not $configSource.Contains('JsonConvert.SerializeObject') -or
+    -not $configSource.Contains('JsonConvert.DeserializeObject') -or
+    -not $configSource.Contains('MigrateLegacyFiles();') -or
+    -not $configSource.Contains('RiftPulseUnityValueConverter') -or
+    -not $configSource.Contains('ConfigJsonSettings')) {
     throw 'BSR legacy pose migration must support the whitespace-delimited pose format.'
 }
-if (-not $controllerText.Contains('CreateScrollViewport(root, rootRect)') -or
-    -not $controllerText.Contains('typeof(ScrollRect)') -or
-    -not $controllerText.Contains('ContentSizeFitter.FitMode.PreferredSize')) {
-    throw 'PCVR settings pages are missing the scrollable viewport implementation.'
+foreach ($settingsFile in @('chatsettings.bsml', 'bsrsettings.bsml')) {
+    $settingsText = Get-Content (Join-Path $root ('mods\pcvr\' + $settingsFile)) -Raw
+    if ($settingsText.Contains('<scrollable-settings-container') -or
+        -not $settingsText.Contains('vertical-fit="PreferredSize"') -or
+        -not $settingsText.Contains('config.json') -or
+        $settingsText -match 'value="(?:panel|bsr-panel)-[xyz]"|value="(?:chat-panel|bsr-panel)-rotation-[xyz]"') {
+        throw "Settings page $settingsFile must remain a compact, config-backed single-screen layout without manual XYZ/rotation controls."
+    }
+}
+$audioSettingsText = Get-Content (Join-Path $root 'mods\pcvr\audioSettings.bsml') -Raw
+if (-not $audioSettingsText.Contains('<scrollable-settings-container') -or
+    -not $audioSettingsText.Contains('</scrollable-settings-container>')) {
+    throw "Audio settings must retain BSML's native scrollable curved container."
+}
+if (-not $controllerText.Contains('RiftPulseSettingsLayout.Apply(_settingsRoot)') -or
+    -not $controllerText.Contains('root.GetComponentInParent<ScrollRect>()')) {
+    throw 'PCVR settings pages must apply layout sizing to the native BSML curved scroll container.'
 }
 $queueSourcePath = Join-Path $root 'mods\pcvr\RiftPulseSongRequestPanel.cs'
 $queueSource = Get-Content $queueSourcePath -Raw
+if (-not $queueSource.Contains('JObject.Parse(payload)') -or
+    -not $queueSource.Contains('root["settings"]?.Value<bool?>("queueOpen")') -or
+    -not $queueSource.Contains('ParseRequestItems(root["requests"]') -or
+    -not $queueSource.Contains('Always render the request rows first') -or
+    -not $queueSource.Contains('_queueScroll.verticalNormalizedPosition = 0f')) {
+    throw 'PCVR BSR queue reader must parse the API response and render/scroll to incoming requests.'
+}
+if (-not $configSource.Contains('_data.bsrInGame.position = _data.bsrLobby.position')) {
+    throw 'Legacy shared BSR placement must migrate into both saved placement profiles.'
+}
+$chatPanelSource = Get-Content (Join-Path $root 'mods\pcvr\RiftPulseChatPanel.cs') -Raw
+if (-not $queueSource.Contains('PersistDraggedPose(force: true)') -or
+    -not $chatPanelSource.Contains('SavePlacement(force: true)')) {
+    throw 'PCVR floating panel poses must flush on shutdown.'
+}
 if ($queueSource.Contains('_selectedIndex = start;') -or
     -not $queueSource.Contains('QUEUE CLOSED  /  OPEN QUEUE TO ACCEPT REQUESTS')) {
     throw 'BSR queue selection or open/closed status behavior is invalid.'
@@ -97,9 +140,22 @@ if (-not $audioSource.Contains('_nextConfigRefreshAt = Time.realtimeSinceStartup
 }
 if ($queueSource.Contains([char]0xFFFD) -or -not $queueSource.Contains('_panelHeight * 0.17f')) {
     throw 'BSR detail pane contains corrupted labels or overlapping text geometry.'
-}$chatSettingsBsmlPath = Join-Path $root 'mods\pcvr\chatsettings.bsml'
+}$moduleSettingsPath = Join-Path $root 'mods\pcvr\moduleSettings.bsml'
+$moduleSettingsText = Get-Content $moduleSettingsPath -Raw
+$moduleActions = @('toggle-chat-module','configure-chat-module','recenter-chat-module','toggle-bsr-module','configure-bsr-module','open-bsr-queue','recenter-bsr-module','toggle-audio-module','open-audio-settings')
+foreach ($actionId in $moduleActions) {
+    if ($moduleSettingsText -notmatch ('on-click="' + [regex]::Escape($actionId) + '"') -or
+        $controllerText -notmatch ('UIAction\("' + [regex]::Escape($actionId) + '"\)')) {
+        throw "Module hub action is missing or unbound: $actionId"
+    }
+}
+$chatSettingsBsmlPath = Join-Path $root 'mods\pcvr\chatsettings.bsml'
 $chatSettingsText = Get-Content $chatSettingsBsmlPath -Raw
-$chatActions = @('chat-text-small', 'chat-text-normal', 'chat-text-big', 'open-twitch-color-picker', 'open-tiktok-color-picker', 'open-youtube-color-picker', 'toggle-name-color-mode', 'move-chat-panel', 'edit-lobby-profile', 'edit-game-profile')
+if ($chatSettingsText -notmatch 'value="panel-width"' -or $chatSettingsText -notmatch 'value="panel-height"' -or
+    $chatSettingsText -match 'value="panel-[xyz]"|value="chat-panel-rotation-[xyz]"') {
+    throw 'Chat settings must expose size controls while keeping spatial coordinates in config.json.'
+}
+$chatActions = @('edit-lobby-profile','edit-game-profile','move-chat-panel','chat-text-small','chat-text-normal','chat-text-big','open-twitch-color-picker','open-tiktok-color-picker','open-youtube-color-picker','toggle-name-color-mode')
 foreach ($actionId in $chatActions) {
     if ($chatSettingsText -notmatch ('on-click="' + [regex]::Escape($actionId) + '"') -or
         $controllerText -notmatch ('UIAction\("' + [regex]::Escape($actionId) + '"\)')) {
@@ -123,39 +179,56 @@ if ($bsrSettingsText -notmatch 'on-click="recenter-bsr-panel"' -or
     throw 'BSR settings recenter action is not bound to its controller.'
 }
 
-$chatSettingsBsmlPath = Join-Path $root 'mods\pcvr\chatsettings.bsml'
-$chatSettingsText = Get-Content $chatSettingsBsmlPath -Raw
-foreach ($settingValue in @('panel-x', 'panel-y', 'panel-z', 'panel-width', 'panel-height', 'panel-text-size', 'panel-padding')) {
-    if ($chatSettingsText -notmatch ('value="' + [regex]::Escape($settingValue) + '"')) {
-        throw "Chat settings slider missing value binding: $settingValue"
-    }
-    if ($chatSettingsText -notmatch 'bind-value="true"') {
-        throw "Chat settings slider must bind its value: $settingValue"
-    }
-    if ($controllerText -notmatch ('UIValue\("' + [regex]::Escape($settingValue) + '"\)')) {
-        throw "Chat settings controller missing UIValue: $settingValue"
+$moduleSettingsPath = Join-Path $root 'mods\pcvr\moduleSettings.bsml'
+$moduleSettingsText = Get-Content $moduleSettingsPath -Raw
+$moduleActions = @('toggle-chat-module','configure-chat-module','recenter-chat-module','toggle-bsr-module','configure-bsr-module','open-bsr-queue','recenter-bsr-module','toggle-audio-module','open-audio-settings')
+foreach ($actionId in $moduleActions) {
+    if ($moduleSettingsText -notmatch ('on-click="' + [regex]::Escape($actionId) + '"') -or
+        $controllerText -notmatch ('UIAction\("' + [regex]::Escape($actionId) + '"\)')) {
+        throw "Module hub action is missing or unbound: $actionId"
     }
 }
-if ($chatSettingsText -notmatch 'show-buttons="true"' -or $chatSettingsText -notmatch 'bind-value="true"' -or
-    $chatSettingsText -notmatch 'on-click="toggle-name-color-mode"' -or
-    $controllerText -notmatch 'UIAction\("toggle-name-color-mode"\)') {
-    throw 'Chat display settings sliders or name-color toggle are not wired.'
+$chatSettingsBsmlPath = Join-Path $root 'mods\pcvr\chatsettings.bsml'
+$chatSettingsText = Get-Content $chatSettingsBsmlPath -Raw
+if ($chatSettingsText -notmatch 'value="panel-width"' -or $chatSettingsText -notmatch 'value="panel-height"' -or
+    $chatSettingsText -match 'value="panel-[xyz]"|value="chat-panel-rotation-[xyz]"') {
+    throw 'Chat settings must expose size controls while keeping spatial coordinates in config.json.'
+}
+
+if (-not $configSource.Contains('ObjectCreationHandling = ObjectCreationHandling.Replace') -or
+    -not $configSource.Contains('seenModerationKeys') -or
+    -not $configSource.Contains('File.Replace(temp, path, null)') -or
+    -not $configSource.Contains('internal static void SaveChatState') -or
+    -not $configSource.Contains('NormalizeVector3') -or
+    -not $configSource.Contains('NormalizePanel') -or
+    -not $chatPanelSource.Contains('SaveChatState(')) {
+    throw 'PCVR config replacement, de-duplication, atomic save, or chat-state persistence is missing.'
+}
+if (-not $configSource.Contains('new Vector3(0f, 4.1f, 3.5f)') -or -not $configSource.Contains('new Vector3(0f, 4.2f, 5.8f)') -or -not $configSource.Contains('new Vector3(325f, 0f, 0f)')) {
+    throw 'BeatSaberPlus-compatible chat defaults are missing.'
+}
+if (-not $configSource.Contains('public Vector2 ChatSize') -or
+    -not $configSource.Contains('public Vector3 MenuChatPosition') -or
+    -not $configSource.Contains('public Vector3 PlayingChatPosition') -or
+    -not $configSource.Contains('public bool ShowViewerCount') -or
+    -not $configSource.Contains('public List<string> ModerationKeys')) {
+    throw 'RiftPulse chat config is missing requested schema properties.'
+}
+if (-not $configSource.Contains('chat.PlayingChatPosition = position') -or
+    -not $configSource.Contains('chat.MenuChatPosition = position') -or
+    -not $chatPanelSource.Contains('SavePlacementProfile();')) {
+    throw 'RiftPulse chat position persistence is not connected to the requested schema.'
 }
 
 $chatModuleSettingsPath = Join-Path $root 'mods\pcvr\chatmodulesettings.bsml'
 $chatModuleSettingsText = Get-Content $chatModuleSettingsPath -Raw
-foreach ($settingValue in @('chat-module-rotation-x', 'chat-module-rotation-y', 'chat-module-rotation-z')) {
-    if ($chatModuleSettingsText -notmatch ('value="' + [regex]::Escape($settingValue) + '"') -or
-        $chatModuleSettingsText -notmatch 'bind-value="true"') {
-        throw "Chat module rotation slider is missing or not bound: $settingValue"
-    }
-    if ($controllerText -notmatch ('UIValue\("' + [regex]::Escape($settingValue) + '"\)')) {
-        throw "Chat module settings controller missing UIValue: $settingValue"
-    }
+if ($chatModuleSettingsText -match 'chat-module-rotation-[xyz]' -or
+    -not $chatModuleSettingsText.Contains('config.json')) {
+    throw 'Chat module placement must be stored in config.json without rotation sliders.'
 }
 $bsrSettingsBsmlPath = Join-Path $root 'mods\pcvr\bsrsettings.bsml'
 $bsrSettingsText = Get-Content $bsrSettingsBsmlPath -Raw
-foreach ($settingValue in @('bsr-command', 'bsr-cooldown', 'bsr-queue-limit', 'bsr-panel-x', 'bsr-panel-y', 'bsr-panel-z', 'bsr-panel-width', 'bsr-panel-height', 'bsr-panel-rotation-x', 'bsr-panel-rotation-y', 'bsr-panel-rotation-z')) {
+foreach ($settingValue in @('bsr-command', 'bsr-cooldown', 'bsr-queue-limit', 'bsr-panel-width', 'bsr-panel-height')) {
     if ($bsrSettingsText -notmatch ('value="' + [regex]::Escape($settingValue) + '"')) {
         throw "BSR settings input missing value binding: $settingValue"
     }

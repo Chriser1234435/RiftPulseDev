@@ -139,7 +139,7 @@ static UnityEngine::UI::Button* CreateQuestLayoutButton(
     UnityEngine::Component* parent, StringW text, float width, float height,
     std::function<void()> onClick,
     UnityEngine::Color tint = UnityEngine::Color(0.035f, 0.075f, 0.13f, 1.0f)) {
-  auto* button = BSML::Lite::CreateUIButton(
+  auto* button = CreateQuestUIButton(
       parent->get_transform(), text, "PracticeButton",
       UnityEngine::Vector2(0.0f, 0.0f), UnityEngine::Vector2(width, height),
       std::move(onClick));
@@ -174,129 +174,140 @@ static UnityEngine::UI::Button* CreateQuestLayoutButton(
 
 static void BuildRiftPulseMenuQuestLayout(UnityEngine::Transform* root) {
   const auto clear = UnityEngine::Color(0.0f, 0.0f, 0.0f, 0.0f);
-  const auto blackGlass = UnityEngine::Color(0.008f, 0.018f, 0.036f, 0.66f);
+  const auto blackGlass = UnityEngine::Color(0.008f, 0.018f, 0.036f, 0.94f);
   const auto redButton = UnityEngine::Color(0.94f, 0.30f, 0.36f, 0.98f);
-  const auto blueButton = UnityEngine::Color(0.22f, 0.48f, 0.92f, 0.98f);
+  const auto blueButton = UnityEngine::Color(0.02f, 0.60f, 0.92f, 0.98f);
   const auto neutralButton = UnityEngine::Color(0.35f, 0.39f, 0.47f, 0.98f);
+
+  // The PCVR menu is the design reference. Quest keeps its own curved
+  // TextMeshPro/HMUI controls but uses the same rail, hub and three-card grid.
   chatCardStatusLabel = nullptr;
   bsrCardStatusLabel = nullptr;
   audioCardStatusLabel = nullptr;
+  modulePreviewStatusLabel = nullptr;
 
   auto* page = CreateQuestVerticalLayout(
-      root, "RiftPulse Main Menu", 86.0f, 58.0f,
+      root, "RiftPulse PCVR Reference Main Menu", 122.0f, 64.0f,
       0.2f, clear, false, 0);
   if (!page) return;
-  auto* pageRect = page->GetComponent<UnityEngine::RectTransform*>();
-  if (pageRect) pageRect->set_localScale(UnityEngine::Vector3(1.12f, 1.12f, 1.0f));
 
   auto* body = CreateQuestHorizontalLayout(
-      page, "RiftPulse Main Menu Columns", 84.0f, 56.0f,
-      1.4f, clear, false, 0);
+      page, "RiftPulse PCVR Reference Columns", 119.0f, 60.0f,
+      3.0f, clear, false, 0);
   if (!body) return;
 
-  // Pairing is deliberately a narrow rail, separate from the main control card.
   auto* pairing = CreateQuestVerticalLayout(
-      body, "RiftPulse Pairing Rail", 16.5f, 38.0f,
-      0.7f, blackGlass, true, 1);
+      body, "RiftPulse Device Link", 27.0f, 60.0f,
+      2.0f, blackGlass, true, 3);
   if (pairing) {
-    CreateQuestLayoutText(pairing, "DEVICE LINK", 2.25f, 14.5f, 2.2f,
+    CreateQuestLayoutText(pairing, "DEVICE LINK", 4.0f, 21.0f, 4.2f,
         TMPro::TextAlignmentOptions::Center);
     overview = CreateQuestLayoutText(
         pairing, "Generate a code, then enter it on app.riftpulse.me",
-        1.55f, 14.5f, 3.2f, TMPro::TextAlignmentOptions::Center);
+        2.2f, 21.0f, 6.0f, TMPro::TextAlignmentOptions::Center);
     codeButton = CreateQuestLayoutButton(
         pairing, isPaired ? StringW("DISCONNECT") : StringW("GENERATE PAIRING CODE"),
-        14.2f, 4.0f, []() { PairingButtonClicked(); }, blueButton);
-    CreateQuestLayoutText(pairing, "PAIRING CODE", 1.8f, 14.5f, 1.8f,
+        21.0f, 5.5f, []() { PairingButtonClicked(); }, blueButton);
+    CreateQuestLayoutText(pairing, "PAIRING CODE", 2.2f, 21.0f, 3.0f,
         TMPro::TextAlignmentOptions::Center);
     pairingCodeLabel = CreateQuestLayoutText(
         pairing, pairingCode.empty() ? StringW("-----") : StringW(pairingCode),
-        4.0f, 14.5f, 4.0f, TMPro::TextAlignmentOptions::Center);
+        5.5f, 21.0f, 6.0f, TMPro::TextAlignmentOptions::Center);
     accountPlanLabel = CreateQuestLayoutText(
-        pairing, accountPlanStatusText, 1.45f, 14.5f, 2.4f,
+        pairing, accountPlanStatusText, 2.0f, 21.0f, 4.0f,
         TMPro::TextAlignmentOptions::Center);
     premiumRefreshButton = CreateQuestLayoutButton(
-        pairing, "REFRESH", 14.2f, 2.6f,
+        pairing, "REFRESH PLAN", 21.0f, 5.5f,
         []() { ForceRefreshWorldAudioConfig(); }, blueButton);
     checkButton = nullptr;
   }
 
-  // Keep account linking in its own rail; give each live module a distinct,
-  // equally sized card with a short purpose statement and a direct settings action.
   auto* mainCard = CreateQuestVerticalLayout(
-      body, "RiftPulse Module Hub", 64.0f, 53.0f,
-      1.0f, blackGlass, true, 2);
+      body, "RiftPulse Module Hub", 86.0f, 60.0f,
+      3.0f, blackGlass, true, 3);
   if (mainCard) {
     auto* topRow = CreateQuestHorizontalLayout(
-        mainCard, "RiftPulse Title And Settings", 60.0f, 7.0f,
-        0.4f, clear, false, 0);
+        mainCard, "RiftPulse Title And Settings", 80.0f, 8.0f,
+        2.0f, clear, false, 0);
     if (topRow) {
       auto* titleColumn = CreateQuestVerticalLayout(
-          topRow, "RiftPulse Title Column", 48.0f, 6.0f,
+          topRow, "RiftPulse Title Column", 66.0f, 7.0f,
           0.1f, clear, false, 0);
       auto* settingsColumn = CreateQuestVerticalLayout(
-          topRow, "RiftPulse Settings Column", 10.0f, 6.0f,
+          topRow, "RiftPulse Settings Column", 12.0f, 7.0f,
           0.1f, clear, false, 0);
       if (titleColumn) {
         heading = CreateQuestLayoutText(
-            titleColumn, "RIFTPULSE", 5.8f, 47.0f, 5.8f,
+            titleColumn, "RIFTPULSE", 5.6f, 64.0f, 6.5f,
             TMPro::TextAlignmentOptions::Center);
         instructions = nullptr;
       }
       if (settingsColumn) {
         CreateQuestLayoutButton(
-            settingsColumn, "SETTINGS", 9.0f, 5.0f,
-            []() { ShowModuleSettingsModal(); }, neutralButton);
+            settingsColumn, "SETTINGS", 11.0f, 5.5f,
+            []() { ShowModuleSettingsPage(); }, neutralButton);
       }
     }
-    CreateQuestLayoutText(
-        mainCard, "MODULES  /  SELECT A CARD TO CONFIGURE",
-        1.8f, 60.0f, 2.0f, TMPro::TextAlignmentOptions::Center);
 
-    auto* cardsRow = CreateQuestHorizontalLayout(
-        mainCard, "RiftPulse Three Module Cards", 61.0f, 39.0f,
-        0.8f, clear, false, 0);
-    if (cardsRow) {
+    CreateQuestLayoutText(
+        mainCard, "YOUR STREAM. THREE CONTROL CARDS.",
+        2.2f, 80.0f, 3.5f, TMPro::TextAlignmentOptions::Center);
+
+    const int installedModuleCount = (moduleInstalledChat ? 1 : 0) +
+        (moduleInstalledBsr ? 1 : 0) + (moduleInstalledAudio ? 1 : 0);
+    const float cardsWidth = installedModuleCount == 1 ? 27.0f :
+        installedModuleCount == 2 ? 53.0f : 80.0f;
+    if (installedModuleCount > 0) {
+      auto* cardsRow = CreateQuestHorizontalLayout(
+          mainCard, "RiftPulse Installed Module Cards", cardsWidth, 36.0f,
+          3.0f, clear, false, 0);
+      if (cardsRow) {
       auto createModuleCard = [&](const std::string& cardName,
           const std::string& title, const std::string& description,
-          bool enabled, HMUI::CurvedTextMeshPro*& statusLabel,
+          const std::string& featureLine,
           UnityEngine::UI::Button*& actionButton,
           std::function<void()> onConfigure) {
         auto* card = CreateQuestVerticalLayout(
-            cardsRow, cardName, 19.5f, 37.0f, 0.8f,
-            blackGlass, true, 1);
+            cardsRow, cardName, 24.5f, 34.0f, 2.0f,
+            clear, false, 1);
         if (!card) return;
-        CreateQuestLayoutText(card, StringW(title), 2.35f, 17.5f, 4.5f,
+        CreateQuestLayoutText(card, StringW(title), 3.0f, 22.5f, 5.0f,
             TMPro::TextAlignmentOptions::Center);
-        CreateQuestLayoutText(card, StringW(description), 1.85f, 17.4f, 13.0f,
+        CreateQuestLayoutText(card, StringW(description), 1.8f, 22.5f, 6.0f,
             TMPro::TextAlignmentOptions::Center);
-        statusLabel = CreateQuestLayoutText(
-            card, enabled ? StringW("ACTIVE") : StringW("DISABLED"),
-            1.8f, 17.4f, 3.0f, TMPro::TextAlignmentOptions::Center);
+        CreateQuestLayoutText(card, StringW(featureLine), 1.8f, 22.5f, 6.0f,
+            TMPro::TextAlignmentOptions::Center);
         actionButton = CreateQuestLayoutButton(
-            card, "CONFIGURE", 17.2f, 4.8f,
-            onConfigure, redButton);
+            card, "CONFIGURE", 20.5f, 5.5f,
+            std::move(onConfigure), redButton);
       };
 
-      createModuleCard(
-          "RiftPulse Live Chat Card", "LIVE CHAT",
-          "Combined chat, platform events, viewer count, and a movable display.",
-          chatEnabled, chatCardStatusLabel, chatButton,
-          []() { ShowChatPanelSettingsModal(); });
-      createModuleCard(
-          "RiftPulse Song Requests Card", "SONG REQUESTS",
-          "Custom chat command, viewer queue, map details, and downloads.",
-          bsrEnabled, bsrCardStatusLabel, bsrButton,
-          []() { ShowBsrSettingsModal(); });
-      createModuleCard(
-          "RiftPulse Audio Card", "AUDIO & EVENTS",
-          "Text-to-speech and sound alerts for live-stream events.",
-          audioEnabled, audioCardStatusLabel, audioButton,
-          []() { ShowAudioSettingsModal(); });
+      if (moduleInstalledChat)
+        createModuleCard(
+            "RiftPulse Live Chat Card", "01  /  LIVE CHAT",
+            "Twitch, TikTok, and YouTube chat.",
+            "DISPLAY  /  COLORS  /  FILTERS",
+            chatButton, []() { ShowChatPanelSettingsPage(); });
+      if (moduleInstalledBsr)
+        createModuleCard(
+            "RiftPulse Song Requests Card", "02  /  SONG REQUESTS",
+            "Commands, song requests, and queue.",
+            "COMMAND  /  QUEUE  /  DOWNLOADS",
+            bsrButton, []() { ShowBsrSettingsPage(); });
+      if (moduleInstalledAudio)
+        createModuleCard(
+            "RiftPulse Audio Card", "03  /  AUDIO & EVENTS",
+            "Text-to-speech and stream alerts.",
+            "TEXT-TO-SPEECH  /  SOUND ALERTS",
+            audioButton, []() { ShowAudioSettingsPage(); });
+    }
+    } else {
+      CreateQuestLayoutText(mainCard, "NO OPTIONAL MODULES INSTALLED",
+          3.0f, 72.0f, 6.0f, TMPro::TextAlignmentOptions::Center);
+      CreateQuestLayoutText(mainCard, "Install RiftPulse Chat, Song Requests, or Audio to add a module card here.",
+          2.1f, 72.0f, 6.0f, TMPro::TextAlignmentOptions::Center);
     }
   }
-
-  modulePreviewStatusLabel = nullptr;
   RefreshPairingCodeLabel();
   RefreshModuleButtons();
 }

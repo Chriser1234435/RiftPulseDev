@@ -5,10 +5,10 @@
     "id":  "riftpulse",
     "modloader":  "Scotland2",
     "author":  "RiftPulseDev",
-    "version":  "0.4.6",
+    "version":  "0.7.9",
     "packageId":  "com.beatgames.beatsaber",
     "packageVersion":  "1.45.3_30054",
-    "description":  "RiftPulse Quest Standalone client with secure pairing, Chat and Song Request, movable floating panels, TTS and custom Sound Alerts for Beat Saber 1.45.3.",
+    "description":  "RiftPulse Core dependency for Beat Saber Quest 1.45.3. Provides the single menu, secure device pairing, shared feed transport and module discovery.",
     "dependencies":  [
                          {
                              "downloadIfMissing":  "https://github.com/QuestPackageManager/beatsaber-hook/releases/download/v9.4.3/beatsaber-hook.qmod",
@@ -16,9 +16,9 @@
                              "version":  "^9.4.3"
                          },
                          {
-                             "downloadIfMissing":  "https://github.com/bsq-ports/Quest-BSML/releases/download/v0.6.5/BSML.qmod",
+                             "downloadIfMissing":  "https://github.com/bsq-ports/Quest-BSML/releases/download/v0.6.6/BSML.qmod",
                              "id":  "bsml",
-                             "version":  "^0.6.5"
+                             "version":  "^0.6.6"
                          },
                          {
                              "downloadIfMissing":  "https://github.com/QuestPackageManager/Il2CppQuestTypePatching/releases/download/v0.21.2/CustomTypes.qmod",

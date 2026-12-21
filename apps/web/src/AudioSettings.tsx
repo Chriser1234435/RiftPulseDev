@@ -270,77 +270,33 @@ export default function AudioSettingsPanel() {
       setError("Choose a sound for " + eventNames[kind] + " before previewing it.");
       return;
     }
-    setNotice(""); setError("");
-    stopSoundPreview();
-    const requestId = ++soundPreviewRequestRef.current;
+    setNotice(""); setError(""); setActiveSoundPreview(kind);
     try {
-      const response = await fetch(`/api/v1/audio/assets/${asset.id}/content`, { credentials: "include" });
-      if (!response.ok) throw new Error("Could not load this event sound preview.");
-      const url = URL.createObjectURL(await response.blob());
-      if (requestId !== soundPreviewRequestRef.current) {
-        URL.revokeObjectURL(url);
-        return;
-      }
-      const audio = new Audio(url);
-      audio.preload = "auto";
-      audio.volume = Math.max(0, Math.min(1, profile.soundAlerts.volume * mapping.volume));
-      soundPreviewUrlRef.current = url;
-      soundPreviewAudioRef.current = audio;
-      setActiveSoundPreview(kind);
-      audio.onended = () => {
-        if (soundPreviewAudioRef.current !== audio) return;
-        soundPreviewAudioRef.current = null;
-        if (soundPreviewUrlRef.current) URL.revokeObjectURL(soundPreviewUrlRef.current);
-        soundPreviewUrlRef.current = null;
-        setActiveSoundPreview(null);
-      };
-      audio.onerror = () => {
-        if (soundPreviewAudioRef.current !== audio) return;
-        stopSoundPreview();
-        setError("This sound could not be played by the browser.");
-      };
-      await audio.play();
-      setNotice(eventNames[kind] + " preview is playing at " + Math.round(audio.volume * 100) + "% effective volume.");
+      const response = await fetch("/api/v1/audio/sound-preview", {
+        method: "POST", credentials: "include",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ provider: selectedProvider, eventKind: kind }),
+      });
+      const result = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(result?.error?.message || "Could not send this sound preview to your paired game.");
+      setNotice(eventNames[kind] + " preview sent to your paired Beat Saber device. Keep RiftPulse running in-game to hear it.");
     } catch (cause) {
-      if (requestId === soundPreviewRequestRef.current) stopSoundPreview();
-      setError(cause instanceof Error ? cause.message : "Could not play this event sound.");
-    }
+      setError(cause instanceof Error ? cause.message : "Could not request this in-game sound preview.");
+    } finally { setActiveSoundPreview(null); }
   };
-
-  const previewTts = () => {
-    setNotice(""); setError("");
-    if (!("speechSynthesis" in window) || typeof window.SpeechSynthesisUtterance === "undefined") {
-      setError("This browser does not support speech previews. Your paired Beat Saber mod will still use its configured TTS runtime.");
-      return;
-    }
-    const synthesis = window.speechSynthesis;
-    synthesis.cancel();
-    const settings = profile.tts;
-    const utterance = new SpeechSynthesisUtterance("this is a RiftPulse tts preview");
-    utterance.lang = settings.language.trim() || "en-US";
-    // Match the Beat Saber runtimes' supported rate and pitch range.
-    utterance.rate = Math.max(0.5, Math.min(2, settings.rate));
-    utterance.pitch = Math.max(0.5, Math.min(2, settings.pitch));
-    utterance.volume = Math.max(0, Math.min(1, settings.volume));
-    const voices = synthesis.getVoices();
-    const requestedVoice = settings.voice.trim().toLowerCase();
-    const selectedVoice = requestedVoice && requestedVoice !== "default"
-      ? voices.find(voice => voice.name.toLowerCase() === requestedVoice)
-        ?? voices.find(voice => voice.name.toLowerCase().includes(requestedVoice))
-      : voices.find(voice => voice.lang.toLowerCase() === utterance.lang.toLowerCase())
-        ?? voices.find(voice => voice.lang.toLowerCase().startsWith(utterance.lang.split("-")[0].toLowerCase()));
-    if (selectedVoice) utterance.voice = selectedVoice;
-    utterance.onstart = () => setTtsPreviewing(true);
-    utterance.onend = () => setTtsPreviewing(false);
-    utterance.onerror = () => {
-      setTtsPreviewing(false);
-      setError("The browser could not play the TTS preview. Check that your device has a voice installed for this language.");
-    };
-    setTtsPreviewing(true);
-    synthesis.speak(utterance);
-    setNotice("TTS preview uses your current language, matching browser voice when available, speech rate, pitch, and volume. In-game playback still uses the paired mod's voice runtime.");
+  const previewTts = async () => {
+    setNotice(""); setError(""); setTtsPreviewing(true);
+    try {
+      const response = await fetch("/api/v1/audio/tts-preview", {
+        method: "POST", credentials: "include", headers: { "content-type": "application/json" }, body: "{}",
+      });
+      const result = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(result?.error?.message || "Could not send the in-game TTS preview.");
+      setNotice("TTS preview sent to your paired Beat Saber device. Keep RiftPulse running in-game; the voice will play through game audio.");
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Could not request the in-game TTS preview.");
+    } finally { setTtsPreviewing(false); }
   };
-
   const remove = async (asset: AudioAsset) => {
     setNotice(""); setError("");
     try {
@@ -417,7 +373,7 @@ export default function AudioSettingsPanel() {
               <label className="audio-range">Pitch <b>{profile.tts.pitch.toFixed(2)}×</b><input type="range" min={payload.limits.minTtsRate} max={payload.limits.maxTtsRate} step="0.05" value={profile.tts.pitch} disabled={selectedProvider !== "default" && !hasOverride} onChange={event => updateTts({ pitch: Number(event.target.value) })} /></label>
               <label className="audio-range">TTS volume <b>{Math.round(profile.tts.volume * 100)}%</b><input type="range" min="0" max="1" step="0.05" value={profile.tts.volume} disabled={selectedProvider !== "default" && !hasOverride} onChange={event => updateTts({ volume: Number(event.target.value) })} /></label>
               <button className="audio-tts-preview-button" onClick={previewTts} disabled={selectedProvider !== "default" && !hasOverride}>
-                <Volume2 size={15} /> {ttsPreviewing ? "Speaking preview…" : "Preview TTS"}
+                <Volume2 size={15} /> {ttsPreviewing ? "Requesting in-game preview…" : "Preview TTS"}
               </button>
               <label>Blocked words (comma-separated)<input value={profile.tts.blockedWords.join(", ")} disabled={selectedProvider !== "default" && !hasOverride} onChange={event => updateTts({ blockedWords: event.target.value.split(",").map(word => word.trim().toLowerCase()).filter(Boolean).slice(0, payload.limits.maxBlockedWords) })} placeholder="word1, word2" /></label>
               <p className="audio-hint">PCVR uses the named installed Windows voice. Quest uses the headset's default Android voice. The mod applies message limits, blocked-word filtering, cooldowns, and a bounded speech queue.</p>
@@ -427,7 +383,7 @@ export default function AudioSettingsPanel() {
               <div className="audio-card-title"><div><b><Bell size={17} /> Sound Alerts</b><small>Enable or disable alerts from the in-game RiftPulse audio menu. Choose WAV files and configure their volume here.</small></div>
               </div>
               <label className="audio-range">Master alert volume <b>{Math.round(profile.soundAlerts.volume * 100)}%</b><input type="range" min="0" max="1" step="0.05" value={profile.soundAlerts.volume} disabled={selectedProvider !== "default" && !hasOverride} onChange={event => updateSounds({ volume: Number(event.target.value) })} /></label>
-              <p className="audio-hint">Each Preview uses the selected event sound at event volume × master alert volume. Changing either slider updates a preview that is currently playing.</p>
+              <p className="audio-hint">Event previews play through your paired Beat Saber device at event volume × master alert volume.</p>
               <div className="audio-event-list">
                 {AUDIO_EVENT_KINDS.map(kind => {
                   const mapping = profile.soundAlerts.events[kind];

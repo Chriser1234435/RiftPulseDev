@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { resolveAudioAccountId } from "../../src/audio.ts";
+import { createDeveloperSessionToken } from "../../src/developer-session.ts";
 
 test("audio settings authenticate through the connected Railway Better Auth session", async t => {
   const originalFetch = globalThis.fetch;
@@ -60,4 +61,34 @@ test("audio settings fail closed when the upstream session is invalid", async t 
     { APP_BASE_URL: "https://app.riftpulse.me", RAILWAY_API_URL: "https://riftpulse-api-development.up.railway.app" },
   );
   assert.equal(accountId, null);
+});
+test("audio settings resolve the signed developer dashboard session", async () => {
+  const email = "chrismeten0@gmail.com";
+  const env = {
+    DEVELOPER_EMAILS: email,
+    DEVELOPER_SESSION_SECRET: "developer-session-secret-for-audio-tests-0123456789",
+    DB: {
+      prepare(query: string) {
+        return {
+          values: [] as unknown[],
+          bind(...values: unknown[]) { this.values = values; return this; },
+          async first() {
+            if (query.includes("SELECT id FROM user")) return { id: "developer-account-1" };
+            if (query.includes("SELECT status FROM accounts")) return { status: "active" };
+            return null;
+          },
+          async run() { return { success: true }; },
+        };
+      },
+    },
+  };
+  const token = await createDeveloperSessionToken(env as never, email);
+  assert.ok(token);
+  const accountId = await resolveAudioAccountId(
+    new Request("https://app.riftpulse.me/api/v1/audio/config", {
+      headers: { cookie: "riftpulse_developer_session=" + token },
+    }),
+    env as never,
+  );
+  assert.equal(accountId, "developer-account-1");
 });

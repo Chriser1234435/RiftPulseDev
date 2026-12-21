@@ -1,0 +1,34 @@
+{
+    "$schema":  "https://raw.githubusercontent.com/Lauriethefish/QuestPatcher.QMod/refs/heads/main/QuestPatcher.QMod/Resources/qmod.schema.json",
+    "_QPVersion":  "1.2.0",
+    "name":  "RiftPulse Audio",
+    "id":  "riftpulse-audio",
+    "modloader":  "Scotland2",
+    "author":  "RiftPulseDev",
+    "version":  "0.7.9",
+    "packageId":  "com.beatgames.beatsaber",
+    "packageVersion":  "1.45.3_30054",
+    "description":  "In-game Text-to-Speech and stream sound alerts.",
+    "dependencies":  [
+                         {
+                             "downloadIfMissing":  "https://app.riftpulse.me/downloads/RiftPulse-Quest-1.45.3-Core-0.7.9.qmod",
+                             "id":  "riftpulse",
+                             "version":  "^0.7.9"
+                         }
+                     ],
+    "modFiles":  [
+                     "libriftpulse-audio.so"
+                 ],
+    "lateModFiles":  [
+
+                     ],
+    "libraryFiles":  [
+
+                     ],
+    "fileCopies":  [
+
+                   ],
+    "copyExtensions":  [
+
+                       ]
+}

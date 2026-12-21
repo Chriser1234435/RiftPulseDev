@@ -14,7 +14,7 @@ const bsmlFiles = [
   "chatmodulesettings.bsml",
 ];
 
-test("PCVR custom Unity Images resolve Beat Saber's built-in UINoGlow material", () => {
+test("PCVR custom Unity Images resolve Beat Saber built-in UINoGlow material", () => {
   assert.ok(factory.includes("Resources.FindObjectsOfTypeAll<Material>()"));
   assert.ok(factory.includes('candidate.name, "UINoGlow"'));
   assert.ok(factory.includes("image.material = material"));
@@ -22,25 +22,24 @@ test("PCVR custom Unity Images resolve Beat Saber's built-in UINoGlow material",
   assert.ok(!factory.includes("new Material(shader)"));
 });
 
-test("every PCVR BSML root has a dark built-in rounded panel background", async () => {
+test("PCVR settings share dark scrollable panels across Chat, BSR, Audio, and dashboard pages", async () => {
   for (const name of bsmlFiles) {
     const source = await readFile(new URL(name, root), "utf8");
     assert.ok(
       source.startsWith('<bg background="round-rect-panel" background-color="#07111DE8">'),
       name + " is missing its explicit dark BSML root background",
     );
+    if (name === "chatsettings.bsml" || name === "bsrsettings.bsml") {
+      assert.ok(source.includes("<scrollable-settings-container"), name + " must retain the native scroll container");
+      assert.ok(source.includes('bg="round-rect-panel" bg-color="#07111DE8"'),
+        name + " must use the same dark rounded inner settings surface as TTS");
+    }
   }
 });
-test("PCVR dashboard preserves native HMUI surfaces and never falls back to white", () => {
+
+test("PCVR dashboard removes the generated image backdrop and preserves native HMUI surfaces", () => {
   assert.ok(!flow.includes("TintDarkPanel("));
   assert.ok(!flow.includes("ApplyPanelBackgrounds("));
   assert.ok(!flow.includes("ApplyUiMaterialToSubtree(_riftPulseRoot)"));
-
-  const start = flow.indexOf("private void ApplyMainMenuBackdrop()");
-  const end = flow.indexOf("private static void TintButton", start);
-  assert.ok(start >= 0 && end > start);
-  const backdrop = flow.slice(start, end);
-  assert.ok(backdrop.includes("if (uiMaterial == null)"));
-  assert.ok(backdrop.includes("background.enabled = false"));
-  assert.ok(backdrop.includes("background.material = uiMaterial"));
+  assert.ok(!flow.includes("ApplyMainMenuBackdrop"), "The generated image backdrop must be removed entirely.");
 });

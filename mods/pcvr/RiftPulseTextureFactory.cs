@@ -17,7 +17,6 @@ namespace RiftPulse.Pcvr
         private static Material? _uiMaterial;
         private static bool _reportedMissingNoGlow;
         private static int _lastNoGlowLookupFrame = -1;
-        private static Sprite? _mainMenuBackgroundSprite;
 
         /// <summary>
         /// Beat Saber renders menu Images with its own UINoGlow material.
@@ -79,102 +78,6 @@ namespace RiftPulse.Pcvr
             return sprite;
         }
 
-        public static Sprite GetMainMenuBackgroundSprite()
-        {
-            if (_mainMenuBackgroundSprite != null) return _mainMenuBackgroundSprite;
-
-            const int width = 768;
-            const int height = 512;
-            var pixels = new Color32[width * height];
-
-            for (var y = 0; y < height; y++)
-            {
-                var vertical = Mathf.Abs((y / (float)(height - 1)) - 0.5f) * 2f;
-                for (var x = 0; x < width; x++)
-                {
-                    var horizontal = Mathf.Abs((x / (float)(width - 1)) - 0.5f) * 2f;
-                    var edge = Mathf.Clamp01(Mathf.Max(horizontal, vertical));
-                    pixels[y * width + x] = new Color32(
-                        (byte)(3 + edge * 2f),
-                        (byte)(7 + edge * 4f),
-                        (byte)(16 + edge * 10f),
-                        255);
-                }
-            }
-
-            var trace = new Color32(6, 43, 68, 255);
-            var brightTrace = new Color32(8, 72, 105, 255);
-            DrawLine(pixels, width, height, 0, 44, 90, 44, trace, 2);
-            DrawLine(pixels, width, height, 90, 44, 135, 0, trace, 2);
-            DrawLine(pixels, width, height, width - 1, 44, width - 91, 44, trace, 2);
-            DrawLine(pixels, width, height, width - 91, 44, width - 136, 0, trace, 2);
-            DrawLine(pixels, width, height, 0, height - 45, 90, height - 45, trace, 2);
-            DrawLine(pixels, width, height, width - 1, height - 45, width - 91, height - 45, trace, 2);
-
-            var pulseY = new[] { 160, 160, 160, 149, 173, 152, 160, 160, 160 };
-            var pulseX = new[] { 0, 12, 25, 31, 37, 44, 52, 58, 70 };
-            for (var i = 0; i < pulseX.Length - 1; i++)
-            {
-                DrawLine(pixels, width, height, pulseX[i], pulseY[i],
-                    pulseX[i + 1], pulseY[i + 1], brightTrace, 2);
-                DrawLine(pixels, width, height, width - 1 - pulseX[i], pulseY[i],
-                    width - 1 - pulseX[i + 1], pulseY[i + 1], brightTrace, 2);
-            }
-
-            for (var i = 0; i < 80; i++)
-            {
-                var x = (i * 137 + 41) % width;
-                var y = (i * 89 + 19) % height;
-                if (x > 130 && x < width - 130 && y > 120 && y < height - 120) continue;
-                pixels[y * width + x] = (i % 5 == 0) ? brightTrace : new Color32(7, 28, 48, 255);
-            }
-
-            var texture = new Texture2D(width, height, TextureFormat.RGBA32, false)
-            {
-                name = "RiftPulse Main Menu Circuit Texture",
-                filterMode = FilterMode.Bilinear,
-                wrapMode = TextureWrapMode.Clamp,
-                hideFlags = HideFlags.HideAndDontSave
-            };
-            texture.SetPixels32(pixels);
-            texture.Apply(false, true);
-            _mainMenuBackgroundSprite = Sprite.Create(texture,
-                new Rect(0f, 0f, width, height), new Vector2(0.5f, 0.5f), 100f);
-            _mainMenuBackgroundSprite.name = "RiftPulse Main Menu Circuit Sprite";
-            return _mainMenuBackgroundSprite;
-        }
-
-        private static void DrawLine(Color32[] pixels, int width, int height,
-            int x0, int y0, int x1, int y1, Color32 color, int thickness)
-        {
-            var dx = Math.Abs(x1 - x0);
-            var sx = x0 < x1 ? 1 : -1;
-            var dy = -Math.Abs(y1 - y0);
-            var sy = y0 < y1 ? 1 : -1;
-            var error = dx + dy;
-            while (true)
-            {
-                for (var oy = -thickness / 2; oy <= thickness / 2; oy++)
-                {
-                    for (var ox = -thickness / 2; ox <= thickness / 2; ox++)
-                    {
-                        var px = x0 + ox;
-                        var py = y0 + oy;
-                        if (px >= 0 && px < width && py >= 0 && py < height)
-                            pixels[py * width + px] = color;
-                    }
-                }
-                if (x0 == x1 && y0 == y1) break;
-                var twice = 2 * error;
-                if (twice >= dy) { error += dy; x0 += sx; }
-                if (twice <= dx) { error += dx; y0 += sy; }
-            }
-        }
-
-        /// <summary>
-        /// Sets the same material and vertex tint on native HMUI and plain Unity
-        /// Images. Existing rounded sprites and sliced geometry are preserved.
-        /// </summary>
         public static void ApplyTintedColor(Image? image, Color color, bool raycastTarget = false)
         {
             if (image == null) return;

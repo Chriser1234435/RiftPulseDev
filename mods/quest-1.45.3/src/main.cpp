@@ -12,7 +12,10 @@
 #include "bsml/shared/BSML-Lite/Creation/Image.hpp"
 #include "bsml/shared/Helpers/utilities.hpp"
 #include "UnityEngine/UI/Button.hpp"
+#include "UnityEngine/Events/UnityAction.hpp"
 #include "UnityEngine/UI/VerticalLayoutGroup.hpp"
+#include "UnityEngine/UI/ScrollRect.hpp"
+#include "UnityEngine/UI/Mask.hpp"
 #include "UnityEngine/UI/HorizontalLayoutGroup.hpp"
 #include "UnityEngine/UI/LayoutElement.hpp"
 #include "TMPro/TextMeshProUGUI.hpp"
@@ -20,6 +23,7 @@
 #include "TMPro/TMP_Settings.hpp"
 #include "UnityEngine/Sprite.hpp"
 #include "UnityEngine/Texture2D.hpp"
+#include "UnityEngine/ImageConversion.hpp"
 #include "UnityEngine/Rect.hpp"
 #include "UnityEngine/UI/Image.hpp"
 #include "UnityEngine/Resources.hpp"
@@ -41,6 +45,7 @@
 #include "TMPro/TMP_CharacterInfo.hpp"
 #include "TMPro/TMP_LineInfo.hpp"
 #include "provider-icons-data.inc.hpp"
+#include "riftpulse-playlist-cover-data.inc.hpp"
 #include <regex>
 #include <vector>
 #include "bsml/shared/BSML.hpp"
@@ -70,6 +75,7 @@
 #include "System/Threading/CancellationToken.hpp"
 #include "System/TimeSpan.hpp"
 #include "custom-types/shared/delegate.hpp"
+#include "beatsaber-hook/shared/api.hpp"
 #include "GlobalNamespace/MainFlowCoordinator.hpp"
 #include "GlobalNamespace/SoloFreePlayFlowCoordinator.hpp"
 #include "GlobalNamespace/LevelSelectionFlowCoordinator.hpp"
@@ -92,6 +98,7 @@
 #include <exception>
 #include <fstream>
 #include <functional>
+#include <string_view>
 #include <future>
 #include <mutex>
 #include <string>
@@ -115,7 +122,7 @@ using RequestCompletion = std::function<void(int64_t, const std::string&)>;
 static modloader::ModInfo modInfo{MOD_ID, VERSION, 0};
 static constexpr const char* API_BASE = "https://app.riftpulse.me/api/v1";
 static constexpr const char* GAME_VERSION = "1.45.3_30054";
-static constexpr const char* MOD_VERSION = "0.4.6";
+static constexpr const char* MOD_VERSION = "0.7.9";
 
 static HMUI::CurvedTextMeshPro* heading = nullptr;
 static HMUI::CurvedTextMeshPro* instructions = nullptr;
@@ -139,16 +146,12 @@ static UnityEngine::UI::Button* audioSettingsSwitchButton = nullptr;
 static HMUI::CurvedTextMeshPro* songQueueLabel = nullptr;
 static UnityEngine::Transform* mainMenuRoot = nullptr;
 static HMUI::ViewController* riftPulseMenuViewController = nullptr;
-static BSML::ModalView* worldChatSettingsModal = nullptr;
 static BSML::ModalView* worldChatColorPickerModal = nullptr;
 static UnityEngine::UI::Button* worldChatTwitchColorButton = nullptr;
 static UnityEngine::UI::Button* worldChatTikTokColorButton = nullptr;
 static UnityEngine::UI::Button* worldChatYouTubeColorButton = nullptr;
-static BSML::ModalView* bsrSettingsModal = nullptr;
 static TMPro::TextMeshProUGUI* bsrProfileLabelText = nullptr;
 static bool bsrProfileSwitchingModal = false;
-static BSML::ModalView* moduleSettingsModal = nullptr;
-static BSML::ModalView* audioSettingsModal = nullptr;
 static UnityEngine::UI::VerticalLayoutGroup* CreateQuestVerticalLayout(
     UnityEngine::Component* parent, const std::string& name,
     float width, float height, float spacing,
@@ -164,13 +167,53 @@ static UnityEngine::UI::Button* CreateQuestLayoutButton(
     UnityEngine::Component* parent, StringW text, float width, float height,
     std::function<void()> onClick, UnityEngine::Color tint);
 
+// Root every custom UnityAction for the lifetime of the mod session.
+// Weak Unity 6 GameObject handles can be collected while a native menu
+// hierarchy is only deactivated, which removes callbacks from live buttons.
+static std::vector<Il2CppGCHandle> questButtonActionRoots;
+static UnityEngine::UI::Button* CreateQuestUIButton(
+    const BSML::Lite::TransformWrapper& parent, StringW text,
+    const std::string_view& buttonTemplate,
+    UnityEngine::Vector2 position, UnityEngine::Vector2 size,
+    std::function<void()> onClick) {
+  auto* button = BSML::Lite::CreateUIButton(
+      parent, text, buttonTemplate, position, size, std::function<void()>{});
+  if (!button || !onClick) return button;
+  auto* clickEvent = button->get_onClick();
+  if (!clickEvent) return button;
+  auto* clickAction =
+      custom_types::MakeDelegate<UnityEngine::Events::UnityAction*>(onClick);
+  if (!clickAction) return button;
+  const auto actionHandle = i2c::functions::gchandle_new(
+      reinterpret_cast<Il2CppObject*>(clickAction), false);
+  if (!actionHandle) return button;
+  questButtonActionRoots.push_back(actionHandle);
+  clickEvent->AddListener(clickAction);
+  return button;
+}
 
-static void ShowModuleSettingsModal();
-static void ShowAudioSettingsModal();
+static void ShowModuleSettingsPage();
+static void DestroyQuestSettingsSubmenuPage();
+static void CloseQuestSettingsSubmenu();
+static UnityEngine::GameObject* BeginQuestSettingsSubmenu(const std::string& pageName, std::function<void()> onBack);
+static void TryScheduleQuestPanelStartup();
+static void EnsureBsrPanelDriver();
+static void ShowAudioSettingsPage();
 static std::string bsrCommand = "!BSR";
 static float bsrRequesterCooldownSeconds = 30.0f;
 static float bsrQueueLimit = 10.0f;
+static bool bsrRulesSavePending = false;
+static float bsrRulesSaveAt = 0.0f;
+static void ScheduleBsrSettingsSave() { bsrRulesSavePending = true; bsrRulesSaveAt = UnityEngine::Time::get_realtimeSinceStartup() + 0.65f; }
 static std::vector<UnityEngine::GameObject*> mainMenuObjects;
+static UnityEngine::GameObject* questSettingsPageRoot = nullptr;
+static bool questSettingsPageActive = false;
+static std::string questSettingsPageName;
+static float questPanelStartupStartedAt = 0.0f;
+static bool questPanelStartupScheduled = false;
+static bool questPanelStartupCompleted = false;
+static bool questModuleSettingsLoaded = false;
+static float moduleSettingsRetryAt = 0.0f;
 
 static std::string deviceId;
 static std::string deviceCredential;
@@ -183,14 +226,27 @@ static bool isPaired = false;
 static bool chatEnabled = true;
 static bool bsrEnabled = true;
 static bool audioEnabled = true;
+static bool moduleInstalledChat = false;
+static bool moduleInstalledBsr = false;
+static bool moduleInstalledAudio = false;
+
+extern "C" __attribute__((visibility("default")))
+bool RiftPulseCoreRegisterModule(const char* moduleId) noexcept {
+  if (!moduleId) return false;
+  if (std::strcmp(moduleId, "chat") == 0) moduleInstalledChat = true;
+  else if (std::strcmp(moduleId, "bsr") == 0) moduleInstalledBsr = true;
+  else if (std::strcmp(moduleId, "audio") == 0) moduleInstalledAudio = true;
+  else return false;
+  return true;
+}
 static bool pairingPollInFlight = false;
 static float pairingNextPollAt = 0.0f;
 static void ForceRefreshWorldAudioConfig();
 
 struct WorldChatPanelSettings {
   float x = 0.0f;
-  float y = 1.1f;
-  float z = 2.25f;
+  float y = 4.1f;
+  float z = 3.5f;
   float width = 112.0f;
   float height = 100.0f;
   float textSize = 3.2f;
@@ -210,7 +266,6 @@ static bool worldChatActiveGameplayProfile = false;
 static bool worldChatProfileInitialized = false;
 static bool worldChatProfileEditMode = false;
 static bool worldChatProfileEditTarget = false;
-static bool worldChatProfileSwitchingModal = false;
 static TMPro::TextMeshProUGUI* worldChatProfileLabelText = nullptr;
 static float worldChatNextPoll = 0.0f;
 // Snapshot headset pose when settings opens. Slider callbacks use this fixed frame,
@@ -227,7 +282,7 @@ static UnityEngine::Quaternion worldChatSettingsCameraRotation = UnityEngine::Qu
 static void LoadWorldChatSettings();
 static void SaveWorldChatSettings();
 static void SetWorldChatPanelSetting(int field, float value);
-static void ShowChatPanelSettingsModal();
+static void ShowChatPanelSettingsPage();
 static void DestroyWorldChatPanel(bool savePlacement);
 static void BeginWorldChatProfileEdit();
 static bool SwitchWorldChatPlacementProfile(bool gameplay);
@@ -291,11 +346,6 @@ static void ShowWorldChatColorPicker(int provider) {
     worldChatColorPickerModal = nullptr;
   }
   const std::string providerName = provider == 0 ? "TWITCH" : provider == 1 ? "TIKTOK" : "YOUTUBE";
-  if (worldChatSettingsModal) {
-    worldChatProfileSwitchingModal = true;
-    worldChatSettingsModal->Hide();
-    worldChatProfileSwitchingModal = false;
-  }
   worldChatColorPickerModal = BSML::Lite::CreateModal(
       mainMenuRoot, UnityEngine::Vector2(0.0f, 0.0f), UnityEngine::Vector2(58.0f, 48.0f),
       []() {}, true);
@@ -325,27 +375,25 @@ static void ShowWorldChatColorPicker(int provider) {
       const float x = std::cos(angle) * radii[ring];
       const float y = std::sin(angle) * radii[ring];
       const auto color = WorldChatHsvColor(hue, saturations[ring], values[ring]);
-      auto* swatch = BSML::Lite::CreateUIButton(container->get_transform(), "●",
+      auto* swatch = CreateQuestUIButton(container->get_transform(), "●",
           "PracticeButton", UnityEngine::Vector2(x, y + 0.3f),
           UnityEngine::Vector2(4.1f, 4.1f),
           [provider, color]() {
             SetWorldChatProviderColor(provider, color);
             if (worldChatColorPickerModal) worldChatColorPickerModal->Hide();
-            if (worldChatSettingsModal) worldChatSettingsModal->Show();
           });
       TintWorldChatColorButton(swatch, color);
     }
   }
-  BSML::Lite::CreateUIButton(container->get_transform(), "CANCEL",
+  CreateQuestUIButton(container->get_transform(), "CANCEL",
       "PracticeButton", UnityEngine::Vector2(0.0f, -19.0f),
       UnityEngine::Vector2(32.0f, 3.2f), []() {
         if (worldChatColorPickerModal) worldChatColorPickerModal->Hide();
-        if (worldChatSettingsModal) worldChatSettingsModal->Show();
       });
   worldChatColorPickerModal->Show();
 }
 
-static void ShowChatPanelSettingsModal();
+static void ShowChatPanelSettingsPage();
 static void SelectWorldChatProfileForSettings(bool gameplay);
 static void FinishWorldChatProfileEdit();
 static void DestroyWorldChatPanel(bool savePlacement);
@@ -354,9 +402,20 @@ static void ApplyQuestDarkBackground(UnityEngine::GameObject* object, UnityEngin
 // Keep the panel at eye level regardless of HMD pitch. Z follows headset yaw,
 // while Y is world vertical; looking down must never drive the panel into the floor.
 static UnityEngine::Vector3 WorldChatHorizontalForward(UnityEngine::Transform* transform) {
-  auto forward = transform->get_forward();
+  if (!transform) return UnityEngine::Vector3(0.0f, 0.0f, 1.0f);
+  // Match PCVR: use the stable XR tracking-origin heading, not the live HMD
+  // gaze direction. Quest can report a different camera yaw while recentering.
+  auto origin = transform->get_root();
+  UnityEngine::Transform* reference = transform;
+  if (origin) reference = origin;
+  auto forward = reference->get_forward();
   forward.y = 0.0f;
-  const float length = std::sqrt(forward.x * forward.x + forward.z * forward.z);
+  float length = std::sqrt(forward.x * forward.x + forward.z * forward.z);
+  if (length < 0.0001f && reference != transform) {
+    forward = transform->get_forward();
+    forward.y = 0.0f;
+    length = std::sqrt(forward.x * forward.x + forward.z * forward.z);
+  }
   if (length < 0.0001f) return UnityEngine::Vector3(0.0f, 0.0f, 1.0f);
   return UnityEngine::Vector3(forward.x / length, 0.0f, forward.z / length);
 }
@@ -483,6 +542,28 @@ static std::string RiftPulseDataFile(const std::string& fileName) {
       chmod(target.c_str(), S_IRUSR | S_IWUSR);
     }
   }
+  return target;
+}
+
+static std::string RiftPulseSharedDataFile(
+    const std::string& sharedName, const std::vector<std::string>& legacyNames) {
+  const auto target = RiftPulseDataFile(sharedName);
+  if (target.empty()) return {};
+  struct stat targetInfo{};
+  if (stat(target.c_str(), &targetInfo) == 0) return target;
+  std::string newestPath;
+  time_t newestTime = 0;
+  bool found = false;
+  for (const auto& legacyName : legacyNames) {
+    const auto candidate = RiftPulseDataFile(legacyName);
+    struct stat info{};
+    if (candidate.empty() || stat(candidate.c_str(), &info) != 0) continue;
+    if (!found || info.st_mtime >= newestTime) {
+      newestPath = candidate; newestTime = info.st_mtime; found = true;
+    }
+  }
+  if (found && rename(newestPath.c_str(), target.c_str()) == 0)
+    chmod(target.c_str(), S_IRUSR | S_IWUSR);
   return target;
 }
 
@@ -917,9 +998,9 @@ static UnityEngine::UI::HorizontalLayoutGroup* CreateQuestHorizontalLayout(
     UnityEngine::Component* parent, const std::string& name,
     float width, float height, float spacing,
     UnityEngine::Color surfaceColor, bool drawSurface, int padding);
-static void ShowBsrSettingsModal();
+static void ShowBsrSettingsPage();
 static void ShowBsrQueuePanel();
-static void SaveBsrSettings();
+static void SaveBsrSettings(bool closePage = true);
 static void BeginBsrProfileEdit();
 static void SelectBsrProfileForSettings(bool gameplay);
 static void FinishBsrProfileEdit();
@@ -949,18 +1030,15 @@ static void TintQuestModuleButton(UnityEngine::UI::Button* button, bool enabled)
 }
 static void RefreshModuleButtons() {
   if (chatButton) {
-    BSML::Lite::SetButtonText(chatButton, "CONFIGURE");
-    chatButton->set_interactable(isPaired);
+    chatButton->set_interactable(true);
     TintQuestModuleButton(chatButton, chatEnabled && isPaired);
   }
   if (bsrButton) {
-    BSML::Lite::SetButtonText(bsrButton, "CONFIGURE");
-    bsrButton->set_interactable(isPaired);
+    bsrButton->set_interactable(true);
     TintQuestModuleButton(bsrButton, bsrEnabled && isPaired);
   }
   if (audioButton) {
-    BSML::Lite::SetButtonText(audioButton, "CONFIGURE");
-    audioButton->set_interactable(isPaired);
+    audioButton->set_interactable(true);
     TintQuestModuleButton(audioButton, audioEnabled && isPaired);
   }
   if (chatCardStatusLabel)
@@ -969,6 +1047,17 @@ static void RefreshModuleButtons() {
     bsrCardStatusLabel->set_text(StringW(bsrEnabled ? "ACTIVE" : "DISABLED"));
   if (audioCardStatusLabel)
     audioCardStatusLabel->set_text(StringW(audioEnabled ? "ACTIVE" : "DISABLED"));
+}
+static void ScheduleModuleSettingsRetry() {
+  moduleSettingsRetryAt = UnityEngine::Time::get_realtimeSinceStartup() + 30.0f;
+  if (!questModuleSettingsLoaded) {
+    // Keep safe defaults available while retrying the settings endpoint.
+    questModuleSettingsLoaded = true;
+    questPanelStartupScheduled = false;
+    questPanelStartupCompleted = false;
+    questPanelStartupStartedAt = 0.0f;
+    RefreshModuleButtons();
+  }
 }
 static void LoadModuleSettings() {
   RecoverStaleHttpRequest();
@@ -979,6 +1068,7 @@ static void LoadModuleSettings() {
   if (!request || !SendAsync(request, [](int64_t status, const std::string& body) {
         requestInFlight = false;
         if (status < 200 || status >= 300) {
+          ScheduleModuleSettingsRetry();
           const auto code = JsonString(body, "code");
           const auto message = JsonString(body, "message");
           SetStatus("Account linked. Module settings failed (HTTP " +
@@ -995,10 +1085,16 @@ static void LoadModuleSettings() {
         bsrRequesterCooldownSeconds = std::clamp(JsonNumber(bsrSettings, "requesterCooldownSeconds", 30.0f), 0.0f, 30.0f);
         bsrQueueLimit = std::clamp(JsonNumber(bsrSettings, "queueLimit", 10.0f), 1.0f, 10.0f);
         RefreshModuleButtons();
+        moduleSettingsRetryAt = 0.0f;
+        questModuleSettingsLoaded = true;
+        questPanelStartupScheduled = false;
+        questPanelStartupCompleted = false;
+        questPanelStartupStartedAt = 0.0f;
         SetStatus("RIFTPULSE ACCOUNT LINKED\n\nCHAT AND BSR SETTINGS LOADED\n\nUse the module buttons to save changes.");
         RefreshSongRequestQueue();
       })) {
     requestInFlight = false;
+    ScheduleModuleSettingsRetry();
     SetStatus("Account linked, but the HTTPS settings request could not start. " + requestDiagnostic);
   }
 }
@@ -1144,128 +1240,61 @@ static void ToggleChat() {
   SaveModuleSetting("chat", chatEnabled);
 }
 
-static void SaveBsrSettings() {
+static void SaveBsrSettings(bool closePage) {
   RecoverStaleHttpRequest();
-  if (!isPaired || requestInFlight) {
-    SetStatus("Pair this headset and wait for the current request before saving BSR settings.");
-    return;
-  }
+  if (!isPaired || requestInFlight) { if (!isPaired) SetStatus("Pair this headset to sync BSR request rules."); return; }
   std::string normalizedCommand;
   normalizedCommand.reserve(20);
-  for (const unsigned char ch : bsrCommand) {
-    if (std::isalnum(ch) || ch == '_' || ch == '-') {
-      normalizedCommand.push_back(static_cast<char>(ch));
-      if (normalizedCommand.size() >= 19) break;
-    }
-  }
-  if (normalizedCommand.empty()) bsrCommand = "!BSR";
-  else bsrCommand = "!" + normalizedCommand;
+  for (const unsigned char ch : bsrCommand) { if (std::isalnum(ch) || ch == '_' || ch == '-') { normalizedCommand.push_back(static_cast<char>(ch)); if (normalizedCommand.size() >= 19) break; } }
+  if (normalizedCommand.empty()) bsrCommand = "!BSR"; else bsrCommand = "!" + normalizedCommand;
   const int cooldown = static_cast<int>(std::clamp(std::round(bsrRequesterCooldownSeconds), 0.0f, 30.0f));
   const int limit = static_cast<int>(std::clamp(std::round(bsrQueueLimit), 1.0f, 10.0f));
-  const std::string body = "{\"settings\":{\"command\":\"" + bsrCommand +
-      "\",\"requesterCooldownSeconds\":" + std::to_string(cooldown) +
-      ",\"queueLimit\":" + std::to_string(limit) + "}}";
+  const std::string body = "{\"settings\":{\"command\":\"" + bsrCommand + "\",\"requesterCooldownSeconds\":" + std::to_string(cooldown) + ",\"queueLimit\":" + std::to_string(limit) + "}}";
   requestInFlight = true;
-  auto* request = CreateHttpRequest("PATCH",
-      std::string(API_BASE) + "/device/settings/modules/bsr-song-request",
-      body, deviceCredential);
-  if (!request || !SendAsync(request, [](int64_t status, const std::string& response) {
-        requestInFlight = false;
-        if (status < 200 || status >= 300) {
-          SetStatus("BSR settings could not be saved. Check the device connection and try again.");
-          return;
-        }
-        SetStatus("BSR command, cooldown, and queue size saved to your RiftPulse account.");
-        if (bsrSettingsModal) bsrSettingsModal->Hide();
-      })) {
+  auto* request = CreateHttpRequest("PATCH", std::string(API_BASE) + "/device/settings/modules/bsr-song-request", body, deviceCredential);
+  if (!request || !SendAsync(request, [closePage](int64_t status, const std::string& response) {
     requestInFlight = false;
-    SetStatus("Could not start the BSR settings save request.");
-  }
+    if (status < 200 || status >= 300) { SetStatus("BSR request rules could not be saved. Check the connection and try again."); return; }
+    SetStatus("BSR command, cooldown, and queue size saved.");
+    if (closePage) { FinishBsrProfileEdit(); CloseQuestSettingsSubmenu(); }
+  })) { requestInFlight = false; SetStatus("Could not start the BSR settings save request."); }
 }
 
-static void ShowBsrSettingsModal() {
+static void ShowBsrSettingsPage() {
+  if (!moduleInstalledBsr) { SetStatus("The Song Requests module is not installed."); return; }
   if (!mainMenuRoot) return;
-  BeginBsrProfileEdit();
-  SwitchBsrPlacementProfileIfNeeded();
   LoadBsrPanelPose();
-  if (bsrSettingsModal) {
-    ApplyQuestDarkBackground(bsrSettingsModal->get_gameObject(),
-        UnityEngine::Color(0.018f, 0.028f, 0.060f, 0.98f));
-    bsrSettingsModal->Show();
-    return;
-  }
-  bsrSettingsModal = BSML::Lite::CreateModal(
-      mainMenuRoot, UnityEngine::Vector2(0.0f, 0.0f), UnityEngine::Vector2(58.0f, 47.0f),
-      []() {
-        if (!bsrProfileSwitchingModal) FinishBsrProfileEdit();
-      }, true);
-  if (!bsrSettingsModal) return;
-  ApplyQuestDarkBackground(bsrSettingsModal->get_gameObject(),
-      UnityEngine::Color(0.018f, 0.028f, 0.060f, 0.98f));
-  auto* container = BSML::Lite::CreateScrollableModalContainer(bsrSettingsModal);
-  if (!container) { bsrSettingsModal->Hide(); bsrSettingsModal = nullptr; return; }
+  auto* container = BeginQuestSettingsSubmenu("bsr", []() {
+    if (bsrRulesSavePending) bsrRulesSaveAt = UnityEngine::Time::get_realtimeSinceStartup();
+    CloseQuestSettingsSubmenu();
+  });
+  if (!container) return;
   ApplyQuestDarkBackground(container, UnityEngine::Color(0.025f, 0.038f, 0.075f, 0.98f));
-  BSML::Lite::CreateText(container, "RIFTPULSE  /  BSR SETTINGS", 3.0f, {0.0f, 19.0f}, {52.0f, 3.8f});
-  BSML::Lite::CreateText(container, "VIEWER COMMAND AND QUEUE PROTECTION", 2.2f, {0.0f, 15.7f}, {52.0f, 2.8f});
-  const auto profileLabel = BsrProfileLabel();
-  bsrProfileLabelText = BSML::Lite::CreateText(container, profileLabel, 2.35f,
-      {0.0f, 12.7f}, {52.0f, 2.6f});
-  BSML::Lite::CreateUIButton(container->get_transform(), "EDIT LOBBY", "PracticeButton",
-      UnityEngine::Vector2(-13.0f, 9.5f), UnityEngine::Vector2(23.0f, 3.0f),
-      []() { SelectBsrProfileForSettings(false); });
-  BSML::Lite::CreateUIButton(container->get_transform(), "EDIT IN-GAME", "PracticeButton",
-      UnityEngine::Vector2(13.0f, 9.5f), UnityEngine::Vector2(23.0f, 3.0f),
-      []() { SelectBsrProfileForSettings(true); });
-  BSML::Lite::CreateStringSetting(container, "CHAT COMMAND", StringW(bsrCommand),
-      UnityEngine::Vector2(0.0f, 5.6f), [](StringW value) {
-        bsrCommand = static_cast<std::string>(value);
-      });
-  BSML::Lite::CreateSliderSetting(container, "REQUESTER COOLDOWN  /  SECONDS (0–30)", 1.0f,
-      bsrRequesterCooldownSeconds, 0.0f, 30.0f,
-      [](float value) { bsrRequesterCooldownSeconds = std::clamp(value, 0.0f, 30.0f); });
-  BSML::Lite::CreateSliderSetting(container, "MAXIMUM SONGS PER USER (1–10)", 1.0f,
-      bsrQueueLimit, 1.0f, 10.0f,
-      [](float value) { bsrQueueLimit = std::clamp(value, 1.0f, 10.0f); });
-  BSML::Lite::CreateText(container, "FLOATING BSR PANEL DISPLAY", 2.7f, {0.0f, -8.0f}, {52.0f, 3.0f});
-  BSML::Lite::CreateSliderSetting(container, "LEFT / RIGHT  -  X", 0.05f,
-      GetBsrPanelSetting(0), -5.0f, 5.0f,
-      [](float value) { SetBsrPanelSetting(0, value); });
-  BSML::Lite::CreateSliderSetting(container, "UP / DOWN  -  Y", 0.05f,
-      GetBsrPanelSetting(1), -4.0f, 4.0f,
-      [](float value) { SetBsrPanelSetting(1, value); });
-  BSML::Lite::CreateSliderSetting(container, "DISTANCE  -  Z", 0.05f,
-      GetBsrPanelSetting(2), 0.3f, 8.0f,
-      [](float value) { SetBsrPanelSetting(2, value); });
-  BSML::Lite::CreateSliderSetting(container, "PANEL WIDTH", 2.0f,
+  BSML::Lite::CreateText(container, "RIFTPULSE  /  SONG REQUEST SETTINGS", 3.0f,
+      {0.0f, 19.0f}, {52.0f, 3.8f});
+  BSML::Lite::CreateText(container, "PANEL SIZE", 2.7f,
+      {0.0f, 15.2f}, {52.0f, 3.0f});
+  BSML::Lite::CreateSliderSetting(container, "WIDTH", 2.0f,
       GetBsrPanelSetting(3), 60.0f, 240.0f,
       [](float value) { SetBsrPanelSetting(3, value); });
-  BSML::Lite::CreateSliderSetting(container, "PANEL HEIGHT", 2.0f,
+  BSML::Lite::CreateSliderSetting(container, "HEIGHT", 2.0f,
       GetBsrPanelSetting(4), 40.0f, 180.0f,
       [](float value) { SetBsrPanelSetting(4, value); });
-  BSML::Lite::CreateSliderSetting(container, "ROTATION  -  PITCH", 1.0f,
-      GetBsrPanelSetting(5), -180.0f, 180.0f,
-      [](float value) { SetBsrPanelSetting(5, value); });
-  BSML::Lite::CreateSliderSetting(container, "ROTATION  -  YAW", 1.0f,
-      GetBsrPanelSetting(6), 0.0f, 360.0f,
-      [](float value) { SetBsrPanelSetting(6, value); });
-  BSML::Lite::CreateSliderSetting(container, "ROTATION  -  ROLL", 1.0f,
-      GetBsrPanelSetting(7), -180.0f, 180.0f,
-      [](float value) { SetBsrPanelSetting(7, value); });
-  BSML::Lite::CreateUIButton(container->get_transform(), "OPEN SONG REQUEST QUEUE", "PracticeButton",
-      UnityEngine::Vector2(0.0f, 0.0f), UnityEngine::Vector2(45.0f, 3.6f),
-      []() { if (bsrSettingsModal) bsrSettingsModal->Hide(); RiftPulse::ShowBsrQueuePanel(); });
-  BSML::Lite::CreateUIButton(container->get_transform(), "SAVE BSR SETTINGS", "PracticeButton",
-      UnityEngine::Vector2(0.0f, 0.0f), UnityEngine::Vector2(45.0f, 3.6f),
-      []() { SaveBsrSettings(); });
-  BSML::Lite::CreateUIButton(container->get_transform(), "RE-CENTER REQUEST PANEL", "PracticeButton",
-      UnityEngine::Vector2(0.0f, 0.0f), UnityEngine::Vector2(45.0f, 3.6f),
-      []() { RiftPulse::RecenterBsrQueuePanel(); });
-  auto* bsrSettingsInfo = BSML::Lite::CreateText(container,
-      "Cooldown 0 disables the wait. Each user may queue 1–10 songs. Settings sync to your account.",
-      2.1f, {0.0f, -18.0f}, {52.0f, 3.8f});
-  if (bsrSettingsInfo) bsrSettingsInfo->set_alignment(TMPro::TextAlignmentOptions::Center);
-  bsrSettingsModal->Show();
+  BSML::Lite::CreateText(container, "REQUEST RULES", 2.7f,
+      {0.0f, -1.0f}, {52.0f, 3.0f});
+  BSML::Lite::CreateStringSetting(container, "CHAT COMMAND", StringW(bsrCommand),
+      UnityEngine::Vector2(0.0f, -4.5f), [](StringW value) {
+        bsrCommand = static_cast<std::string>(value);
+        ScheduleBsrSettingsSave();
+      });
+  BSML::Lite::CreateSliderSetting(container, "REQUESTER COOLDOWN  /  SECONDS", 1.0f,
+      bsrRequesterCooldownSeconds, 0.0f, 30.0f,
+      [](float value) { bsrRequesterCooldownSeconds = std::clamp(value, 0.0f, 30.0f); ScheduleBsrSettingsSave(); });
+  BSML::Lite::CreateSliderSetting(container, "MAX SONGS PER VIEWER", 1.0f,
+      bsrQueueLimit, 1.0f, 10.0f,
+      [](float value) { bsrQueueLimit = std::clamp(value, 1.0f, 10.0f); ScheduleBsrSettingsSave(); });
 }
+
 static void GeneratePairingCode();
 
 static void ToggleBsr() {
@@ -1289,21 +1318,11 @@ static void ToggleAudioModule() {
   ForceRefreshWorldAudioConfig();
 }
 
-static void ShowModuleSettingsModal() {
+static void ShowModuleSettingsPage() {
   if (!mainMenuRoot) return;
-  if (moduleSettingsModal) {
-    moduleSettingsModal->Show();
-    return;
-  }
-  moduleSettingsModal = BSML::Lite::CreateModal(
-      mainMenuRoot, UnityEngine::Vector2(0.0f, 0.0f),
-      UnityEngine::Vector2(65.0f, 50.0f), []() {}, true);
-  if (!moduleSettingsModal) return;
-  ApplyQuestDarkBackground(moduleSettingsModal->get_gameObject(),
-      UnityEngine::Color(0.008f, 0.018f, 0.036f, 0.66f));
-  auto* container = BSML::Lite::CreateScrollableModalContainer(moduleSettingsModal);
-  if (!container) { moduleSettingsModal->Hide(); moduleSettingsModal = nullptr; return; }
-  ApplyQuestDarkBackground(container, UnityEngine::Color(0.008f, 0.018f, 0.036f, 0.66f));
+  auto* container = BeginQuestSettingsSubmenu("modules", []() { CloseQuestSettingsSubmenu(); });
+  if (!container) return;
+  ApplyQuestDarkBackground(container, UnityEngine::Color(0.008f, 0.018f, 0.036f, 0.96f));
   const auto clear = UnityEngine::Color(0.0f, 0.0f, 0.0f, 0.0f);
   const auto cardBackground = UnityEngine::Color(0.008f, 0.018f, 0.036f, 0.66f);
   const auto enabledColor = UnityEngine::Color(0.13f, 0.48f, 0.29f, 1.0f);
@@ -1350,11 +1369,7 @@ static void ShowModuleSettingsModal() {
         audioEnabled, audioSettingsSwitchButton, []() { ToggleAudioModule(); if (audioSettingsSwitchButton) { BSML::Lite::SetButtonText(audioSettingsSwitchButton, audioEnabled ? "ON" : "OFF"); TintQuestModuleButton(audioSettingsSwitchButton, audioEnabled); } },
         "RiftPulse Audio Module Card");
   }
-  BSML::Lite::CreateUIButton(container->get_transform(), "CLOSE", "PracticeButton",
-      UnityEngine::Vector2(0.0f, 0.0f), UnityEngine::Vector2(24.0f, 3.6f),
-      []() { if (moduleSettingsModal) moduleSettingsModal->Hide(); });
   RefreshModuleButtons();
-  moduleSettingsModal->Show();
 }
 
 static void DisconnectDevice() {
@@ -1671,31 +1686,31 @@ static void CreateQuestMenuCardPart(
     UnityEngine::Transform* parent, const std::string& name,
     UnityEngine::Vector2 size, UnityEngine::Vector2 position,
     UnityEngine::Color color) {
-  if (!parent || !GetWorldChatWhiteSprite()) return;
-  ArrayW<System::Type*> componentTypes{
-      static_cast<System::Type*>(i2c::cs_type_of<UnityEngine::RectTransform*>()),
-      static_cast<System::Type*>(i2c::cs_type_of<UnityEngine::UI::Image*>())
-  };
-  auto* partObject = UnityEngine::GameObject::New_ctor(StringW(name), componentTypes);
-  if (!partObject) return;
-  auto* rect = partObject->GetComponent<UnityEngine::RectTransform*>();
-  auto* image = partObject->GetComponent<UnityEngine::UI::Image*>();
-  if (!rect || !image) {
-    UnityEngine::Object::Destroy(partObject);
-    return;
-  }
-  rect->SetParent(parent, false);
-  rect->set_anchorMin(UnityEngine::Vector2(0.5f, 0.5f));
-  rect->set_anchorMax(UnityEngine::Vector2(0.5f, 0.5f));
-  rect->set_pivot(UnityEngine::Vector2(0.5f, 0.5f));
-  rect->set_anchoredPosition(position);
-  rect->set_sizeDelta(size);
-  image->set_sprite(GetWorldChatWhiteSprite());
-  ApplyQuestImageTint(partObject, image, color);
-  image->set_raycastTarget(false);
-  mainMenuObjects.push_back(partObject);
-}
+  if (!parent) return;
+  auto* sprite = BSML::Utilities::ImageResources::GetWhitePixel();
+  if (!sprite) sprite = BSML::Utilities::ImageResources::GetBlankSprite();
+  if (!sprite) sprite = GetWorldChatWhiteSprite();
+  if (!sprite) return;
 
+  auto* image = BSML::Lite::CreateImage(parent, sprite, position, size);
+  if (!image) return;
+  auto* rect = image->GetComponent<UnityEngine::RectTransform*>();
+  if (rect) {
+    rect->set_anchorMin(UnityEngine::Vector2(0.5f, 0.5f));
+    rect->set_anchorMax(UnityEngine::Vector2(0.5f, 0.5f));
+    rect->set_pivot(UnityEngine::Vector2(0.5f, 0.5f));
+    rect->set_anchoredPosition(position);
+    rect->set_sizeDelta(size);
+  }
+  image->set_useScriptableObjectColors(false);
+  image->set_gradient(false);
+  image->set_color(color);
+  image->set_color0(color);
+  image->set_color1(color);
+  image->set_raycastTarget(false);
+  image->get_gameObject()->set_name(StringW(name));
+  mainMenuObjects.push_back(image->get_gameObject());
+}
 static void CreateQuestMenuCard(
     UnityEngine::Transform* parent, const std::string& name,
     UnityEngine::Vector2 center, UnityEngine::Vector2 size) {
@@ -1713,10 +1728,138 @@ static void CreateQuestMenuCard(
 }
 
 static void TrackMainMenuObject(UnityEngine::GameObject* object) {
-  if (object) mainMenuObjects.push_back(object);
+  if (object && !questSettingsPageActive) mainMenuObjects.push_back(object);
+}
+
+static UnityEngine::GameObject* ResolveQuestSettingsSubmenuRoot(
+    UnityEngine::GameObject* container) {
+  if (!container || !mainMenuRoot) return container;
+  auto topLevel = container->get_transform();
+  if (!topLevel) return container;
+  // Resolve the actual direct child of the menu so Back disables the complete
+  // ScrollRect/viewport/mask/content tree rather than leaving a raycast layer.
+  auto parent = topLevel->get_parent();
+  while (parent && parent.unsafe_ptr() != mainMenuRoot) {
+    topLevel = parent;
+    parent = topLevel->get_parent();
+  }
+  if (parent.unsafe_ptr() == mainMenuRoot) {
+    auto root = topLevel->get_gameObject();
+    if (root) return root.unsafe_ptr();
+  }
+  return container;
+}
+static void DestroyQuestSettingsSubmenuPage() {
+  if (!questSettingsPageRoot) return;
+  auto* oldPage = questSettingsPageRoot;
+  questSettingsPageRoot = nullptr;
+  // Stop BSML ScrollViewContent::Update before deferred Unity destruction.
+  // Otherwise the old scroll view can access a child index after the view is
+  // torn down, throwing Transform child out of bounds on the next menu click.
+  if (oldPage) oldPage->SetActive(false);
+  UnityEngine::Object::Destroy(oldPage);
+}
+
+static void CloseQuestSettingsSubmenu() {
+  if (!questSettingsPageActive && !questSettingsPageRoot) return;
+  questSettingsPageActive = false;
+  questSettingsPageName.clear();
+  // These switches belong to the page being destroyed; clear them before RefreshModuleButtons.
+  chatSettingsSwitchButton = nullptr;
+  bsrSettingsSwitchButton = nullptr;
+  audioSettingsSwitchButton = nullptr;
+  DestroyQuestSettingsSubmenuPage();
+  worldChatSettingsPoseCaptured = false;
+  worldChatProfileLabelText = nullptr;
+  worldChatSizeSmallButton = nullptr;
+  worldChatSizeNormalButton = nullptr;
+  worldChatSizeBigButton = nullptr;
+  worldChatTwitchColorButton = nullptr;
+  worldChatTikTokColorButton = nullptr;
+  worldChatYouTubeColorButton = nullptr;
+  bsrProfileLabelText = nullptr;
+  for (auto* object : mainMenuObjects) {
+    if (object && object->get_gameObject()) object->SetActive(true);
+  }
+  RefreshModuleButtons();
+}
+
+static UnityEngine::GameObject* BeginQuestSettingsSubmenu(
+    const std::string& pageName, std::function<void()> onBack) {
+  if (!mainMenuRoot || !riftPulseMenuViewController) return nullptr;
+  if (questSettingsPageActive || questSettingsPageRoot) CloseQuestSettingsSubmenu();
+  questSettingsPageName = pageName;
+  questSettingsPageActive = true;
+  for (auto* object : mainMenuObjects) {
+    if (object && object->get_gameObject()) object->SetActive(false);
+  }
+
+  auto* pageSprite = BSML::Utilities::ImageResources::GetWhitePixel();
+  if (!pageSprite) pageSprite = GetWorldChatWhiteSprite();
+  auto* hostImage = pageSprite
+      ? BSML::Lite::CreateImage(mainMenuRoot, pageSprite,
+            UnityEngine::Vector2(0.0f, 0.0f), UnityEngine::Vector2(80.0f, 60.0f))
+      : nullptr;
+  if (!hostImage || !hostImage->get_gameObject()) {
+    questSettingsPageActive = false;
+    questSettingsPageName.clear();
+    for (auto* object : mainMenuObjects) {
+      if (object && object->get_gameObject()) object->SetActive(true);
+    }
+    return nullptr;
+  }
+
+  auto pageHost = hostImage->get_gameObject();
+  auto* pageHostRaw = pageHost.unsafe_ptr();
+  auto* hostRect = hostImage->GetComponent<UnityEngine::RectTransform*>();
+  if (hostRect) {
+    hostRect->set_anchorMin(UnityEngine::Vector2(0.0f, 0.0f));
+    hostRect->set_anchorMax(UnityEngine::Vector2(1.0f, 1.0f));
+    hostRect->set_pivot(UnityEngine::Vector2(0.5f, 0.5f));
+    hostRect->set_offsetMin(UnityEngine::Vector2(0.0f, 0.0f));
+    hostRect->set_offsetMax(UnityEngine::Vector2(0.0f, 0.0f));
+  }
+  hostImage->set_raycastTarget(false);
+  hostImage->set_color(UnityEngine::Color(0.0f, 0.0f, 0.0f, 0.0f));
+
+  auto* container = BSML::Lite::CreateScrollableSettingsContainer(pageHostRaw->get_transform());
+  if (!container) {
+    pageHostRaw->SetActive(false);
+    UnityEngine::Object::Destroy(pageHostRaw);
+    questSettingsPageActive = false;
+    questSettingsPageName.clear();
+    for (auto* object : mainMenuObjects) {
+      if (object && object->get_gameObject()) object->SetActive(true);
+    }
+    return nullptr;
+  }
+  // Keep teardown anchored to the direct menu child containing the whole scroll view.
+  questSettingsPageRoot = ResolveQuestSettingsSubmenuRoot(container);
+  pageHostRaw->SetActive(true);
+  container->SetActive(true);
+  ApplyQuestDarkBackground(container, UnityEngine::Color(0.008f, 0.018f, 0.036f, 0.97f));
+  CreateQuestUIButton(container->get_transform(), "BACK", "PracticeButton",
+      UnityEngine::Vector2(-22.0f, 23.0f), UnityEngine::Vector2(15.0f, 3.6f),
+      [onBack]() {
+        if (onBack) onBack();
+        else CloseQuestSettingsSubmenu();
+      });
+  return container;
 }
 
 #include "menu-layout-port.inc"
+
+static void DisableQuestViewControllerBackplate(HMUI::ViewController* viewController) {
+  if (!viewController) return;
+  auto rootObject = viewController->get_gameObject();
+  if (!rootObject) return;
+  // Some Beat Saber/BSML builds attach a default white surface to the root.
+  // Disable both supported image types before first activation and on reuse.
+  if (auto* imageView = rootObject->GetComponent<HMUI::ImageView*>())
+    imageView->set_enabled(false);
+  if (auto* image = rootObject->GetComponent<UnityEngine::UI::Image*>())
+    image->set_enabled(false);
+}
 
 static void BuildRiftPulseMenu(HMUI::ViewController* viewController,
                                bool firstActivation,
@@ -1725,6 +1868,11 @@ static void BuildRiftPulseMenu(HMUI::ViewController* viewController,
   if (!viewController) return;
   riftPulseMenuViewController = viewController;
   mainMenuRoot = viewController->get_transform();
+  DisableQuestViewControllerBackplate(viewController);
+  // Unity 6 may skip onBeforeRender during the first menu transition.
+  // Ensure the persistent Update driver from this live ViewController as a fallback.
+  EnsureBsrPanelDriver();
+  if (questSettingsPageActive) CloseQuestSettingsSubmenu();
   auto root = mainMenuRoot;
 
   // A soft restart may reuse the registered ViewController but destroy the
@@ -1739,22 +1887,15 @@ static void BuildRiftPulseMenu(HMUI::ViewController* viewController,
   if (existingPageIsAlive) {
     for (auto* object : mainMenuObjects)
       if (object && object->get_gameObject()) object->get_gameObject()->SetActive(true);
-    pairingResumePending = true;
     return;
   }
 
   // Preserve the native ViewController orientation. The root-level 180-degree
   // correction made the Quest menu appear from its back side.
   mainMenuObjects.clear();
-  // The BSML main-menu view can include a full-page default white Image. It is
-  // not part of RiftPulse's content, so remove that inherited surface.
-  if (auto* rootImage = viewController->get_gameObject()->GetComponent<UnityEngine::UI::Image*>()) {
-    rootImage->set_enabled(false);
-  }
   LoadWorldChatSettings();
 
   BuildRiftPulseMenuQuestLayout(root);
-  pairingResumePending = true;
   return;
 
 
@@ -1806,13 +1947,13 @@ static void BuildRiftPulseMenu(HMUI::ViewController* viewController,
       1.85f, {-15.0f, -6.4f}, {27.0f, 2.3f});
   if (overview) TrackMainMenuObject(overview->get_gameObject());
 
-  codeButton = BSML::Lite::CreateUIButton(
+  codeButton = CreateQuestUIButton(
       root, "GENERATE SECURE CODE", "PracticeButton",
       UnityEngine::Vector2({-15.0f, -10.0f}), UnityEngine::Vector2({25.5f, 4.0f}),
       []() { PairingButtonClicked(); });
   if (codeButton) TrackMainMenuObject(codeButton->get_gameObject());
 
-  checkButton = BSML::Lite::CreateUIButton(
+  checkButton = CreateQuestUIButton(
       root, "CHECK LINK STATUS", "PracticeButton",
       UnityEngine::Vector2({-15.0f, -13.6f}), UnityEngine::Vector2({25.5f, 3.4f}),
       []() { CheckPairingStatus(); });
@@ -1833,13 +1974,13 @@ static void BuildRiftPulseMenu(HMUI::ViewController* viewController,
       2.5f, {15.0f, 0.0f}, {26.0f, 3.2f});
   if (chatDescription) TrackMainMenuObject(chatDescription->get_gameObject());
 
-  auto* customizePanelButton = BSML::Lite::CreateUIButton(
+  auto* customizePanelButton = CreateQuestUIButton(
       root, "OPEN CHAT DISPLAY LAB", "PracticeButton",
       UnityEngine::Vector2({15.0f, -4.5f}), UnityEngine::Vector2({25.5f, 3.4f}),
-      []() { ShowChatPanelSettingsModal(); });
+      []() { ShowChatPanelSettingsPage(); });
   if (customizePanelButton) TrackMainMenuObject(customizePanelButton->get_gameObject());
 
-  chatButton = BSML::Lite::CreateUIButton(
+  chatButton = CreateQuestUIButton(
       root, "CHAT MODULE: LOCKED", "PracticeButton",
       UnityEngine::Vector2({15.0f, -8.0f}), UnityEngine::Vector2({25.5f, 3.4f}),
       []() { ToggleChat(); });
@@ -1855,7 +1996,7 @@ static void BuildRiftPulseMenu(HMUI::ViewController* viewController,
       2.5f, {15.0f, -15.2f}, {26.0f, 3.1f});
   if (bsrDescription) TrackMainMenuObject(bsrDescription->get_gameObject());
 
-  bsrButton = BSML::Lite::CreateUIButton(
+  bsrButton = CreateQuestUIButton(
       root, "BSR MODULE: LOCKED", "PracticeButton",
       UnityEngine::Vector2({15.0f, -19.0f}), UnityEngine::Vector2({25.5f, 3.4f}),
       []() { ToggleBsr(); });
@@ -1871,13 +2012,13 @@ static void BuildRiftPulseMenu(HMUI::ViewController* viewController,
       2.2f, {-12.8f, -26.0f}, {29.0f, 2.2f});
   if (displayDescription) TrackMainMenuObject(displayDescription->get_gameObject());
 
-  auto* configureDisplayButton = BSML::Lite::CreateUIButton(
+  auto* configureDisplayButton = CreateQuestUIButton(
       root, "DISPLAY SETTINGS", "PracticeButton",
       UnityEngine::Vector2({15.0f, -23.7f}), UnityEngine::Vector2({24.0f, 3.2f}),
-      []() { ShowChatPanelSettingsModal(); });
+      []() { ShowChatPanelSettingsPage(); });
   if (configureDisplayButton) TrackMainMenuObject(configureDisplayButton->get_gameObject());
 
-  auto* recenterDisplayButton = BSML::Lite::CreateUIButton(
+  auto* recenterDisplayButton = CreateQuestUIButton(
       root, "RE-CENTER CHAT PANEL", "PracticeButton",
       UnityEngine::Vector2({15.0f, -28.1f}), UnityEngine::Vector2({24.0f, 3.2f}),
       []() { ShowWorldChatPanel(); });
@@ -1917,6 +2058,7 @@ static bool worldChatRequestInFlight = false;
 static float worldChatRequestStartedAt = 0.0f;
 static bool worldChatNeedsReposition = false;
 static bool worldChatPanelRequested = false;
+static float worldChatPanelReadyAt = 0.0f;
 static bool worldChatModuleEnabled = true;
 static bool worldChatPairingPromptVisible = false;
 // worldChatNextPoll is declared with the other shared chat state above.
@@ -1924,8 +2066,34 @@ static float worldChatNextPlacementSave = 0.0f;
 static bool worldChatHasSavedPanelPose = false;
 static UnityEngine::Vector3 worldChatLastSavedPanelPosition;
 static UnityEngine::Quaternion worldChatLastSavedPanelRotation = UnityEngine::Quaternion(0.0f, 0.0f, 0.0f, 1.0f);
+// Save manual drags against the exact XR basis used to create this persistent
+// screen. Beat Saber replaces Camera.main during scene transitions.
+static UnityEngine::Vector3 worldChatPoseAnchor;
+static UnityEngine::Vector3 worldChatPoseRight;
+static UnityEngine::Vector3 worldChatPoseForward;
+static UnityEngine::Quaternion worldChatPoseCameraRotation = UnityEngine::Quaternion(0.0f, 0.0f, 0.0f, 1.0f);
+static bool worldChatPoseBasisCaptured = false;
 
 
+static UnityEngine::Transform* questPanelStableCameraTransform = nullptr;
+static int questPanelStableCameraFrames = 0;
+static bool HasStableQuestPanelCamera() {
+  auto camera = UnityEngine::Camera::get_main();
+  UnityEngine::Transform* transform = nullptr;
+  if (camera) transform = camera->get_transform();
+  if (!camera || !transform) {
+    questPanelStableCameraTransform = nullptr;
+    questPanelStableCameraFrames = 0;
+    return false;
+  }
+  if (transform != questPanelStableCameraTransform) {
+    questPanelStableCameraTransform = transform;
+    questPanelStableCameraFrames = 1;
+    return false;
+  }
+  if (questPanelStableCameraFrames < 5) ++questPanelStableCameraFrames;
+  return questPanelStableCameraFrames >= 5;
+}
 static bool IsRiftPulseGameplayScene() {
   try {
     const auto activeScene = UnityEngine::SceneManagement::SceneManager::GetActiveScene();
@@ -1943,46 +2111,35 @@ static void InitializeWorldChatPlacementProfile() {
 }
 
 static std::string WorldChatPlacementPath() {
-  InitializeWorldChatPlacementProfile();
-  const auto name = worldChatActiveGameplayProfile
-      ? "riftpulse-world-chat-position-game.dat"
-      : "riftpulse-world-chat-position-menu.dat";
-  const auto path = RiftPulseDataFile(name);
-  if (!worldChatActiveGameplayProfile) {
-    std::ifstream current(path, std::ios::binary);
-    if (!current.good()) {
-      current.close();
-      const auto legacy = RiftPulseDataFile("riftpulse-world-chat-position.dat");
-      std::ifstream previous(legacy, std::ios::binary);
-      if (previous.good()) { previous.close(); rename(legacy.c_str(), path.c_str()); }
-    }
-  }
-  return path;
+  return RiftPulseSharedDataFile("riftpulse-world-chat-position-shared-v7.dat", {
+      "riftpulse-world-chat-position-game.dat",
+      "riftpulse-world-chat-position-menu.dat",
+      "riftpulse-world-chat-position.dat"});
 }
 
 static std::string WorldChatSettingsPath() {
-  InitializeWorldChatPlacementProfile();
-  const auto name = worldChatActiveGameplayProfile
-      ? "riftpulse-world-chat-settings-game.dat"
-      : "riftpulse-world-chat-settings-menu.dat";
-  const auto path = RiftPulseDataFile(name);
-  if (!worldChatActiveGameplayProfile) {
-    std::ifstream current(path, std::ios::binary);
-    if (!current.good()) {
-      current.close();
-      const auto legacy = RiftPulseDataFile("riftpulse-world-chat-settings.dat");
-      std::ifstream previous(legacy, std::ios::binary);
-      if (previous.good()) { previous.close(); rename(legacy.c_str(), path.c_str()); }
-    }
-  }
-  return path;
+  return RiftPulseSharedDataFile("riftpulse-world-chat-settings-shared-v7.dat", {
+      "riftpulse-world-chat-settings-game.dat",
+      "riftpulse-world-chat-settings-menu.dat",
+      "riftpulse-world-chat-settings.dat"});
 }
 
 static UnityEngine::Vector3 WorldChatAnchorPosition(UnityEngine::Transform* cameraTransform) {
   if (!cameraTransform) return UnityEngine::Vector3(0.0f, 0.0f, 0.0f);
-  // Use the XR tracking-origin root, not the moving HMD camera position.
+  // Match PCVR's calibrated XR-origin anchor. Some Quest camera rigs expose a
+  // root at eye height (or another invalid tracking height); compensate so
+  // lobby/game panel offsets resolve from a consistent floor-level origin.
   auto root = cameraTransform->get_root();
-  return root ? root->get_position() : cameraTransform->get_position();
+  auto anchor = root ? root->get_position() : cameraTransform->get_position();
+  const auto cameraPosition = cameraTransform->get_position();
+  const float trackedHeadHeight = cameraPosition.y - anchor.y;
+  if (trackedHeadHeight < 0.75f || trackedHeadHeight > 2.35f) {
+    float localHeadHeight = cameraTransform->get_localPosition().y;
+    if (localHeadHeight < 0.75f || localHeadHeight > 2.35f)
+      localHeadHeight = 1.6f;
+    anchor.y = cameraPosition.y - localHeadHeight;
+  }
+  return anchor;
 }
 
 static void LoadWorldChatSettings() {
@@ -2010,7 +2167,7 @@ static void LoadWorldChatSettings() {
     int hasRotation = 0;
     int coordinateFrame = 0;
     if (input >> rx >> ry >> rz >> rw >> hasRotation >> coordinateFrame) {
-      if (coordinateFrame == 5 || coordinateFrame == 4 || coordinateFrame == 3) {
+      if (coordinateFrame == 6 || coordinateFrame == 5 || coordinateFrame == 4 || coordinateFrame == 3) {
         worldChatSettings.rotationOffset = UnityEngine::Quaternion(rx, ry, rz, rw);
         worldChatSettings.hasRotationOffset = hasRotation == 1;
         if (coordinateFrame == 3 && worldChatSettings.hasRotationOffset) {
@@ -2018,13 +2175,13 @@ static void LoadWorldChatSettings() {
           worldChatSettings.rotationOffset = UnityEngine::Quaternion::op_Multiply(
               UnityEngine::Quaternion::Inverse(faceCorrection), worldChatSettings.rotationOffset);
         }
-        if (coordinateFrame == 4 || coordinateFrame == 5) {
+   if (coordinateFrame == 4 || coordinateFrame == 5 || coordinateFrame == 6) {
           input >> worldChatSettings.textSize >> worldChatSettings.padding
                 >> worldChatSettings.nameColorMode
                 >> worldChatSettings.rotationEuler.x
                 >> worldChatSettings.rotationEuler.y
                 >> worldChatSettings.rotationEuler.z;
-          if (coordinateFrame == 5) {
+          if (coordinateFrame == 5 || coordinateFrame == 6) {
             input >> worldChatSettings.twitchColor.r >> worldChatSettings.twitchColor.g >> worldChatSettings.twitchColor.b
                   >> worldChatSettings.tiktokColor.r >> worldChatSettings.tiktokColor.g >> worldChatSettings.tiktokColor.b
                   >> worldChatSettings.youtubeColor.r >> worldChatSettings.youtubeColor.g >> worldChatSettings.youtubeColor.b;
@@ -2053,7 +2210,17 @@ static void LoadWorldChatSettings() {
       worldChatSettings.hasRotationOffset = false;
       SaveWorldChatSettings();
     }
-    if (coordinateFrame == 4 || coordinateFrame == 5) {
+    if (coordinateFrame == 6 &&
+        std::abs(worldChatSettings.rotationEuler.x - 325.0f) < 0.01f &&
+        std::abs(worldChatSettings.rotationEuler.y) < 0.01f &&
+        std::abs(worldChatSettings.rotationEuler.z) < 0.01f) {
+      // Repair only the untouched backwards 0.7.7 panel pose.
+      worldChatSettings.rotationEuler = UnityEngine::Vector3(0.0f, 180.0f, 0.0f);
+      worldChatSettings.rotationOffset = UnityEngine::Quaternion::get_identity();
+      worldChatSettings.hasRotationOffset = false;
+      SaveWorldChatSettings();
+    }
+    if (coordinateFrame == 4 || coordinateFrame == 5 || coordinateFrame == 6) {
       worldChatSettings.textSize = std::clamp(worldChatSettings.textSize, 1.4f, 6.0f);
       worldChatSettings.padding = std::clamp(worldChatSettings.padding, 0.0f, 10.0f);
       worldChatSettings.nameColorMode = std::clamp(worldChatSettings.nameColorMode, 0, 1);
@@ -2069,6 +2236,18 @@ static void LoadWorldChatSettings() {
       worldChatSettings.youtubeColor.r = std::clamp(worldChatSettings.youtubeColor.r, 0.0f, 1.0f);
       worldChatSettings.youtubeColor.g = std::clamp(worldChatSettings.youtubeColor.g, 0.0f, 1.0f);
       worldChatSettings.youtubeColor.b = std::clamp(worldChatSettings.youtubeColor.b, 0.0f, 1.0f);
+    }
+    // 0.7.6 stores offsets in the XR tracking-origin frame, matching PCVR.
+    // Older Quest builds stored them against the live HMD heading. Reset only
+    // those legacy coordinates once, preserving dimensions, text, and colors.
+    if (coordinateFrame != 6) {
+      worldChatSettings.x = 0.0f;
+      worldChatSettings.y = 4.1f;
+      worldChatSettings.z = 3.5f;
+      worldChatSettings.rotationEuler = UnityEngine::Vector3(0.0f, 180.0f, 0.0f);
+      worldChatSettings.rotationOffset = UnityEngine::Quaternion::get_identity();
+      worldChatSettings.hasRotationOffset = false;
+      SaveWorldChatSettings();
     }
     // Migrate known untouched defaults from older builds. A centered origin with
     // zero height offset placed the panel at floor level; the corrected default
@@ -2088,7 +2267,14 @@ static void LoadWorldChatSettings() {
       worldChatSettings.z = 2.25f;
       SaveWorldChatSettings();
     }
+  
+  if (std::abs(worldChatSettings.x) < 0.0001f &&
+      std::abs(worldChatSettings.y - 1.1f) < 0.0001f &&
+      std::abs(worldChatSettings.z - 2.25f) < 0.0001f) {
+    worldChatSettings.x = 0.0f; worldChatSettings.y = 4.1f; worldChatSettings.z = 3.5f;
+    SaveWorldChatSettings();
   }
+}
 }
 
 static void SaveWorldChatSettings() {
@@ -2104,7 +2290,7 @@ static void SaveWorldChatSettings() {
            << worldChatSettings.height << " "
            << worldChatSettings.rotationOffset.x << " " << worldChatSettings.rotationOffset.y << " "
            << worldChatSettings.rotationOffset.z << " " << worldChatSettings.rotationOffset.w << " "
-           << (worldChatSettings.hasRotationOffset ? 1 : 0) << " 5 "
+           << (worldChatSettings.hasRotationOffset ? 1 : 0) << " 6 "
            << worldChatSettings.textSize << " " << worldChatSettings.padding << " "
            << worldChatSettings.nameColorMode << " "
            << worldChatSettings.rotationEuler.x << " " << worldChatSettings.rotationEuler.y << " "
@@ -2227,16 +2413,12 @@ static void SaveWorldChatPlacement() {
 
   const float now = UnityEngine::Time::get_realtimeSinceStartup();
   if (now < worldChatNextPlacementSave) return;
-  auto camera = UnityEngine::Camera::get_main();
-  if (!camera || !camera->get_transform()) return;
-  auto cameraTransform = camera->get_transform();
-
-  // A FloatingScreen stays world-space while the player looks around. Persist
-  // headset-relative X/Y/Z only when the panel itself has moved (or rotated),
-  // never simply because the headset/camera moved.
-  const auto cameraPosition = WorldChatAnchorPosition(cameraTransform);
-  const auto right = WorldChatHorizontalRight(cameraTransform);
-  const auto forward = WorldChatHorizontalForward(cameraTransform);
+  // Use the origin/yaw captured when this FloatingScreen was created. The
+  // current camera may belong to a different lobby/game scene by now.
+  if (!worldChatPoseBasisCaptured) return;
+  const auto cameraPosition = worldChatPoseAnchor;
+  const auto right = worldChatPoseRight;
+  const auto forward = worldChatPoseForward;
   const float relativeX =
       (position.x - cameraPosition.x) * right.x +
       (position.z - cameraPosition.z) * right.z;
@@ -2247,7 +2429,7 @@ static void SaveWorldChatPlacement() {
   worldChatSettings.x = std::clamp(relativeX, -5.0f, 5.0f);
   worldChatSettings.y = std::clamp(relativeY, -4.0f, 4.0f);
   worldChatSettings.z = std::clamp(relativeZ, 0.3f, 8.0f);
-  SaveWorldChatRotationOffset(rotation, WorldChatHorizontalCameraRotation(cameraTransform));
+  SaveWorldChatRotationOffset(rotation, worldChatPoseCameraRotation);
 
   worldChatLastSavedPanelPosition = position;
   worldChatLastSavedPanelRotation = rotation;
@@ -2284,9 +2466,10 @@ static bool LoadWorldChatPlacement(UnityEngine::Vector3& position,
 
 static void SetWorldChatText(const std::string& value) {
   if (!worldChatText) return;
+  const bool hasFont = worldChatText->get_font() != nullptr;
   auto textObject = worldChatText->get_gameObject();
-  if (textObject) textObject->SetActive(true);
-  worldChatText->set_enabled(true);
+  if (textObject) textObject->SetActive(hasFont);
+  worldChatText->set_enabled(hasFont);
   if (worldChatPanel) worldChatPanel->get_gameObject()->SetActive(worldChatModuleEnabled);
   worldChatText->set_text(StringW(value));
 }
@@ -2376,14 +2559,46 @@ static UnityEngine::Sprite* GetWorldChatWhiteSprite() {
 static void ApplyQuestDarkBackground(UnityEngine::GameObject* object,
                                        UnityEngine::Color color) {
   if (!object) return;
-  // Some BSML/Unity prefabs ship with a bright white root Image even when
-  // their child card/feed surface is custom-painted. Tint only the root image;
-  // child controls, slider tracks, and accent images retain their own styling.
+  auto* imageView = object->GetComponent<HMUI::ImageView*>();
+  if (imageView) {
+    imageView->set_useScriptableObjectColors(false);
+    imageView->set_gradient(false);
+    imageView->set_color(color);
+    imageView->set_color0(color);
+    imageView->set_color1(color);
+    imageView->set_enabled(true);
+    return;
+  }
   auto* image = object->GetComponent<UnityEngine::UI::Image*>();
   if (image) {
     image->set_color(color);
     image->set_enabled(true);
   }
+}
+
+// FloatingScreen prefabs contain their own image-backed face. Re-tint those
+// prefab graphics before RiftPulse adds its own foreground surfaces.
+static void ApplyQuestPrefabBackground(
+    UnityEngine::Transform* root, UnityEngine::Color color) {
+  if (!root) return;
+  auto* imageView = root->GetComponent<HMUI::ImageView*>();
+  if (imageView) {
+    imageView->set_useScriptableObjectColors(false);
+    imageView->set_gradient(false);
+    imageView->set_color(color);
+    imageView->set_color0(color);
+    imageView->set_color1(color);
+    imageView->set_enabled(true);
+  } else {
+    auto* image = root->GetComponent<UnityEngine::UI::Image*>();
+    if (image) {
+      image->set_color(color);
+      image->set_enabled(true);
+    }
+  }
+  const int32_t childCount = root->get_childCount();
+  for (int32_t index = 0; index < childCount; ++index)
+    ApplyQuestPrefabBackground(root->GetChild(index), color);
 }
 
 static UnityEngine::UI::Image* CreateWorldChatLockPart(
@@ -2601,12 +2816,7 @@ static void SetWorldChatPanelSetting(int field, float value) {
   }
   if (field >= 10 && field <= 18) worldChatNextPoll = 0.0f;
   SaveWorldChatSettings();
-  if (worldChatPanel) {
-    ApplyWorldChatSettingsToPanel();
-  } else {
-    // Allow the saved X/Y/Z offsets to position the panel on its next creation.
-    std::remove(WorldChatPlacementPath().c_str());
-  }
+  if (worldChatPanel) ApplyWorldChatSettingsToPanel();
 }
 
 static void FinishWorldChatProfileEdit() {
@@ -2641,152 +2851,84 @@ static void SelectWorldChatProfileForSettings(bool gameplay) {
     DestroyWorldChatPanel(false);
     worldChatNextPoll = 0.0f;
   }
-  worldChatProfileSwitchingModal = true;
-  if (worldChatSettingsModal) {
-    auto* oldModal = worldChatSettingsModal;
-    worldChatSettingsModal = nullptr;
-    worldChatProfileLabelText = nullptr;
-    UnityEngine::Object::Destroy(oldModal->get_gameObject());
-  }
-  worldChatProfileSwitchingModal = false;
-  ShowChatPanelSettingsModal();
+  DestroyQuestSettingsSubmenuPage();
+  worldChatProfileLabelText = nullptr;
+  ShowChatPanelSettingsPage();
 }
-static void ShowChatPanelSettingsModal() {
+static void ShowChatPanelSettingsPage() {
+  if (!moduleInstalledChat) { SetStatus("The Live Chat module is not installed."); return; }
   if (!mainMenuRoot) return;
-  if (worldChatSettingsModal) {
-    auto camera = UnityEngine::Camera::get_main();
-    if (camera && camera->get_transform()) {
-      auto transform = camera->get_transform();
-      worldChatSettingsCameraPosition = WorldChatAnchorPosition(transform);
-      worldChatSettingsCameraRight = WorldChatHorizontalRight(transform);
-      worldChatSettingsCameraUp = UnityEngine::Vector3(0.0f, 1.0f, 0.0f);
-      worldChatSettingsCameraForward = WorldChatHorizontalForward(transform);
-      worldChatSettingsCameraRotation = WorldChatHorizontalCameraRotation(transform);
-      worldChatSettingsPoseCaptured = true;
-    }
-    ApplyQuestDarkBackground(worldChatSettingsModal->get_gameObject(),
-        UnityEngine::Color(0.018f, 0.028f, 0.060f, 0.98f));
-    worldChatSettingsModal->Show();
-    return;
-  }
   LoadWorldChatSettings();
-  auto camera = UnityEngine::Camera::get_main();
-  if (camera && camera->get_transform()) {
-    auto transform = camera->get_transform();
-    worldChatSettingsCameraPosition = WorldChatAnchorPosition(transform);
-    worldChatSettingsCameraRight = WorldChatHorizontalRight(transform);
-    worldChatSettingsCameraUp = UnityEngine::Vector3(0.0f, 1.0f, 0.0f);
-    worldChatSettingsCameraForward = WorldChatHorizontalForward(transform);
-    worldChatSettingsCameraRotation = WorldChatHorizontalCameraRotation(transform);
-    worldChatSettingsPoseCaptured = true;
-  }
-  worldChatSettingsModal = BSML::Lite::CreateModal(
-      mainMenuRoot, UnityEngine::Vector2(0.0f, 0.0f), UnityEngine::Vector2(58.0f, 48.0f),
-      []() { if (!worldChatProfileSwitchingModal) FinishWorldChatProfileEdit(); worldChatSettingsPoseCaptured = false; }, true);
-  if (!worldChatSettingsModal) return;
-  ApplyQuestDarkBackground(worldChatSettingsModal->get_gameObject(),
-      UnityEngine::Color(0.018f, 0.028f, 0.060f, 0.98f));
-  auto* container = BSML::Lite::CreateScrollableModalContainer(worldChatSettingsModal);
-  if (!container) {
-    worldChatSettingsModal->Hide();
-    worldChatSettingsModal = nullptr;
+  auto* container = BeginQuestSettingsSubmenu("chat", []() {
     worldChatSettingsPoseCaptured = false;
-    return;
-  }
-  ApplyQuestDarkBackground(container,
-      UnityEngine::Color(0.025f, 0.038f, 0.075f, 0.98f));
-  auto* displayLabTitle = BSML::Lite::CreateText(container, "RIFTPULSE  /  DISPLAY LAB", 3.1f, {0.0f, 19.5f}, {52.0f, 3.8f});
-  auto* displayLabSubtitle = BSML::Lite::CreateText(container, "POSITION  •  DISTANCE  •  SURFACE SIZE", 2.25f, {0.0f, 16.0f}, {52.0f, 2.8f});
-  const bool editingGameplayProfile = worldChatProfileEditMode ? worldChatProfileEditTarget : worldChatActiveGameplayProfile;
-  const auto profileLabel = editingGameplayProfile ? "EDITING: IN-GAME PROFILE" : "EDITING: LOBBY PROFILE";
-  worldChatProfileLabelText = BSML::Lite::CreateText(container, profileLabel, 2.35f,
-      {0.0f, 12.7f}, {52.0f, 2.6f});
-  BSML::Lite::CreateUIButton(container->get_transform(), "EDIT LOBBY", "PracticeButton",
-      UnityEngine::Vector2(-13.0f, 9.5f), UnityEngine::Vector2(23.0f, 3.0f),
-      []() { SelectWorldChatProfileForSettings(false); });
-  BSML::Lite::CreateUIButton(container->get_transform(), "EDIT IN-GAME", "PracticeButton",
-      UnityEngine::Vector2(13.0f, 9.5f), UnityEngine::Vector2(23.0f, 3.0f),
-      []() { SelectWorldChatProfileForSettings(true); });
-  BSML::Lite::CreateSliderSetting(container, "LEFT / RIGHT  •  X", 0.05f,
-      worldChatSettings.x, -5.0f, 5.0f,
-      [](float value) { SetWorldChatPanelSetting(0, value); });
-  BSML::Lite::CreateSliderSetting(container, "UP / DOWN  •  Y", 0.05f,
-      worldChatSettings.y, -4.0f, 4.0f,
-      [](float value) { SetWorldChatPanelSetting(1, value); });
-  BSML::Lite::CreateSliderSetting(container, "DISTANCE  •  Z", 0.05f,
-      worldChatSettings.z, 0.3f, 8.0f,
-      [](float value) { SetWorldChatPanelSetting(2, value); });
-  BSML::Lite::CreateSliderSetting(container, "SURFACE WIDTH", 2.0f,
+    CloseQuestSettingsSubmenu();
+  });
+  if (!container) return;
+  ApplyQuestDarkBackground(container, UnityEngine::Color(0.025f, 0.038f, 0.075f, 0.98f));
+  BSML::Lite::CreateText(container, "RIFTPULSE  /  CHAT PANEL SETTINGS", 3.3f,
+      {0.0f, 19.0f}, {52.0f, 3.8f});
+  BSML::Lite::CreateText(container, "PANEL SIZE", 2.7f,
+      {0.0f, 15.2f}, {52.0f, 3.0f});
+  BSML::Lite::CreateSliderSetting(container, "WIDTH", 2.0f,
       worldChatSettings.width, 60.0f, 240.0f,
       [](float value) { SetWorldChatPanelSetting(3, value); });
-  BSML::Lite::CreateSliderSetting(container, "SURFACE HEIGHT", 2.0f,
+  BSML::Lite::CreateSliderSetting(container, "HEIGHT", 2.0f,
       worldChatSettings.height, 40.0f, 180.0f,
       [](float value) { SetWorldChatPanelSetting(4, value); });
   BSML::Lite::CreateSliderSetting(container, "TEXT SIZE", 0.1f,
       worldChatSettings.textSize, 1.4f, 6.0f,
       [](float value) { SetWorldChatPanelSetting(5, value); });
-  BSML::Lite::CreateSliderSetting(container, "INNER PADDING", 0.25f,
-      worldChatSettings.padding, 0.0f, 10.0f,
-      [](float value) { SetWorldChatPanelSetting(6, value); });
-  BSML::Lite::CreateSliderSetting(container, "ROTATION  •  PITCH", 1.0f,
-      worldChatSettings.rotationEuler.x, -180.0f, 180.0f,
-      [](float value) { SetWorldChatPanelSetting(7, value); });
-  BSML::Lite::CreateSliderSetting(container, "ROTATION  •  YAW", 1.0f,
-      worldChatSettings.rotationEuler.y, 0.0f, 360.0f,
-      [](float value) { SetWorldChatPanelSetting(8, value); });
-  BSML::Lite::CreateSliderSetting(container, "ROTATION  •  ROLL", 1.0f,
-      worldChatSettings.rotationEuler.z, -180.0f, 180.0f,
-      [](float value) { SetWorldChatPanelSetting(9, value); });
-  BSML::Lite::CreateText(container, "CHAT TEXT SIZE", 2.5f,
-      {0.0f, -10.5f}, {50.0f, 3.0f});
-  worldChatSizeSmallButton = BSML::Lite::CreateUIButton(container->get_transform(), "SMALL",
-      "PracticeButton", UnityEngine::Vector2(-16.0f, -14.0f), UnityEngine::Vector2(14.0f, 3.8f),
-      []() { SetWorldChatPanelSetting(5, 2.3f); RefreshWorldChatSizeButtons(); });
-  worldChatSizeNormalButton = BSML::Lite::CreateUIButton(container->get_transform(), "NORMAL",
-      "PracticeButton", UnityEngine::Vector2(0.0f, -14.0f), UnityEngine::Vector2(14.0f, 3.8f),
-      []() { SetWorldChatPanelSetting(5, 3.2f); RefreshWorldChatSizeButtons(); });
-  worldChatSizeBigButton = BSML::Lite::CreateUIButton(container->get_transform(), "BIG",
-      "PracticeButton", UnityEngine::Vector2(16.0f, -14.0f), UnityEngine::Vector2(14.0f, 3.8f),
-      []() { SetWorldChatPanelSetting(5, 4.5f); RefreshWorldChatSizeButtons(); });
-  RefreshWorldChatSizeButtons();
-  BSML::Lite::CreateText(container, "PLATFORM COLORS  /  OPEN A PICKER", 2.5f,
-      {0.0f, -18.0f}, {50.0f, 3.0f});
-  worldChatTwitchColorButton = BSML::Lite::CreateUIButton(container->get_transform(),
-      "TWITCH", "PracticeButton", UnityEngine::Vector2(-16.0f, -21.5f),
-      UnityEngine::Vector2(15.0f, 4.0f), []() { ShowWorldChatColorPicker(0); });
-  worldChatTikTokColorButton = BSML::Lite::CreateUIButton(container->get_transform(),
-      "TIKTOK", "PracticeButton", UnityEngine::Vector2(0.0f, -21.5f),
-      UnityEngine::Vector2(15.0f, 4.0f), []() { ShowWorldChatColorPicker(1); });
-  worldChatYouTubeColorButton = BSML::Lite::CreateUIButton(container->get_transform(),
-      "YOUTUBE", "PracticeButton", UnityEngine::Vector2(16.0f, -21.5f),
-      UnityEngine::Vector2(15.0f, 4.0f), []() { ShowWorldChatColorPicker(2); });
-  TintWorldChatColorButton(worldChatTwitchColorButton, worldChatSettings.twitchColor);
-  TintWorldChatColorButton(worldChatTikTokColorButton, worldChatSettings.tiktokColor);
-  TintWorldChatColorButton(worldChatYouTubeColorButton, worldChatSettings.youtubeColor);
-  BSML::Lite::CreateUIButton(container, "NAME COLORS  /  NEUTRAL ↔ CHATTER", "PracticeButton",
-      UnityEngine::Vector2(0.0f, -27.5f), UnityEngine::Vector2(48.0f, 3.4f),
-      []() {
-        worldChatSettings.nameColorMode = worldChatSettings.nameColorMode == 0 ? 1 : 0;
-        SaveWorldChatSettings();
-        worldChatNextPoll = 0.0f;
-      });
-  worldChatSettingsModal->Show();
 }
 
+static TMPro::TMP_FontAsset* worldPanelFontAsset = nullptr;
 static TMPro::TMP_FontAsset* ResolveWorldChatFont() {
+  if (worldPanelFontAsset) return worldPanelFontAsset;
+
+  // The already-rendered RiftPulse hub uses a known-good Beat Saber TMP font.
+  if (heading && heading->get_font()) {
+    worldPanelFontAsset = heading->get_font();
+    return worldPanelFontAsset;
+  }
+
+  // Font names differ between Beat Saber versions and Quest dependency sets.
+  // Prefer common readable faces, but do not reject every loaded font just
+  // because it is not named Roboto/LiberationSans/Arial.
+  auto curvedTexts = UnityEngine::Resources::FindObjectsOfTypeAll<HMUI::CurvedTextMeshPro*>();
+  for (auto* candidate : curvedTexts) {
+    if (candidate && candidate->get_font()) {
+      worldPanelFontAsset = candidate->get_font();
+      return worldPanelFontAsset;
+    }
+  }
+  auto uiTexts = UnityEngine::Resources::FindObjectsOfTypeAll<TMPro::TextMeshProUGUI*>();
+  for (auto* candidate : uiTexts) {
+    if (candidate && candidate->get_font()) {
+      worldPanelFontAsset = candidate->get_font();
+      return worldPanelFontAsset;
+    }
+  }
   auto fonts = UnityEngine::Resources::FindObjectsOfTypeAll<TMPro::TMP_FontAsset*>();
+  TMPro::TMP_FontAsset* fallback = nullptr;
   for (auto* font : fonts) {
     if (!font) continue;
+    if (!fallback) fallback = font;
     const auto name = static_cast<std::string>(font->get_name());
     if (name.find("Roboto") != std::string::npos ||
         name.find("Noto Sans") != std::string::npos ||
         name.find("Liberation") != std::string::npos ||
-        name.find("Arial") != std::string::npos) {
-      return font;
+        name.find("Arial") != std::string::npos ||
+        name.find("Teko") != std::string::npos) {
+      worldPanelFontAsset = font;
+      return worldPanelFontAsset;
     }
   }
-  if (heading && heading->get_font()) return heading->get_font();
-  return TMPro::TMP_Settings::get_defaultFontAsset();
+  if (fallback) {
+    worldPanelFontAsset = fallback;
+    return worldPanelFontAsset;
+  }
+  TMPro::TMP_FontAsset* defaultFont = TMPro::TMP_Settings::get_defaultFontAsset();
+  if (defaultFont) worldPanelFontAsset = defaultFont;
+  return worldPanelFontAsset;
 }
 
 static TMPro::TextMeshProUGUI* CreateWorldChatText(
@@ -2799,14 +2941,14 @@ static TMPro::TextMeshProUGUI* CreateWorldChatText(
   };
   auto* textObject = UnityEngine::GameObject::New_ctor(StringW(objectName), componentTypes);
   if (!textObject) return nullptr;
+  textObject->SetActive(false);
   auto* rect = textObject->GetComponent<UnityEngine::RectTransform*>();
   auto* text = textObject->GetComponent<TMPro::TextMeshProUGUI*>();
   if (!rect || !text) {
     UnityEngine::Object::Destroy(textObject);
     return nullptr;
   }
-  textObject->SetActive(true);
-  text->set_enabled(true);
+  text->set_enabled(false);
   rect->SetParent(worldChatPanel->get_rectTransform(), false);
   rect->set_anchorMin(UnityEngine::Vector2(0.5f, 0.5f));
   rect->set_anchorMax(UnityEngine::Vector2(0.5f, 0.5f));
@@ -2826,6 +2968,10 @@ static TMPro::TextMeshProUGUI* CreateWorldChatText(
   text->set_richText(true);
   text->set_raycastTarget(false);
   text->set_color(UnityEngine::Color(0.91f, 0.93f, 1.0f, 1.0f));
+  if (fontAsset) {
+    text->set_enabled(true);
+    textObject->SetActive(true);
+  }
   return text;
 }
 
@@ -2849,6 +2995,7 @@ static void DestroyWorldChatPanel(bool savePlacement) {
   worldChatLockShackleTopRect = nullptr;
   worldChatPairingPromptVisible = false;
   worldChatHasSavedPanelPose = false;
+  worldChatPoseBasisCaptured = false;
 }
 
 static void CreateQuestPlatformMark(UnityEngine::RectTransform* parent) {
@@ -2875,6 +3022,7 @@ static void CreateQuestPlatformMark(UnityEngine::RectTransform* parent) {
 }
 
 static bool CreateWorldChatPanel() {
+  if (!HasStableQuestPanelCamera()) return false;
   LoadWorldChatSettings();
   auto camera = UnityEngine::Camera::get_main();
   if (!camera || !camera->get_transform()) return false;
@@ -2882,6 +3030,11 @@ static bool CreateWorldChatPanel() {
   const auto cameraPosition = WorldChatAnchorPosition(cameraTransform);
   const auto forward = WorldChatHorizontalForward(cameraTransform);
   const auto right = WorldChatHorizontalRight(cameraTransform);
+  worldChatPoseAnchor = cameraPosition;
+  worldChatPoseRight = right;
+  worldChatPoseForward = forward;
+  worldChatPoseCameraRotation = WorldChatHorizontalCameraRotation(cameraTransform);
+  worldChatPoseBasisCaptured = true;
   const UnityEngine::Vector3 up(0.0f, 1.0f, 0.0f);
   UnityEngine::Vector3 panelPosition(
       cameraPosition.x + right.x * worldChatSettings.x + up.x * worldChatSettings.y + forward.x * worldChatSettings.z,
@@ -2901,8 +3054,9 @@ static bool CreateWorldChatPanel() {
   if (worldChatPanel->get_transform()->get_parent())
     worldChatPanel->get_transform()->SetParent(nullptr, true);
   UnityEngine::Object::DontDestroyOnLoad(worldChatPanel->get_gameObject());
-  ApplyQuestDarkBackground(worldChatPanel->get_gameObject(),
-      UnityEngine::Color(0.018f, 0.028f, 0.060f, 0.75f));
+  const auto chatPanelColor = UnityEngine::Color(0.018f, 0.028f, 0.060f, 0.96f);
+  ApplyQuestDarkBackground(worldChatPanel->get_gameObject(), chatPanelColor);
+  ApplyQuestPrefabBackground(worldChatPanel->get_transform(), chatPanelColor);
 
   auto root = worldChatPanel->get_rectTransform();
   if (!root) {
@@ -3070,11 +3224,17 @@ static std::string FormatWorldChatEntry(const std::string& provider, const std::
       + "<color=" + nameColor + "><b>" + safeSender + ":</b></color> <color=#F4F6FA><b>" + safeMessage + "</b></color>\n";
 }
 static void RenderWorldChatFeed(const std::string& response) {
-  const std::regex enabledRegex("\"chatEnabled\"\\s*:\\s*true");
-  const bool enabled = std::regex_search(response, enabledRegex);
-  worldChatModuleEnabled = enabled;
-  if (worldChatPanel) worldChatPanel->get_gameObject()->SetActive(enabled);
-  if (!enabled) return;
+  // Some API responses omit chatEnabled. In that case use the module setting
+  // already loaded from /device/settings/modules instead of treating absence
+  // as false and hiding the title, logo, and feed together.
+  const std::regex enabledRegex("\"chatEnabled\"\\s*:\\s*(true|false)");
+  std::smatch enabledMatch;
+  const bool hasEnabledField = std::regex_search(response, enabledMatch, enabledRegex);
+  worldChatModuleEnabled = hasEnabledField
+      ? enabledMatch[1].str() == "true" : chatEnabled;
+  if (worldChatPanel)
+    worldChatPanel->get_gameObject()->SetActive(worldChatModuleEnabled);
+  if (!worldChatModuleEnabled) return;
 
   std::string totalViewers = "-";
   std::smatch viewerMatch;
@@ -3154,6 +3314,8 @@ static void RenderWorldChatFeed(const std::string& response) {
       output += "No messages yet. Your chat will appear here.\n";
     }
   }
+  if (output.empty())
+    output = "No messages yet. Your chat will appear here.\n";
   SetWorldChatText(output);
 
   // Measure the completed feed before positioning logos. TMP supplies the exact
@@ -3200,7 +3362,7 @@ static void PollWorldChatPanel() {
           const auto serverSessionStart = ReadJsonStringField(body, "sessionStartedAt");
           if (!serverSessionStart.empty()) worldChatSessionStartedAt = serverSessionStart;
           RenderWorldChatFeed(body);
-          ProcessWorldChatAudioFeed(body);
+          if (moduleInstalledAudio && audioEnabled) ProcessWorldChatAudioFeed(body);
         } else if (status == 401) {
           isPaired = false;
           worldChatPairingPromptVisible = false;
@@ -3236,6 +3398,37 @@ static void UpdateWorldChatRuntime();
 
 #include "bsr_panel.inc"
 
+static void TryScheduleQuestPanelStartup() {
+  if (!isPaired || !questModuleSettingsLoaded || !worldBsrDriverObject) return;
+
+  const float now = UnityEngine::Time::get_realtimeSinceStartup();
+  if (!questPanelStartupScheduled) {
+    questPanelStartupScheduled = true;
+    // Allow the Quest XR camera and FloatingScreen prefab to settle.
+    questPanelStartupStartedAt = now + 2.5f;
+    return;
+  }
+  if (now < questPanelStartupStartedAt) return;
+  if (!HasStableQuestPanelCamera()) return;
+
+  // Optional module DSOs may register after Core and account settings. Retry
+  // each panel independently instead of completing startup before BSR loads.
+  if (moduleInstalledChat && chatEnabled && !worldChatPanelRequested) {
+    worldChatPanelRequested = true;
+    worldChatPanelReadyAt = now + 0.75f;
+    worldChatNextPoll = now;
+  }
+  if (moduleInstalledBsr && bsrEnabled && !worldBsrPanelRequested) {
+    worldBsrShowingHistory = false;
+    worldBsrPanelRequested = true;
+    worldBsrPanelReadyAt = now + 1.5f;
+    worldBsrNextPoll = now;
+  }
+  questPanelStartupCompleted =
+      (moduleInstalledChat && (!chatEnabled || worldChatPanelRequested)) &&
+      (moduleInstalledBsr && (!bsrEnabled || worldBsrPanelRequested));
+  questPanelStartupStartedAt = now;
+}
 void RiftPulse::ChatPanelDriver::Update() {
   // The BSR driver now owns the shared chat/audio update loop.
 }
@@ -3243,41 +3436,47 @@ void RiftPulse::ChatPanelDriver::Update() {
 
 
 static void UpdateWorldChatRuntime() {
-  UpdateWorldAudioRuntime();
-  if (!worldChatPanelRequested) return;
-  InitializeWorldChatPlacementProfile();
-  const bool gameplayProfile = worldChatProfileEditMode
-      ? worldChatProfileEditTarget : IsRiftPulseGameplayScene();
-  if (gameplayProfile != worldChatActiveGameplayProfile) {
-    // Save the active menu/game pose to its own profile before changing paths.
-    SaveWorldChatPlacement();
-    SaveWorldChatSettings();
-    worldChatActiveGameplayProfile = gameplayProfile;
-    worldChatSettings = WorldChatPanelSettings{};
-    worldChatSettingsLoaded = false;
-    worldChatSettingsPoseCaptured = false;
-    worldChatRotationSettingChanged = false;
-    LoadWorldChatSettings();
-    DestroyWorldChatPanel(false);
-    worldChatNextPoll = 0.0f;
-  }
+  if (!moduleInstalledChat && !moduleInstalledAudio) return;
+  if (moduleInstalledAudio && audioEnabled) UpdateWorldAudioRuntime();
 
-  // Pump completed HTTPS callbacks directly from Unity's main thread. This is
-  // the reliable fallback when SynchronizationContext.Post is not serviced.
-  // Keep the floating chat module visible while the RiftPulse dashboard is open.
-  // Its world-space surface is translucent and can still be grabbed/repositioned.
+  // TTS and Sound Alerts consume the same live feed as the visual Chat panel.
+  // Poll independently so audio continues when the panel is closed/unused.
+  if (!moduleInstalledChat) worldChatPanelRequested = false;
+  if (!worldChatPanelRequested) {
+    if (!moduleInstalledAudio || !audioEnabled) return;
+    const float now = UnityEngine::Time::get_realtimeSinceStartup();
+    if (isPaired && moduleInstalledAudio && audioEnabled) {
+      if (worldChatRequestInFlight && worldChatRequestStartedAt > 0.0f &&
+          now - worldChatRequestStartedAt > 70.0f) {
+        RecoverStaleHttpRequest();
+        worldChatRequestInFlight = false;
+        worldChatRequestStartedAt = 0.0f;
+        worldChatNextPoll = now;
+      }
+      if (now >= worldChatNextPoll) {
+        worldChatNextPoll = now + 3.0f;
+        PollWorldChatPanel();
+      }
+    }
+    return;
+  }
+  const float now = UnityEngine::Time::get_realtimeSinceStartup();
+  // One shared headset-relative Chat placement persists across lobby/gameplay.
+  // Keep the FloatingScreen alive; do not reset its settings on scene changes.
   if (worldChatNeedsReposition) {
     DestroyWorldChatPanel(false);
     std::remove(WorldChatPlacementPath().c_str());
     worldChatNeedsReposition = false;
   }
+  // Allow Beat Saber to finish replacing its camera and XR origin before the
+  // detached world-space Chat hierarchy is allocated for the new scene.
+  if (!worldChatPanel && now < worldChatPanelReadyAt) return;
   if (!worldChatPanel && !CreateWorldChatPanel()) return;
   // The dashboard may have hidden this persistent screen. Restore it when the
   // user leaves the RiftPulse ViewController, before resuming chat updates.
   if (worldChatPanel && worldChatPanel->get_gameObject())
     worldChatPanel->get_gameObject()->SetActive(worldChatModuleEnabled);
 
-  const float now = UnityEngine::Time::get_realtimeSinceStartup();
   // Persist the user's headset-relative position regularly, even while the
   // device is not paired or the feed is temporarily unavailable.
   // Poll every frame for controller movement; persistence itself is throttled
@@ -3312,21 +3511,25 @@ void RiftPulse::RequestChatPanelReposition() {
   // at comfortable height, with the visible panel face turned toward the player.
   LoadWorldChatSettings();
   worldChatSettings.x = 0.0f;
-  worldChatSettings.y = 1.1f;
-  worldChatSettings.z = 2.25f;
+  worldChatSettings.y = 4.1f;
+  worldChatSettings.z = 3.5f;
   worldChatSettings.rotationEuler = UnityEngine::Vector3(0.0f, 180.0f, 0.0f);
   worldChatSettings.rotationOffset = UnityEngine::Quaternion::get_identity();
   worldChatSettings.hasRotationOffset = false;
   worldChatSettingsPoseCaptured = false;
-  worldChatHasSavedPanelPose = false;
-  worldChatNextPlacementSave = 0.0f;
-  SaveWorldChatSettings();
+  worldChatPanelReadyAt = 0.0f;
+  worldChatNextPoll = 0.0f;
   worldChatNeedsReposition = true;
 }
 
 
 
 static void ShowWorldChatPanel() {
+  if (!moduleInstalledChat) { SetStatus("The Live Chat module is not installed."); return; }
+  if (!moduleInstalledChat || !chatEnabled) {
+    SetStatus("Install and enable the RiftPulse Chat module to open the floating Chat panel.");
+    return;
+  }
   if (!worldBsrDriverObject) {
     SetStatus("The chat runtime did not initialize. Restart Beat Saber and check the mod log.");
     return;
@@ -3361,10 +3564,10 @@ static void ChatPanelSettings_DidActivate(
   const auto profileLabel = editingGameplayProfile ? "EDITING: IN-GAME PROFILE" : "EDITING: LOBBY PROFILE";
   worldChatProfileLabelText = BSML::Lite::CreateText(container, profileLabel, 2.35f,
       {0.0f, 12.7f}, {52.0f, 2.6f});
-  BSML::Lite::CreateUIButton(container->get_transform(), "EDIT LOBBY", "PracticeButton",
+  CreateQuestUIButton(container->get_transform(), "EDIT LOBBY", "PracticeButton",
       UnityEngine::Vector2(-13.0f, 9.5f), UnityEngine::Vector2(23.0f, 3.0f),
       []() { SelectWorldChatProfileForSettings(false); });
-  BSML::Lite::CreateUIButton(container->get_transform(), "EDIT IN-GAME", "PracticeButton",
+  CreateQuestUIButton(container->get_transform(), "EDIT IN-GAME", "PracticeButton",
       UnityEngine::Vector2(13.0f, 9.5f), UnityEngine::Vector2(23.0f, 3.0f),
       []() { SelectWorldChatProfileForSettings(true); });
   BSML::Lite::CreateSliderSetting(container, "LEFT / RIGHT  •  X", 0.05f,
@@ -3399,31 +3602,31 @@ static void ChatPanelSettings_DidActivate(
       [](float value) { SetWorldChatPanelSetting(9, value); });
   BSML::Lite::CreateText(container, "CHAT TEXT SIZE", 2.5f,
       {0.0f, -10.5f}, {50.0f, 3.0f});
-  worldChatSizeSmallButton = BSML::Lite::CreateUIButton(container->get_transform(), "SMALL",
+  worldChatSizeSmallButton = CreateQuestUIButton(container->get_transform(), "SMALL",
       "PracticeButton", UnityEngine::Vector2(-16.0f, -14.0f), UnityEngine::Vector2(14.0f, 3.8f),
       []() { SetWorldChatPanelSetting(5, 2.3f); RefreshWorldChatSizeButtons(); });
-  worldChatSizeNormalButton = BSML::Lite::CreateUIButton(container->get_transform(), "NORMAL",
+  worldChatSizeNormalButton = CreateQuestUIButton(container->get_transform(), "NORMAL",
       "PracticeButton", UnityEngine::Vector2(0.0f, -14.0f), UnityEngine::Vector2(14.0f, 3.8f),
       []() { SetWorldChatPanelSetting(5, 3.2f); RefreshWorldChatSizeButtons(); });
-  worldChatSizeBigButton = BSML::Lite::CreateUIButton(container->get_transform(), "BIG",
+  worldChatSizeBigButton = CreateQuestUIButton(container->get_transform(), "BIG",
       "PracticeButton", UnityEngine::Vector2(16.0f, -14.0f), UnityEngine::Vector2(14.0f, 3.8f),
       []() { SetWorldChatPanelSetting(5, 4.5f); RefreshWorldChatSizeButtons(); });
   RefreshWorldChatSizeButtons();
   BSML::Lite::CreateText(container, "PLATFORM COLORS  /  OPEN A PICKER", 2.5f,
       {0.0f, -18.0f}, {50.0f, 3.0f});
-  worldChatTwitchColorButton = BSML::Lite::CreateUIButton(container->get_transform(),
+  worldChatTwitchColorButton = CreateQuestUIButton(container->get_transform(),
       "TWITCH", "PracticeButton", UnityEngine::Vector2(-16.0f, -21.5f),
       UnityEngine::Vector2(15.0f, 4.0f), []() { ShowWorldChatColorPicker(0); });
-  worldChatTikTokColorButton = BSML::Lite::CreateUIButton(container->get_transform(),
+  worldChatTikTokColorButton = CreateQuestUIButton(container->get_transform(),
       "TIKTOK", "PracticeButton", UnityEngine::Vector2(0.0f, -21.5f),
       UnityEngine::Vector2(15.0f, 4.0f), []() { ShowWorldChatColorPicker(1); });
-  worldChatYouTubeColorButton = BSML::Lite::CreateUIButton(container->get_transform(),
+  worldChatYouTubeColorButton = CreateQuestUIButton(container->get_transform(),
       "YOUTUBE", "PracticeButton", UnityEngine::Vector2(16.0f, -21.5f),
       UnityEngine::Vector2(15.0f, 4.0f), []() { ShowWorldChatColorPicker(2); });
   TintWorldChatColorButton(worldChatTwitchColorButton, worldChatSettings.twitchColor);
   TintWorldChatColorButton(worldChatTikTokColorButton, worldChatSettings.tiktokColor);
   TintWorldChatColorButton(worldChatYouTubeColorButton, worldChatSettings.youtubeColor);
-  BSML::Lite::CreateUIButton(container, "NAME COLORS  /  NEUTRAL ↔ CHATTER", "PracticeButton",
+  CreateQuestUIButton(container, "NAME COLORS  /  NEUTRAL ↔ CHATTER", "PracticeButton",
       UnityEngine::Vector2(0.0f, -27.5f), UnityEngine::Vector2(48.0f, 3.4f),
       []() {
         worldChatSettings.nameColorMode = worldChatSettings.nameColorMode == 0 ? 1 : 0;
@@ -3432,22 +3635,69 @@ static void ChatPanelSettings_DidActivate(
       });
 }
 
-MOD_EXTERN_FUNC void late_load() noexcept {
-  BSML::Init();
-  BSML::LateInit();
-  BSML::Register::RegisterMainMenuViewControllerMethod(
-      "RiftPulse", "RiftPulse", "Connect Quest to RiftPulse",
-      BuildRiftPulseMenu);
+static UnityEngine::Events::UnityAction* deferredQuestStartupAction = nullptr;
+static Il2CppGCHandle deferredQuestStartupActionHandle = nullptr;
+static int deferredQuestStartupStableFrames = 0;
+static bool deferredQuestStartupComplete = false;
 
-  // Register and attach persistent Unity drivers once during mod initialization.
-  // Dashboard buttons only request actions; they never register types or AddComponent.
+// Scotland2 late_load can run before Unity has a live scene and XR camera.
+// Delay persistent driver creation until Unity is actively rendering safely.
+static void RunDeferredQuestStartup() {
+  if (deferredQuestStartupComplete) return;
   try {
-    EnsureQuestCustomTypesRegistered();
+    if (!UnityEngine::Application::get_isPlaying()) return;
+    if (UnityEngine::SceneManagement::SceneManager::get_sceneCount() <= 0) return;
+    auto camera = UnityEngine::Camera::get_main();
+    if (!camera || !camera->get_transform()) return;
+    if (++deferredQuestStartupStableFrames < 4) return;
     EnsureBsrPanelDriver();
-
+    if (!worldBsrDriverObject) {
+      deferredQuestStartupStableFrames = 0;
+      return;
+    }
+    pairingResumePending = true;    deferredQuestStartupComplete = true;
+    auto* callback = deferredQuestStartupAction;
+    deferredQuestStartupAction = nullptr;
+    if (callback) UnityEngine::Application::remove_onBeforeRender(callback);
+    if (deferredQuestStartupActionHandle) {
+      i2c::functions::gchandle_free(deferredQuestStartupActionHandle);
+      deferredQuestStartupActionHandle = nullptr;
+    }
   } catch (...) {
-    // Keep the dashboard available if an optional runtime cannot initialize.
+    // Retry on a later render; never let initialization exceptions escape.
+    deferredQuestStartupStableFrames = 0;
   }
-
-  // Panel settings open from buttons inside RiftPulse; no extra mod-menu entry.
 }
+
+static void ScheduleDeferredQuestStartup() {
+  if (deferredQuestStartupAction || deferredQuestStartupComplete) return;
+  try {
+    deferredQuestStartupAction =
+        custom_types::MakeDelegate<UnityEngine::Events::UnityAction*>(
+            std::function<void()>([]() { RunDeferredQuestStartup(); }));
+    if (deferredQuestStartupAction) {
+      deferredQuestStartupActionHandle = i2c::functions::gchandle_new(
+          reinterpret_cast<Il2CppObject*>(deferredQuestStartupAction), false);
+      if (deferredQuestStartupActionHandle)
+        UnityEngine::Application::add_onBeforeRender(deferredQuestStartupAction);
+      else
+        deferredQuestStartupAction = nullptr;
+    }
+  } catch (...) {
+    deferredQuestStartupAction = nullptr;
+  }
+}
+MOD_EXTERN_FUNC void late_load() noexcept {
+  try {
+    i2c::functions::initialize();
+    EnsureQuestCustomTypesRegistered();
+    BSML::Init();
+    BSML::LateInit();
+    BSML::Register::RegisterMainMenuViewControllerMethod("RiftPulse", "RiftPulse", "Connect Quest to RiftPulse", BuildRiftPulseMenu);
+    ScheduleDeferredQuestStartup();
+  } catch (...) {
+    // Fail closed rather than registering callbacks with incomplete types.
+    return;
+  }
+}
+                                                                                                                                                                                                                                                                                                                                                                                           

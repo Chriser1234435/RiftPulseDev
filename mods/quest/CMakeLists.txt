@@ -77,3 +77,15 @@ RECURSE_FILES(src_inline_hook_beatsaber_hook_local_extra_cpp ${EXTERN_DIR}/inclu
 
 target_sources(${COMPILE_ID} PRIVATE ${src_inline_hook_beatsaber_hook_local_extra_c})
 target_sources(${COMPILE_ID} PRIVATE ${src_inline_hook_beatsaber_hook_local_extra_cpp})
+# RiftPulse optional module shared libraries. Core remains the only menu/pairing dependency.
+foreach(RIFTPULSE_MODULE IN ITEMS chat bsr audio)
+    add_library(riftpulse-${RIFTPULSE_MODULE} SHARED
+        ${CMAKE_CURRENT_SOURCE_DIR}/modules/${RIFTPULSE_MODULE}_module.cpp)
+    target_include_directories(riftpulse-${RIFTPULSE_MODULE} PRIVATE
+        ${INCLUDE_DIR} ${SHARED_DIR} ${EXTERN_DIR}/includes)
+    target_compile_options(riftpulse-${RIFTPULSE_MODULE} PRIVATE
+        -frtti -fexceptions -fvisibility=hidden -fPIE -fPIC)
+    target_link_libraries(riftpulse-${RIFTPULSE_MODULE} PRIVATE -llog z -ldl)
+    set_target_properties(riftpulse-${RIFTPULSE_MODULE} PROPERTIES
+        OUTPUT_NAME "riftpulse-${RIFTPULSE_MODULE}")
+endforeach()

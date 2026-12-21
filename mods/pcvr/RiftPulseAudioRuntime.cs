@@ -7,6 +7,7 @@ using System.Globalization;
 using System.Net.Http;
 using System.Net.Http.Headers;
 using System.Speech.Synthesis;
+using Newtonsoft.Json;
 using System.Text.RegularExpressions;
 using System.Threading.Tasks;
 using UnityEngine;
@@ -41,8 +42,9 @@ namespace RiftPulse.Pcvr
         private static string _lastTtsPreviewId = "";
         private static bool _soundPreviewBaseline;
         private static string _lastSoundPreviewId = "";
+        private static float _nextFeedWarningAt;
 
-        #pragma warning disable CS0649 // JsonUtility populates these DTO fields by reflection.
+        #pragma warning disable CS0649 // Json.NET populates these DTO fields by reflection.
         [Serializable] private sealed class FeedEnvelope { public FeedMessage[]? messages; }
         [Serializable] private sealed class FeedMessage
         {
@@ -134,6 +136,11 @@ namespace RiftPulse.Pcvr
 
         internal static void Update()
         {
+            // Create sources before draining completed callbacks, so initial
+            // previews and first live events cannot be discarded while null.
+            if (_alertSource == null) _alertSource = CreateAudioSource("RiftPulse Event Audio");
+            if (_ttsSource == null) _ttsSource = CreateAudioSource("RiftPulse Text To Speech");
+
             while (PendingMainThread.TryDequeue(out var action))
             {
                 try { action(); }
@@ -142,17 +149,36 @@ namespace RiftPulse.Pcvr
 
             if (Time.realtimeSinceStartup >= _nextConfigRefreshAt && !_configRequestInFlight)
                 _ = RefreshConfigAsync();
-
-            if (_alertSource == null) _alertSource = CreateAudioSource("RiftPulse Event Audio");
-            if (_ttsSource == null) _ttsSource = CreateAudioSource("RiftPulse Text To Speech");
         }
 
         internal static void ProcessFeed(string json)
         {
             FeedEnvelope? feed;
-            try { feed = JsonUtility.FromJson<FeedEnvelope>(json); }
-            catch { return; }
-            if (feed?.messages == null) return;
+            try
+            {
+                // Newtonsoft handles the full device-feed payload consistently;
+                // Unity JsonUtility silently drops unsupported nested payloads.
+                feed = JsonConvert.DeserializeObject<FeedEnvelope>(json);
+            }
+            catch (Exception exception)
+            {
+                if (Time.realtimeSinceStartup >= _nextFeedWarningAt)
+                {
+                    _nextFeedWarningAt = Time.realtimeSinceStartup + 15f;
+                    Debug.LogWarning("[RiftPulse] PCVR audio could not parse the device feed: " + exception.Message);
+                }
+                return;
+            }
+
+            if (feed?.messages == null)
+            {
+                if (Time.realtimeSinceStartup >= _nextFeedWarningAt)
+                {
+                    _nextFeedWarningAt = Time.realtimeSinceStartup + 15f;
+                    Debug.LogWarning("[RiftPulse] PCVR audio feed did not contain a messages array.");
+                }
+                return;
+            }
 
             // The first poll is a baseline. Never replay old messages when a mod
             // starts, a panel is recreated, or a user changes chat appearance.
@@ -164,14 +190,17 @@ namespace RiftPulse.Pcvr
                     RememberMessage(message.id);
                 }
                 _feedBaseline = true;
+                Debug.Log("[RiftPulse] PCVR audio feed baseline established (" + feed.messages.Length + " existing messages).");
                 return;
             }
 
             // The API returns newest-first; process the new arrivals oldest-first.
+            var processed = 0;
             foreach (var message in feed.messages.Reverse())
             {
                 if (message == null || string.IsNullOrWhiteSpace(message.id) || SeenFeedIds.Contains(message.id)) continue;
                 RememberMessage(message.id);
+                processed++;
                 if (_config?.config?.defaults == null)
                 {
                     if (WaitingForConfig.Count >= 32) WaitingForConfig.Dequeue();
@@ -179,6 +208,9 @@ namespace RiftPulse.Pcvr
                 }
                 else ProcessNewMessage(message);
             }
+
+            if (processed > 0)
+                Debug.Log("[RiftPulse] PCVR audio received " + processed + " new feed message(s).");
         }
 
         private static void RememberMessage(string? id)
@@ -204,10 +236,12 @@ namespace RiftPulse.Pcvr
                     {
                         if (!response.IsSuccessStatusCode)
                         {
+                            var status = (int)response.StatusCode;
                             var retryDelay = response.StatusCode == System.Net.HttpStatusCode.Unauthorized ? 10f : 30f;
                             PendingMainThread.Enqueue(() => {
                                 _configRequestInFlight = false;
                                 _nextConfigRefreshAt = Time.realtimeSinceStartup + retryDelay;
+                                Debug.LogWarning("[RiftPulse] PCVR audio config request returned HTTP " + status + ".");
                             });
                             return;
                         }
@@ -216,11 +250,12 @@ namespace RiftPulse.Pcvr
                     }
                 }
             }
-            catch
+            catch (Exception exception)
             {
                 PendingMainThread.Enqueue(() => {
                     _configRequestInFlight = false;
                     _nextConfigRefreshAt = Time.realtimeSinceStartup + 30f;
+                    Debug.LogWarning("[RiftPulse] PCVR audio config request failed: " + exception.Message);
                 });
             }
         }
@@ -229,9 +264,20 @@ namespace RiftPulse.Pcvr
         {
             try
             {
-                _config = JsonUtility.FromJson<AudioConfigEnvelope>(json);
+                _config = JsonConvert.DeserializeObject<AudioConfigEnvelope>(json);
             }
-            catch { _config = null; }
+            catch (Exception exception)
+            {
+                _config = null;
+                Debug.LogWarning("[RiftPulse] PCVR audio config could not be parsed: " + exception.Message);
+            }
+            if (_config?.config?.defaults == null)
+                Debug.LogWarning("[RiftPulse] PCVR audio config loaded without a defaults profile.");
+            else
+                Debug.Log("[RiftPulse] PCVR audio config ready; moduleEnabled=" + _config.moduleEnabled +
+                    ", TTS=" + (_config.config.defaults.tts?.enabled ?? false) +
+                    ", soundAlerts=" + (_config.config.defaults.soundAlerts?.enabled ?? false) +
+                    ", assets=" + (_config.assets?.Length ?? 0) + ".");
             _configRequestInFlight = false;
             _nextConfigRefreshAt = Time.realtimeSinceStartup + 5f;
 
@@ -366,6 +412,7 @@ namespace RiftPulse.Pcvr
             var pitch = Mathf.Clamp(settings.pitch, 0.5f, 2f);
             var volume = Mathf.Clamp01(settings.volume);
             var voice = settings.voice ?? "default";
+            var speechRate = Math.Max(-10, Math.Min(10, (int)Math.Round((rate - 1f) * 8f)));
 
             _ = Task.Run(() =>
             {
@@ -375,7 +422,7 @@ namespace RiftPulse.Pcvr
                     using (var synthesizer = new SpeechSynthesizer())
                     using (var stream = new MemoryStream())
                     {
-                        synthesizer.Rate = Mathf.Clamp(Mathf.RoundToInt((rate - 1f) * 8f), -10, 10);
+                        synthesizer.Rate = speechRate;
                         synthesizer.Volume = 100;
                         if (!string.IsNullOrWhiteSpace(voice) && !string.Equals(voice, "default", StringComparison.OrdinalIgnoreCase))
                         {
@@ -487,7 +534,7 @@ namespace RiftPulse.Pcvr
                     {
                         if (!response.IsSuccessStatusCode) throw new InvalidOperationException("Audio download returned HTTP " + (int)response.StatusCode);
                         var json = await response.Content.ReadAsStringAsync().ConfigureAwait(false);
-                        var envelope = JsonUtility.FromJson<AudioBinaryEnvelope>(json);
+                        var envelope = JsonConvert.DeserializeObject<AudioBinaryEnvelope>(json);
                         var contentBase64 = envelope?.contentBase64;
                         if (string.IsNullOrWhiteSpace(contentBase64)) throw new InvalidDataException("The sound file response was empty.");
                         var bytes = Convert.FromBase64String(contentBase64);
@@ -608,6 +655,7 @@ namespace RiftPulse.Pcvr
             var pitch = Mathf.Clamp(settings.pitch, 0.5f, 2f);
             var volume = Mathf.Clamp01(settings.volume);
             var voice = settings.voice ?? "default";
+            var speechRate = Math.Max(-10, Math.Min(10, (int)Math.Round((rate - 1f) * 8f)));
 
             // The preview is synthesized and played by Beat Saber itself. It
             // does not require the website dashboard to remain open.
@@ -619,7 +667,7 @@ namespace RiftPulse.Pcvr
                     using (var synthesizer = new SpeechSynthesizer())
                     using (var stream = new MemoryStream())
                     {
-                        synthesizer.Rate = Mathf.Clamp(Mathf.RoundToInt((rate - 1f) * 8f), -10, 10);
+                        synthesizer.Rate = speechRate;
                         synthesizer.Volume = 100;
                         if (!string.IsNullOrWhiteSpace(voice) &&
                             !string.Equals(voice, "default", StringComparison.OrdinalIgnoreCase))
@@ -740,7 +788,7 @@ namespace RiftPulse.Pcvr
                 {
                     if (!response.IsSuccessStatusCode) throw new InvalidOperationException("Sound download failed (HTTP " + (int)response.StatusCode + ").");
                     var json = await response.Content.ReadAsStringAsync().ConfigureAwait(false);
-                    var envelope = JsonUtility.FromJson<AudioBinaryEnvelope>(json);
+                    var envelope = JsonConvert.DeserializeObject<AudioBinaryEnvelope>(json);
                     var contentBase64 = envelope?.contentBase64;
                     if (string.IsNullOrWhiteSpace(contentBase64)) return;
                     var bytes = System.Convert.FromBase64String(contentBase64);

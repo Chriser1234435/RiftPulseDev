@@ -1,4 +1,4 @@
-RIFTPULSE PCVR 0.7.2 - MODULAR INSTALL
+RIFTPULSE PCVR 0.8.4 - MODULAR INSTALL
 
 Supported game: Beat Saber PCVR 1.40.8
 
@@ -7,10 +7,12 @@ Plugins contains:
 - RiftPulse.Pcvr.Chat.dll  - Live Chat
 - RiftPulse.Pcvr.Bsr.dll   - Song Requests
 - RiftPulse.Pcvr.Audio.dll - Audio & Events
+- System.Speech.dll        - Windows speech synthesis dependency for Audio & Events
 
-All four assemblies embed their own BSIPA manifest. There are no loose manifest
-files in this package. Do not add separate manifest.json or .manifest.json
-files to Plugins; duplicate metadata can prevent a plugin entry point from loading.
+All four plugin assemblies embed their own BSIPA manifest. The Audio module's
+System.Speech.dll dependency is included beside the plugin. There are no loose
+manifest sidecars in this package. Do not add separate manifest.json or
+.manifest.json files to Plugins; duplicate metadata can prevent a plugin entry point from loading.
 
 EASY INSTALL - COPY THE PLUGINS FOLDER
 1. Fully close Beat Saber.

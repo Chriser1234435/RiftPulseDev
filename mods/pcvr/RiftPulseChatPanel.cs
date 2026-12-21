@@ -3,6 +3,7 @@ using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
+using System.Linq;
 using System.Net.Http;
 using System.Reflection;
 using System.Runtime.CompilerServices;
@@ -11,6 +12,7 @@ using System.Text.RegularExpressions;
 using System.Threading.Tasks;
 using BeatSaberMarkupLanguage.FloatingScreen;
 using HMUI;
+using Newtonsoft.Json.Linq;
 using TMPro;
 using UnityEngine;
 using UnityEngine.SceneManagement;
@@ -534,7 +536,13 @@ namespace RiftPulse.Pcvr
         private float _nextPosePersistAt;
         private bool _chatEnabled = true;
         private readonly ConcurrentQueue<Action> _pendingUiActions = new ConcurrentQueue<Action>();
+        // Keep the newest response for panel recreation separate from the last
+        // response actually rendered. AcceptFeed caches before Update drains the
+        // UI queue, so comparing against _lastFeedJson would suppress every poll.
         private string _lastFeedJson = string.Empty;
+        private string _lastRenderedFeedJson = string.Empty;
+        private float _nextPanelCreateAttemptAt;
+        private bool _loggedBsmlNotReady;
 
         internal void ReapplyLastFeed()
         {
@@ -750,7 +758,32 @@ namespace RiftPulse.Pcvr
             }
             if (_panel == null)
             {
-                if (!CreatePanel()) return;
+                var now = Time.realtimeSinceStartup;
+                if (now < _nextPanelCreateAttemptAt) return;
+                _nextPanelCreateAttemptAt = now + 1.0f;
+
+                if (!RiftPulseBsmlReadiness.IsReady)
+                {
+                    if (!_loggedBsmlNotReady)
+                    {
+                        Debug.Log("[RiftPulse] Chat panel is waiting for Beat Saber/BSML dependency injection to finish.");
+                        _loggedBsmlNotReady = true;
+                    }
+                    return;
+                }
+
+                _loggedBsmlNotReady = false;
+                try
+                {
+                    if (!CreatePanel()) return;
+                }
+                catch (Exception exception)
+                {
+                    _nextPanelCreateAttemptAt = Time.realtimeSinceStartup + 2.0f;
+                    Debug.LogWarning("[RiftPulse] Chat panel creation was deferred and will retry: " + exception.Message);
+                    return;
+                }
+
                 if (!string.IsNullOrEmpty(_lastFeedJson))
                     RenderFeed(_lastFeedJson, force: true);
             }
@@ -872,6 +905,9 @@ namespace RiftPulse.Pcvr
 
         private bool CreatePanel()
         {
+            // BSML FloatingScreen requires its Zenject container before injection.
+            if (!RiftPulseBsmlReadiness.IsReady) return false;
+
             // Do not place the chat panel against the temporary camera pose
             // Beat Saber exposes while the XR tracking origin is initializing.
             if (!RiftPulsePcvrPlacementReadiness.TryGetReadyCamera(out var camera))
@@ -1369,8 +1405,9 @@ namespace RiftPulse.Pcvr
             json ??= string.Empty;
             // The device endpoint is polled on a timer. If its feed has not changed,
             // avoid clearing/recreating every message logo and rebuilding TMP text.
-            if (!force && string.Equals(_lastFeedJson, json, StringComparison.Ordinal)) return;
+            if (!force && string.Equals(_lastRenderedFeedJson, json, StringComparison.Ordinal)) return;
             _lastFeedJson = json;
+            _lastRenderedFeedJson = json;
             RiftPulseModuleRegistry.Audio?.ProcessFeed(json);
             var enabledMatch = Regex.Match(json, "\\\"chatEnabled\\\"\\s*:\\s*(true|false)");
             _chatEnabled = RiftPulseChatPanelPreferences.Enabled &&
@@ -1393,44 +1430,55 @@ namespace RiftPulse.Pcvr
             var output = new StringBuilder();
             var messageIconRows = new List<Tuple<string, int, int>>();
 
-            var messagesStart = json.IndexOf("\"messages\"", StringComparison.Ordinal);
-            var arrayStart = messagesStart < 0 ? -1 : json.IndexOf('[', messagesStart);
-            var arrayEnd = arrayStart < 0 ? -1 : FindMatchingArrayEnd(json, arrayStart);
-            if (arrayStart >= 0 && arrayEnd > arrayStart)
+            JArray? messageArray = null;
+            try
             {
-                var cursor = arrayStart + 1;
+                messageArray = JObject.Parse(json)["messages"] as JArray;
+            }
+            catch (Exception exception)
+            {
+                Debug.LogWarning("[RiftPulse] Could not parse the PCVR chat feed JSON: " + exception.Message);
+            }
+
+            if (messageArray != null)
+            {
                 var chatEntries = new List<Tuple<DateTime, string, string, int>>();
-                while (cursor < arrayEnd)
+                foreach (var token in messageArray.OfType<JObject>())
                 {
-                    while (cursor < arrayEnd && (char.IsWhiteSpace(json[cursor]) || json[cursor] == ','))
-                        cursor++;
-                    var objectStart = json.IndexOf('{', cursor);
-                    if (objectStart < 0 || objectStart >= arrayEnd) break;
-                    var objectEnd = FindMatchingObjectEnd(json, objectStart);
-                    if (objectEnd < 0 || objectEnd > arrayEnd) break;
-                    var item = json.Substring(objectStart, objectEnd - objectStart + 1);
-                    cursor = objectEnd + 1;
-                    var sender = ReadString(item, "displayName");
-                    if (sender.Length == 0) sender = ReadString(item, "senderName");
-                    var message = ReadString(item, "text");
-                    var timestamp = ReadString(item, "receivedAt");
-                    if (timestamp.Length == 0) timestamp = ReadString(item, "sentAt");
-                    // Do not gate live chat by the headset/PC clock. The API owns receivedAt;
-                    // local clock drift can otherwise discard every legitimate incoming message.
+                    // Parse the JSON object directly: nested badges and escaped message text
+                    // must not cause a valid live message to be skipped by raw-text scanning.
+                    var sender = token.Value<string>("displayName")
+                        ?? token.Value<string>("senderName")
+                        ?? token.Value<string>("actorName")
+                        ?? string.Empty;
+                    var message = token.Value<string>("text")
+                        ?? token.Value<string>("message")
+                        ?? string.Empty;
+                    var timestamp = token.Value<string>("receivedAt")
+                        ?? token.Value<string>("sentAt")
+                        ?? string.Empty;
                     if (sender.Length == 0 || message.Length == 0) continue;
+
                     DateTime messageTime;
-                    if (!DateTime.TryParse(timestamp, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal, out messageTime))
-                        messageTime = DateTime.UtcNow; // display ordering only; never discard chat due to device clock drift
-                    var provider = ReadString(item, "provider");
-                    var eventKind = ReadString(item, "eventKind");
-                    var isModerator = Regex.IsMatch(item, "\"moderator\"\\s*:\\s*true", RegexOptions.IgnoreCase);
-                    var isBroadcaster = Regex.IsMatch(item, "\"(?:broadcaster|isBroadcaster)\"\\s*:\\s*true", RegexOptions.IgnoreCase);
+                    if (!DateTime.TryParse(timestamp, CultureInfo.InvariantCulture,
+                        DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal, out messageTime))
+                        messageTime = DateTime.UtcNow;
+
+                    var provider = token.Value<string>("provider") ?? string.Empty;
+                    var eventKind = token.Value<string>("eventKind") ?? string.Empty;
+                    var badges = token["badges"] as JObject;
+                    var isModerator = token.Value<bool?>("moderator") == true
+                        || badges?.Value<bool?>("moderator") == true;
+                    var isBroadcaster = token.Value<bool?>("broadcaster") == true
+                        || token.Value<bool?>("isBroadcaster") == true;
+
                     if (!string.IsNullOrEmpty(eventKind) && !ShouldDisplayEvent(eventKind)) continue;
                     if (IsCommandMessage(message) && !IsModerationKey(message))
                     {
                         if (isBroadcaster && RiftPulseChatPanelPreferences.FilterBroadcasterCommands) continue;
                         if (!isBroadcaster && !isModerator && RiftPulseChatPanelPreferences.FilterViewersCommands) continue;
                     }
+
                     var entry = FormatFeedEntry(provider, eventKind, sender, message, isModerator);
                     var feedWidth = Mathf.Max(22f, RiftPulseChatPanelPreferences.Width
                         - RiftPulseChatPanelPreferences.Padding * 2f - 3.4f);
@@ -1440,16 +1488,13 @@ namespace RiftPulse.Pcvr
                     var estimatedLines = Mathf.Max(1, Mathf.CeilToInt(contentLength / charsPerLine));
                     chatEntries.Add(Tuple.Create(messageTime, provider, entry, estimatedLines));
                 }
+
                 chatEntries.Sort((left, right) => left.Item1.CompareTo(right.Item1));
-                // Show only the ten newest complete chat messages/events; long
-                // messages wrap instead of being clipped or cut to fit one row.
                 if (chatEntries.Count > 10) chatEntries.RemoveRange(0, chatEntries.Count - 10);
-                var innerWidth = Mathf.Max(24f, RiftPulseChatPanelPreferences.Width - RiftPulseChatPanelPreferences.Padding * 2f - 3.4f);
-                var charsPerMessageLine = Mathf.Max(24f, innerWidth * 0.62f / Mathf.Max(1f, RiftPulseChatPanelPreferences.TextSize / 3.5f));
-                var innerHeight = Mathf.Max(1f, RiftPulseChatPanelPreferences.Height - 16f - RiftPulseChatPanelPreferences.Padding * 2f);
-                var availableLines = Mathf.Max(1f, innerHeight / Mathf.Max(1.4f, RiftPulseChatPanelPreferences.TextSize * 1.2f));
-                // Keep the newest complete messages based on their own wrapped-line
-                // estimates, trimming old messages from the top of the feed.
+                var innerHeight = Mathf.Max(1f, RiftPulseChatPanelPreferences.Height
+                    - 16f - RiftPulseChatPanelPreferences.Padding * 2f);
+                var availableLines = Mathf.Max(1f, innerHeight
+                    / Mathf.Max(1.4f, RiftPulseChatPanelPreferences.TextSize * 1.2f));
                 var usedLines = 0;
                 var firstVisible = chatEntries.Count;
                 for (var i = chatEntries.Count - 1; i >= 0; i--)
@@ -1460,8 +1505,8 @@ namespace RiftPulse.Pcvr
                     firstVisible = i;
                 }
                 if (firstVisible > 0) chatEntries.RemoveRange(0, firstVisible);
-                // Keep only the newest messages, then honor the user's chosen ordering.
                 if (RiftPulseChatPanelPreferences.ReverseChatOrder) chatEntries.Reverse();
+
                 var sourceCharacterOffset = 0;
                 foreach (var entry in chatEntries)
                 {
@@ -1470,10 +1515,7 @@ namespace RiftPulse.Pcvr
                     messageIconRows.Add(Tuple.Create(entry.Item2, start, sourceCharacterOffset));
                     output.Append(entry.Item3);
                 }
-                if (chatEntries.Count == 0)
-                {
-                    output.AppendLine("Waiting for live messages...");
-                }
+                if (chatEntries.Count == 0) output.AppendLine("Waiting for live messages...");
             }
             else
             {

@@ -67,7 +67,7 @@ class FakeStatement implements D1PreparedStatement {
       return digest === this.db.deviceCredentialDigest ? ({ accountId: this.db.deviceAccountId } as T) : null;
     }
     if (q.includes("select enabled from module_settings")) {
-      const [moduleKey] = this.values as [string];
+      const moduleKey = q.includes("'tts-sound-alerts'") ? "tts-sound-alerts" : "chat";
       return ({ enabled: this.db.moduleSettings.get(moduleKey)?.enabled ?? 1 } as T);
     }
     if (q.includes("select beatsaver_key as beatsaverkey, song_name as songname from song_requests")) {
@@ -210,6 +210,7 @@ test("serves current PCVR and Quest releases plus legacy Quest QMODs as binary d
   const payload = "riftpulse-test-package";
   const requestedPaths: string[] = [];
   const bindings: Env = {
+    DEVELOPER_EMAILS: "preview@example.com",
     ASSETS: {
       fetch: async request => {
         requestedPaths.push(new URL(request.url).pathname);
@@ -218,11 +219,61 @@ test("serves current PCVR and Quest releases plus legacy Quest QMODs as binary d
     },
   };
   const filenames = [
+    "RiftPulse.Pcvr-0.7.0.zip",
+    "RiftPulse-PCVR-0.7.0-Bundle.zip",
+    "RiftPulse.Pcvr-Core-0.7.0.zip",
+    "RiftPulse.Pcvr-Chat-0.7.0.zip",
+    "RiftPulse.Pcvr-BSR-0.7.0.zip",
+    "RiftPulse.Pcvr-Audio-0.7.0.zip",
+    "RiftPulse-Quest-1.40.8-Modular-0.7.0.zip",
+    "RiftPulse-Quest-1.45.3-Modular-0.7.0.zip",
+    "RiftPulse-Quest-1.40.8-Core-0.7.0.qmod",
+    "RiftPulse-Quest-1.40.8-CHAT-0.7.0.qmod",
+    "RiftPulse-Quest-1.40.8-BSR-0.7.0.qmod",
+    "RiftPulse-Quest-1.40.8-AUDIO-0.7.0.qmod",
+    "RiftPulse-Quest-1.45.3-Core-0.7.0.qmod",
+    "RiftPulse-Quest-1.45.3-CHAT-0.7.0.qmod",
+    "RiftPulse-Quest-1.45.3-BSR-0.7.0.qmod",
+    "RiftPulse-Quest-1.45.3-AUDIO-0.7.0.qmod",
+    "RiftPulse.Quest-1.45.3.qmod",
     "RiftPulse.Pcvr-0.4.3.zip",
     "RiftPulse.Pcvr-0.4.5.zip",
     "RiftPulse.Pcvr-0.4.10.zip",
+    "RiftPulse.Pcvr-0.5.0.zip",
+    "RiftPulse.Pcvr-0.6.6.zip",
+    "RiftPulse-PCVR-0.6.6-Bundle.zip",
+    "RiftPulse.Pcvr-Core-0.6.6.zip",
+    "RiftPulse.Pcvr-Chat-0.6.6.zip",
+    "RiftPulse.Pcvr-BSR-0.6.6.zip",
+    "RiftPulse.Pcvr-Audio-0.6.6.zip",    "RiftPulse.Pcvr-0.6.3.zip",
+    "RiftPulse-PCVR-0.6.3-Bundle.zip",
+    "RiftPulse.Pcvr-Core-0.6.3.zip",
+    "RiftPulse.Pcvr-Chat-0.6.3.zip",
+    "RiftPulse.Pcvr-BSR-0.6.3.zip",
+    "RiftPulse.Pcvr-Audio-0.6.3.zip",    "RiftPulse.Pcvr-0.6.0.zip",
+    "RiftPulse-PCVR-0.6.0-Bundle.zip",
+    "RiftPulse-Quest-1.40.8-Modular-0.6.6.zip",
+    "RiftPulse-Quest-1.45.3-Modular-0.6.6.zip",
+    "RiftPulse-Quest-1.40.8-Core-0.6.6.qmod",
+    "RiftPulse-Quest-1.40.8-CHAT-0.6.6.qmod",
+    "RiftPulse-Quest-1.40.8-BSR-0.6.6.qmod",
+    "RiftPulse-Quest-1.40.8-AUDIO-0.6.6.qmod",
+    "RiftPulse-Quest-1.45.3-Core-0.6.6.qmod",
+    "RiftPulse-Quest-1.45.3-CHAT-0.6.6.qmod",
+    "RiftPulse-Quest-1.45.3-BSR-0.6.6.qmod",
+    "RiftPulse-Quest-1.45.3-AUDIO-0.6.6.qmod",    "RiftPulse-Quest-1.40.8-Modular-0.6.0.zip",
+    "RiftPulse-Quest-1.45.3-Modular-0.6.0.zip",
+    "RiftPulse-Quest-1.40.8-0.6.0-Bundle.zip",
+    "RiftPulse-Quest-1.45.3-0.6.0-Bundle.zip",
+    "RiftPulse-Quest-1.40.8-Core-0.6.0.qmod",
+    "RiftPulse-Quest-1.40.8-CHAT-0.6.0.qmod",
+    "RiftPulse-Quest-Core-1.40.8-0.6.0.qmod",
+    "RiftPulse-Modular-0.7.0-All-Versions.zip",
+    "RiftPulse-Modular-0.6.0-All-Versions.zip",
     "RiftPulse-Quest-1.40.8-0.4.4.qmod",
     "RiftPulse-Quest-1.45.3-0.4.6.qmod",
+    "RiftPulse-Quest-1.40.8-0.5.0.qmod",
+    "RiftPulse-Quest-1.45.3-0.5.0.qmod",
     "RiftPulse.Pcvr.zip",
     "RiftPulse.Pcvr.dll",
     "RiftPulse-Quest-1.40.8-0.4.3.qmod",
@@ -341,6 +392,33 @@ test("Google social sign-in is removed from the developer auth endpoints", async
   }, { ...env(), DEVELOPER_EMAILS: "developer@example.com" });
   assert.equal(response.status, 404);
   assert.equal((await response.json()).error.code, "google_signin_removed");
+});
+
+test("public signup has an explicit feature gate and is not mislabeled as an origin failure", async () => {
+  const baseBindings: Env = {
+    ...env(),
+    DEVELOPER_EMAILS: "developer@example.com",
+    APP_BASE_URL: "https://app.riftpulse.me",
+    TRUSTED_ORIGINS: "https://app.riftpulse.me",
+  };
+  const request: RequestInit = {
+    method: "POST",
+    headers: { origin: "https://app.riftpulse.me", "content-type": "application/json" },
+    body: JSON.stringify({ name: "Invalid Test", email: "not-an-email", password: "short" }),
+  };
+
+  const closed = await call("/api/auth/sign-up/email", request, baseBindings);
+  assert.equal(closed.status, 403);
+  assert.equal((await closed.json()).error.code, "public_signup_disabled");
+
+  const opened = await call("/api/auth/sign-up/email", request, {
+    ...baseBindings,
+    PUBLIC_SIGNUP_ENABLED: "true",
+  });
+  // The auth backend is intentionally absent in this guard-only test. Reaching
+  // auth_not_configured proves the preview layer no longer rejects public sign-up.
+  assert.equal(opened.status, 503);
+  assert.equal((await opened.json()).error.code, "auth_not_configured");
 });
 
 test("health and version routes stay public when developer allowlisting is enabled", async () => {
@@ -596,6 +674,28 @@ test("native chat panel feed matches the newest Events/Chat records", async () =
   });
 });
 
+test("native chat feed remains available to in-game audio when Chat display is disabled", async () => {
+  const bindings = env();
+  const credential = "e".repeat(64);
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(credential));
+  bindings.DB.deviceCredentialDigest = Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, "0")).join("");
+  bindings.DB.moduleSettings.set("chat", { enabled: 0, settings_json: "{}" });
+  bindings.DB.moduleSettings.set("tts-sound-alerts", { enabled: 1, settings_json: "{}" });
+  bindings.DB.panelFeed.push({
+    id: "twitch:audio-only-1", provider: "twitch", channelName: "Streamer",
+    senderName: "ViewerOne", text: "Audio-only delivery", receivedAt: "2026-12-11T16:00:00.000Z",
+    badgesJson: "{}",
+  });
+
+  const response = await call("/api/v1/device/chat/panel", {
+    headers: { authorization: "Bearer " + credential },
+  }, bindings);
+  assert.equal(response.status, 200, await response.clone().text());
+  const payload = await response.json();
+  assert.equal(payload.chatEnabled, false);
+  assert.equal(payload.messages.length, 1);
+  assert.equal(payload.messages[0].text, "Audio-only delivery");
+});
 test("Quest managed HTTP JSON PATCH saves a module preference with device authorization", async () => {
   const bindings = env();
   const credential = "f".repeat(64);

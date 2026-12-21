@@ -37,7 +37,7 @@ namespace RiftPulse.Pcvr
         public string Title => "AUDIO & EVENTS";
         public string Description => "Text-to-speech and stream alerts.";
         public int SortOrder => 30;
-        public bool Enabled => RiftPulsePcvrConfigStore.Data.modules.audio;
+        public bool Enabled => !RiftPulsePcvrConfigStore.Data.modules.initialized || RiftPulsePcvrConfigStore.Data.modules.audio;
         public bool TtsEnabled => RiftPulseAudioRuntime.TtsEnabled;
         public bool SoundAlertsEnabled => RiftPulseAudioRuntime.SoundAlertsEnabled;
         public float TtsRate => RiftPulseAudioRuntime.TtsRate;

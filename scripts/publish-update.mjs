@@ -21,6 +21,8 @@ const sql = [
     .join(", "),
   ")",
 ].join("");
-const npx = process.platform === "win32" ? "npx.cmd" : "npx";
-execFileSync(npx, ["wrangler", "d1", "execute", "DB", "--remote", "--config", "wrangler.jsonc", "--command", sql], { stdio: "inherit" });
+// Invoke Wrangler's JS entry point through Node so Windows does not try to
+// spawn npx.cmd directly (which fails under Node 24 execFileSync without a shell).
+const wranglerCli = "node_modules/wrangler/bin/wrangler.js";
+execFileSync(process.execPath, [wranglerCli, "d1", "execute", "DB", "--remote", "--config", "wrangler.jsonc", "--command", sql], { stdio: "inherit" });
 console.log("Published RiftPulse release note:", id);

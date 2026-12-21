@@ -3,9 +3,18 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-    <meta name="theme-color" content="#080b12" />
+    <meta name="theme-color" content="#1c1b20" />
     <meta name="description" content="RiftPulse - your stream, connected to Beat Saber." />
     <title>RiftPulse - Stream Control</title>
+    <script>
+      (() => {
+        const mobile = window.matchMedia("(max-width: 760px), (pointer: coarse)").matches
+          || /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent);
+        document.documentElement.classList.toggle("is-mobile-device", mobile);
+        document.documentElement.classList.toggle("is-desktop-device", !mobile);
+        document.documentElement.dataset.device = mobile ? "mobile" : "desktop";
+      })();
+    </script>
   </head>
   <body>
     <div id="root"></div>

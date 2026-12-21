@@ -721,3 +721,90 @@ Date: 2026-11-16
 - Updates history record: release-32dcd130-b8d1-4f8b-9c21-6579c1466f62.
 - Icons: the supplied uploads were dashboard screenshots rather than standalone icon files; the chat feed uses original inline vector marks for Twitch, YouTube, and TikTok. The provider-specific styles and event highlights are CSS-driven.
 - Live provider state itself was not forced or simulated. A real authenticated account/session and actual platform LIVE broadcasts are still required to verify provider detection and event delivery end to end.
+
+## RiftPulse v0.7.0 — PCVR renderer rebuild + Quest Standalone release
+
+Date: 2026-12-15
+
+- Project/package version aligned to 0.7.0 in package.json and package-lock.json. Website download cards, README links, PCVR manifests, Quest Core/module manifests, module dependencies, native CMake metadata, and generated packages target v0.7.0.
+- PCVR renderer rebuilt around one skin-independent Unity UI material (UI/Default) for every Image/HMUI surface. Removed the NoGlowMat/UINoGlow path that made the menu depend on installed Beat Saber skin materials and could wash out dark panel backgrounds. Existing panel structure, module boundaries, floating Chat/BSR panels, and TTS/audio runtime remain in the modular assemblies.
+- PCVR Release builds passed for all four assemblies: RiftPulse.Pcvr.dll (Core), RiftPulse.Pcvr.Chat.dll, RiftPulse.Pcvr.Bsr.dll, and RiftPulse.Pcvr.Audio.dll. All four embedded BSIPA manifests report 0.7.0. Packager verified the ZIP contains exactly the four Plugins DLLs plus README, with no loose duplicate manifest files.
+- PCVR package SHA-256: RiftPulse.Pcvr-0.7.0.zip / RiftPulse-PCVR-0.7.0-Bundle.zip / RiftPulse.Pcvr.zip = 8C700DACB1B6C968C4C6281CAA4C37E71008FC8051AAE50C1816A195400C336C.
+- PCVR individual ZIP SHA-256: Core 93C3C102C42D3F0E67A37D6801B230AC2BB1A208C4AEF18AF41821BA98CF6859; Chat 85B1E302CEE0A6174574683B15B527B4B0429437B5429F1079839E403841AE4B; BSR DE076B090F487DC962C50DF9AE73910B84D08764DD68DA6A117AB59762232609; Audio 598243925346D795991459683975AB7484DE210F21BC3BCE923DC6D67BACFF66.
+- Quest Standalone 1.40.8 (1.40.8_7379) and 1.45.3 (1.45.3_30054) native ARM64 builds passed with 0.7.0 CMake/package metadata using their separate NDK/dependency sets. Both targets use full-page settings submenus (no compact configure modal fallback), disable inherited white ViewController backplates, and schedule enabled Chat/BSR floating panels after paired settings and XR startup are ready.
+- Quest package generation passed for Core, Chat, BSR, and Audio QMODs on each game version. Core QMOD SHA-256: 1.40.8 B8165C1B995F3AD5164B903D0371D1C61BACF6B9CAC31A9B82E844389D87D163; 1.45.3 938C8D1C7B47C86F19C0CC66B9E130E75D614D2E7D269DE280455EDB5FBB9074.
+- Quest modular ZIP SHA-256: 1.40.8 52E9CEF44A0A0E46340D0DC0F703A3BE3FC7957E3E12763AA1E1D5BCF5FCC59B; 1.45.3 1570B5CB3A6B59B099642BB1DFDDC88F6A0017232DFAC09EE0A85CF23D86AAE3. Stable aliases RiftPulse.Quest.qmod and RiftPulse.Quest-1.45.3.qmod are byte-identical to their respective 0.7.0 Core QMODs.
+- Combined all-platform archive RiftPulse-Modular-0.7.0-All-Versions.zip contains the PCVR four-DLL package and both current Quest QMOD sets; SHA-256 46FE3D0ACADB666F60A976913F58EBBC2089B75779191E1F3DD7FE6A2BB7F700. Historical RiftPulse-Modular-0.6.0-All-Versions.zip was restored unchanged and is no longer overwritten by the PCVR packager.
+- Final verification: npm test passed with 210/210 unit/contract tests, 4/4 isolated database migration tests, TypeScript typecheck, and production Worker/client Vite build. Targeted PCVR/Quest architecture tests also passed. Native PCVR Release builds and both Quest native ARM64 builds passed.
+- D1 Updates history record: release-6eeab0ea-cc5f-4bd4-8254-ca51c02a4fcb.
+- Cloudflare Worker riftpulse deployed using wrangler.production.jsonc; deployment ID e0a92734-443b-4137-8bd1-356dcacdfde0; Worker version ID d1c6513f-1ebc-4b16-b33d-bdf2ceabe967. Live app.riftpulse.me root and /developer-access return HTTP 200; /api/v1/health returns HTTP 200. The root intentionally remains the configured prelaunch landing page for unauthenticated visitors; approved developers use /developer-access for the private dashboard. The custom domain is attached to the Worker.
+- Live artifact checks returned HTTP 200 and SHA-256 matched local artifacts for PCVR all-in-one/bundle and each individual ZIP, both Quest modular ZIPs, the combined all-platform ZIP, and both stable Quest aliases.
+- Hardware gate: no live PCVR Beat Saber session or Quest headset installation/visual test was available during this release. The PCVR white-wash correction is compile- and regression-test-verified, not claimed as physically confirmed in-headset. Quest menu and panel startup code is build/package-verified, not claimed as visually headset-tested.
+- The deployed production Worker continues to use the configured Development D1 database (riftpulse-dev-db) and Railway development API endpoint, matching the existing RiftPulse deployment configuration.
+
+### Railway API v0.7.0 deployment follow-up — 2026-12-15
+
+- The shared API/audio source and package metadata were committed and pushed as b415bff02e8280212a58f0de691b416f4a23c77e (Release RiftPulse API v0.7.0) to feat/paddle-premium-pricing-20261130. Only src/index.ts, src/audio.ts, package.json, and package-lock.json were included; other uncommitted PCVR/Quest/site work remained untouched.
+- Railway development service riftpulse-api deployed successfully: deployment ID 77a4e1f3-6da1-4fed-9910-e01b78ed7e06, environment development, region iad, commit b415bff02e8280212a58f0de691b416f4a23c77e. A duplicate auto-triggered deployment for the same commit was removed after the successful deployment became live.
+- Live verification: https://riftpulse-api-development.up.railway.app/api/v1/version, /api/v1/health, and the Cloudflare proxy https://app.riftpulse.me/api/v1/version all return HTTP 200 and report 0.7.0.
+
+## Quest runtime fixes — 0.7.6 (1.40.8 and 1.45.3)
+
+Date: 2026-12-16
+
+- Logcat diagnosis: the reported install mixed optional Chat/BSR/Audio modules at 0.7.5 with the Core native module at 0.7.4. The previous 0.7.5 package had carried a Core library built from a stale CMake 0.7.4 cache, so the package label did not match the native Core version. The report also showed TMP font resolution failures for all six Chat/BSR world-panel labels (LiberationSans SDF was not available). A prior-session SIGSEGV report resolved into `RiftPulse::BsrPanelDriver::Update`.
+- Reconfigured and rebuilt both Quest targets from their 0.7.6 QPM metadata using clean CMake caches: Beat Saber 1.40.8 (NDK 27.2) and 1.45.3 (NDK 29). Both ARM64 Core native builds and all six optional module libraries compiled successfully. The new Core binary is compiled with `VERSION="0.7.6"`; both CMake caches now report `CMAKE_PROJECT_VERSION=0.7.6`.
+- Runtime fixes: Quest panel horizontal placement now uses the stable XR tracking-origin heading (matching PCVR) rather than the live headset camera direction; the resolver now falls back to a loaded TMP font when the preferred LiberationSans/Roboto assets are missing; the persistent BSR driver retries font assignment for existing Chat and BSR labels as Unity assets become available; removed a redundant 1.40.8 Audio runtime poll call that duplicated the shared Chat/Audio update path.
+- Core and Chat/BSR/Audio module manifests and native module handshakes are all 0.7.6. Each optional module requires Core `^0.7.6`, and its fallback Core download URL points to the isolated development Worker. The 1.40.8 package target is `1.40.8_7379`; the 1.45.3 target is `1.45.3_30054`.
+- `npm test`: TypeScript typecheck passed; all 210 contract tests passed; all 4 isolated SQLite migration tests passed; Vite Worker and client builds passed. Focused Quest/BSR/audio regression tests also passed (78/78).
+- Independently inspected all eight QMOD root manifests, Core module IDs, module dependency ranges and dependency URLs. Both modular ZIPs contain exactly four corresponding QMODs and pass archive inspection.
+- Deployed only to the isolated development Worker `riftpulse-dev`: https://riftpulse-dev.chrismeten0.workers.dev. Worker Version ID: `8bf53170-7838-4558-864a-ee1102152f4a`. Development D1 release note inserted successfully (row ID 52).
+- Live verification: homepage and deployed client JS returned HTTP 200. All ten versioned files (eight QMODs and two modular ZIPs) returned HTTP 200; every remote SHA-256 matched its local artifact exactly.
+- Quest 1.40.8 artifact hashes:
+  - Core: `ADEF56628C45267834863BC337B09BA9A3E8323D93C86E9BB083B75ABDAD1A8B`
+  - Chat: `9112F36075978B14AC71BA79A47ED2BE480A89A25A96130C0E60A47D924CF8EF`
+  - BSR: `A4FDE098BB95616177C7D34AB621073C3C17A7A4F1850257578E2F7EBB0A6B20`
+  - Audio: `CD386021CE6CD009E96AD7EEEB193561EEE6DD4C311C13BB5012205EEF5235B0`
+  - Modular ZIP: `0293A655293B6310C8AB3D83F7F000B0CA6C34D6F4F90C2807D507AFEAB5CF27`
+- Quest 1.45.3 artifact hashes:
+  - Core: `EDDCFCA972458F80B74C55448A8094BADA0132A503D71D1DE3661AC15789C61F`
+  - Chat: `1503BBFDDAC37E7F7B8FFFA5FDACCBE9253B740C4C436B5784000176C22DB7EE`
+  - BSR: `BE838B0E91B8588A7324220221007E017BEB2C2C59E19384BDDA2C1D3CBF25E9`
+  - Audio: `78A66F539A7AB5723AECBA011021DBA0C750C6257E65AE5C0FDA4CD6EA298EE4`
+  - Modular ZIP: `E4EB108A134C4B1D60DA343C33D5C3CEBFC010F4FB4285F2AF0C9B1014A00433`
+- Runtime test limitation: the uploaded log was analyzed, but no Quest was attached over ADB during this work. The native builds, regression tests, packages, deployment and live downloads are verified; installation and in-headset behavior for 0.7.6 still require the next headset launch. No production Worker, production database, or production download hostname was changed.
+
+## Quest Standalone runtime fixes — v0.7.7
+
+Date: 2026-12-16
+
+- Diagnosis from the user-provided Quest log: the installed optional modules reported v0.7.5 while the installed Core reported v0.7.4. The prior packaging flow had copied Core libraries from CMake build directories whose cache still reported 0.7.4 despite the package metadata having been bumped. This release uses fresh clean ARM64 builds for both Quest targets and Core/module CModInfo handshakes at 0.7.7.
+- Fixed the floating-panel font lifecycle on both Quest targets. Chat and BSR TMP objects remain disabled until a loaded Beat Saber TMP Font Asset is assigned; the persistent driver retries font resolution and enables the text objects only after assignment. Font resolution checks the existing Beat Saber curved/UI text components before searching loaded TMP assets.
+- Aligned Quest placement yaw with the stable XR tracking-origin frame used by PCVR. Added a five-frame Camera.main/Transform stability gate before Chat and BSR panel creation. BSR now starts from a versioned v8 pose file so legacy HMD-relative offsets are not silently reinterpreted in the tracking-origin frame. Existing Chat settings saved in older coordinate frames migrate once to the PCVR-style lobby preset while retaining size, text, and color settings.
+- Fixed Configure submenu teardown: the old BSML scrollable page is deactivated before deferred Unity destruction. The user log showed a caught Transform child out of bounds exception from BSML::ScrollViewContent::Update while the old settings view was still updating.
+- Quest 1.40.8 (1.40.8_7379) clean ARM64 build succeeded with NDK 27.2.12479018. Quest 1.45.3 (1.45.3_30054) clean ARM64 build succeeded with NDK 29.0.14206865. Both builds produced Core, Chat, BSR, and Audio shared libraries. No compile errors remain.
+- Focused Quest/PCVR UI and lifecycle regression run: 65/65 tests passed. Full npm test passed, including TypeScript typecheck, the complete contract/unit suite, database migration tests, and Vite production build.
+- Generated and locally validated ten v0.7.7 modular artifacts (four QMODs plus one modular ZIP per Quest game version). Each QMOD embeds a 0.7.7 manifest and exactly one native library; each modular ZIP contains the four expected QMODs.
+- Core QMOD SHA-256: Quest 1.40.8 E017B701F5F32DDBFD567EC29F49576C467652A838F46227D27054A0AF00C5D1; Quest 1.45.3 61B8663583A676241DC913EBC2E160C5458733A46BE20E52108A7BD65A9E7F57.
+- Modular ZIP SHA-256: Quest 1.40.8 27DFC943C31AD7ED5550DB8CADD8A78AD07446BE83BE13DFBDAA0C74CB71BFA7; Quest 1.45.3 DD4729D0FBFEC9DD3A40C3B579985FA309809CBFDA272202A85D625A94D6A681.
+- Deployment target: isolated development Worker riftpulse-dev only. Production Worker and production bindings are not to be changed by this release.
+- Hardware validation limitation: ADB reported no attached Quest device during this work, so the new QMODs have not been installed or visually/runtime tested inside the headset. Treat this as build/test/package verified; in-headset confirmation remains pending the user's next test session.
+
+### v0.7.7 development deployment and live verification
+
+- Published Updates history record: release-153c232a-4637-4302-81bc-52fa61e02777.
+- Cloudflare development Worker riftpulse-dev deployed successfully with Worker Version ID 23a8bca8-3758-43e6-97b5-ba1c6c21fd26. A second deployment uploaded the 10 refreshed QMOD/ZIP assets after the client build was rerun to copy public/downloads into dist/client. Final Worker Version ID: ef703e2a-92f6-4574-8eef-379dd79f66c5.
+- Live verification passed: development homepage HTTP 200; all 10 versioned Quest artifacts and both stable Quest Core aliases were downloaded from the live Worker and their SHA-256 hashes matched the local files exactly; deployed client JavaScript hash matched the local bundle and contained both Quest 1.40.8 and 1.45.3 v0.7.7 download links.
+- Development API health and version endpoints both returned HTTP 200 and report API version 0.7.0. This is expected: the API is a separate Railway development service; the mod package version is v0.7.7.
+- No production Worker or production service was deployed.
+
+### Quest Standalone v0.7.7 development release — 2026-12-16
+
+- Published the Quest Standalone v0.7.7 packages for Beat Saber Quest 1.40.8 (1.40.8_7379) and 1.45.3 (1.45.3_30054): Core, Chat, BSR, Audio and a four-QMOD modular ZIP for each game version. Stable Core aliases were refreshed.
+- Package verification: all eight QMODs contain their declared native library, valid 64-bit AArch64 ELF binaries, BOM-free mod.json, correct game package version and riftpulse@^0.7.7 module dependencies. Modular ZIP contents validated.
+- Tests: Quest architecture/lifecycle/settings suite 51/51 passed; npm run test:contracts passed; npm run typecheck passed; npm run build passed.
+- Fixed the stale 0.7.2 Quest README links and narrowed run_worker_first from all /downloads/* to /downloads/RiftPulse*, so text guides are served directly by the static asset handler instead of SPA fallback.
+- Final Development Worker deployment: riftpulse-dev, https://riftpulse-dev.chrismeten0.workers.dev, Worker Version ID 7ffbed85-5385-42da-9e7a-fa963236d13d. Config uses riftpulse-dev-db, the Railway development API and Paddle sandbox.
+- Post-deploy live verification: 8 individual QMODs, 2 modular ZIPs, 2 stable aliases and both README files returned HTTP 200; every downloaded file SHA-256 matched its local release file. README MIME type is text/plain. API /api/v1/health and /api/v1/version returned HTTP 200 (API version remains 0.7.0, separate from mod package 0.7.7).
+- No Quest headset was connected to ADB during verification, so this release has not had a live in-game headset smoke test. The Worker homepage still intentionally displays the scheduled Coming Soon page; the direct download URLs are live.
+- No production Worker was deployed. app.riftpulse.me remains unchanged; its production config has live Paddle billing enabled.

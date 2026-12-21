@@ -6,7 +6,7 @@
     <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
     <AssemblyName>RiftPulse.Pcvr.Bsr</AssemblyName>
     <RootNamespace>RiftPulse.Pcvr</RootNamespace>
-    <Version>0.7.2</Version>
+    <Version>0.8.4</Version>
   </PropertyGroup>
   <ItemGroup>
     <Reference Include="System.Speech" />
@@ -86,6 +86,9 @@
     </ProjectReference>
     <EmbeddedResource Include="RiftPulse.Pcvr.Bsr.manifest.json">
       <LogicalName>RiftPulse.Pcvr.Bsr.manifest.json</LogicalName>
+    </EmbeddedResource>
+    <EmbeddedResource Include="RiftPulsePlaylistCover.png">
+      <LogicalName>RiftPulse.Pcvr.Bsr.RiftPulsePlaylistCover.png</LogicalName>
     </EmbeddedResource>
   </ItemGroup>
 </Project>

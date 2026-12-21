@@ -203,13 +203,37 @@ namespace RiftPulse.Pcvr
 
     internal sealed class RiftPulseModuleSettingsWatcher : UnityEngine.MonoBehaviour
     {
+        private float _nextStartupPanelCheck;
+        private bool _startupPanelsOpened;
+
         private void Update()
         {
-            // Account settings are interval-gated; the chat adapter's Update is
-            // state-change-gated and returns immediately on unchanged frames.
             RiftPulseFlowCoordinator.ActivePairingView?.PollAccountSettingsIfDue();
             RiftPulseModuleRegistry.Chat?.Update();
             RiftPulseModuleRegistry.Audio?.Update();
             RiftPulseDeviceFeedRuntime.Update();
+
+            // Open enabled panels automatically once the camera and module
+            // adapters are ready. Persisted OFF states are always respected.
+            if (_startupPanelsOpened || UnityEngine.Time.realtimeSinceStartup < _nextStartupPanelCheck) return;
+            _nextStartupPanelCheck = UnityEngine.Time.realtimeSinceStartup + 1.0f;
+            if (!RiftPulseBsmlReadiness.IsReady) return;
+            if (!RiftPulsePcvrPlacementReadiness.TryGetReadyCamera(out _)) return;
+
+            var modules = RiftPulsePcvrConfigStore.Data.modules;
+            if (modules.chat && RiftPulseModuleRegistry.Chat != null)
+            {
+                RiftPulseModuleRegistry.Chat.Initialize();
+                RiftPulseModuleRegistry.Chat.OpenPanel();
+            }
+            if (modules.bsr && RiftPulseModuleRegistry.Bsr != null)
+            {
+                RiftPulseModuleRegistry.Bsr.Initialize();
+                RiftPulseModuleRegistry.Bsr.OpenPanel();
+            }
+
+            if ((!modules.chat || RiftPulseModuleRegistry.Chat != null) &&
+                (!modules.bsr || RiftPulseModuleRegistry.Bsr != null))
+                _startupPanelsOpened = true;
         }
     }}

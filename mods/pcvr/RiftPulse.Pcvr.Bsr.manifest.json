@@ -3,15 +3,15 @@
     "id":  "RiftPulse.Pcvr.Bsr",
     "name":  "RiftPulse Song Requests",
     "author":  "RiftPulse Team",
-    "version":  "0.7.2",
+    "version":  "0.8.4",
     "gameVersion":  "1.40.8",
     "description":  [
                         "Optional Beat Saber song request queue, approval, download and blocklist.",
-                        "Requires RiftPulse Core 0.7.2 or later."
+                        "Requires RiftPulse Core 0.8.4 or later."
                     ],
     "dependsOn":  {
                       "BSIPA":  "^4.2.0",
-                      "RiftPulse.Pcvr":  "^0.7.0"
+                      "RiftPulse.Pcvr":  "^0.8.4"
                   },
     "misc":  {
                  "plugin-hint":  "RiftPulse.Pcvr.BsrModulePlugin"

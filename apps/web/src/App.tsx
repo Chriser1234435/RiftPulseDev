@@ -1,12 +1,10 @@
 import AudioSettingsPanel from "./AudioSettings.tsx";
-import { resolveAudioProfile } from "../../../packages/shared/src/audio-config.ts";
-import type { AudioConfig, TtsSettings } from "../../../packages/shared/src/audio-config.ts";
 import PricingPage from "./PricingPage.tsx";
 import { useCallback, useEffect, useState } from "react";
 import { useRef } from "react";
 import type { FormEvent, ReactNode } from "react";
 import {
-  ArrowDown, ArrowDownRight, ArrowRight, ArrowUpRight, AudioLines, Bell, Check, ChevronDown,
+  ArrowDown, ArrowDownRight, ArrowRight, ArrowUpRight, AudioLines, Bell, Check, ChevronDown, Copy,
   CircleHelp, Command, Download, ExternalLink, Gamepad2, Gift, Headphones, LayoutDashboard,
   Link2, LockKeyhole, LogOut, MessageCircle, Monitor, MoreHorizontal, Music2, CreditCard,
   Plus, Radio, RefreshCw, Settings2, ShieldCheck, SlidersHorizontal, Sparkles,
@@ -21,7 +19,7 @@ function formatDeviceLabel(device: Device): string {
   // Ignore legacy labels persisted by older builds; derive a safe platform name.
   return device.platform === "pcvr" ? "Beat Saber - PCVR" : "Beat Saber - Quest";
 }
-type DailyWheelSpin = { segmentIndex: number; prizeLabel: string; spunAt: number; nextSpinAt: number };
+type DailyWheelSpin = { segmentIndex: number; prizeKey: "none" | "tts_24h" | "premium_monthly" | "premium_yearly"; prizeLabel: string; rewardStatus: "none" | "pending" | "creating" | "issued" | "failed"; couponCode: string | null; spunAt: number; nextSpinAt: number };
 const dailyWheelSegments = Array.from({ length: 8 }, (_, index) => index);
 function getDailyWheelCountdown(milliseconds: number) {
   const totalSeconds = Math.max(0, Math.ceil(milliseconds / 1000));
@@ -30,27 +28,6 @@ function getDailyWheelCountdown(milliseconds: number) {
     minutes: String(Math.floor((totalSeconds % 3600) / 60)).padStart(2, "0"),
     seconds: String(totalSeconds % 60).padStart(2, "0"),
   };
-}
-type WebAudioRuntimeState = { config: AudioConfig; moduleEnabled: boolean };
-
-function speakWebTts(text: string, settings: TtsSettings): void {
-  if (!text.trim() || typeof window === "undefined"
-      || !("speechSynthesis" in window)
-      || typeof window.SpeechSynthesisUtterance === "undefined") return;
-  const utterance = new SpeechSynthesisUtterance(text);
-  utterance.lang = settings.language.trim() || "en-US";
-  utterance.rate = Math.max(0.5, Math.min(2, settings.rate));
-  utterance.pitch = Math.max(0.5, Math.min(2, settings.pitch));
-  utterance.volume = Math.max(0, Math.min(1, settings.volume));
-  const voices = window.speechSynthesis.getVoices();
-  const requestedVoice = settings.voice.trim().toLocaleLowerCase();
-  const voice = requestedVoice && requestedVoice !== "default"
-    ? voices.find(candidate => candidate.name.toLocaleLowerCase() === requestedVoice
-        || candidate.voiceURI.toLocaleLowerCase() === requestedVoice)
-    : voices.find(candidate => candidate.lang.toLocaleLowerCase() === utterance.lang.toLocaleLowerCase())
-      ?? voices.find(candidate => candidate.lang.toLocaleLowerCase().startsWith(utterance.lang.slice(0, 2).toLocaleLowerCase()));
-  if (voice) utterance.voice = voice;
-  window.speechSynthesis.speak(utterance);
 }
 
 type ChatMessage = { id: string; provider: ProviderKey; senderName: string; text: string; receivedAt: string; recordType?: "chat" | "event"; eventKind?: string | null; badges: { moderator: boolean; subscriber: boolean; verified: boolean } };
@@ -149,6 +126,8 @@ const onboardingSteps = [
 ] as const;
 
 function App() {
+  const detectMobileDevice = () => typeof window !== "undefined" && (window.matchMedia("(max-width: 760px), (pointer: coarse)").matches || /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent));
+  const [isMobileDevice, setIsMobileDevice] = useState(detectMobileDevice);
   const [activeTab, setActiveTab] = useState(() => window.location.pathname.replace(/\/+$/, "") === "/pricing" ? "Pricing" : "Overview");
   useEffect(() => {
     const syncRoute = () => setActiveTab(window.location.pathname.replace(/\/+$/, "") === "/pricing" ? "Pricing" : "Overview");
@@ -215,18 +194,12 @@ function App() {
   const [dailyWheelSpinning, setDailyWheelSpinning] = useState(false);
   const [dailyWheelRotation, setDailyWheelRotation] = useState(0);
   const [dailyWheelMessage, setDailyWheelMessage] = useState("");
+  const [dailyWheelResultOpen, setDailyWheelResultOpen] = useState(false);
   const [chatMessages, setChatMessages] = useState<ChatMessage[]>([]);
   const [songRequests, setSongRequests] = useState<SongRequestItem[]>([]);
   const [songQueueLoading, setSongQueueLoading] = useState(true);
   const [chatLoading, setChatLoading] = useState(true);
   const [chatError, setChatError] = useState(false);
-  const [webAudioRuntime, setWebAudioRuntime] = useState<WebAudioRuntimeState | null>(null);
-  const webTtsActive = !!webAudioRuntime?.moduleEnabled && webAudioRuntime.config.defaults.tts.enabled;
-  const spokenWebTtsMessageIds = useRef(new Set<string>());
-  const webTtsBaselineReady = useRef(false);
-  const lastWebTtsAt = useRef(0);
-  const webTtsPreviewBaselineReady = useRef(false);
-  const lastWebTtsPreviewId = useRef<string | null>(null);
   const [providerHealth, setProviderHealth] = useState<ProviderHealth[]>([]);
   const [viewerAggregate, setViewerAggregate] = useState<ViewerAggregate | null>(null);
   const [healthLoading, setHealthLoading] = useState(true);
@@ -271,7 +244,10 @@ function App() {
       const response = await fetch("/api/v1/chat/messages", { credentials: "include" });
       if (!response.ok) throw new Error("Could not load chat messages");
       const data = await response.json();
-      setChatMessages(Array.isArray(data.messages) ? data.messages : []);
+      setChatMessages(current => {
+        const next = Array.isArray(data.messages) ? data.messages : [];
+        return JSON.stringify(current) === JSON.stringify(next) ? current : next;
+      });
       setChatError(false);
     } catch {
       setChatError(true);
@@ -287,7 +263,10 @@ function App() {
       const response = await fetch("/api/v1/song-requests", { credentials: "include" });
       if (!response.ok) throw new Error("Could not load the song-request queue.");
       const data = await response.json();
-      setSongRequests(Array.isArray(data.requests) ? data.requests as SongRequestItem[] : []);
+      setSongRequests(current => {
+        const next = Array.isArray(data.requests) ? data.requests as SongRequestItem[] : [];
+        return JSON.stringify(current) === JSON.stringify(next) ? current : next;
+      });
     } catch {
       // Preserve the last confirmed queue when a transient poll fails.
     } finally {
@@ -341,19 +320,20 @@ function App() {
       if (!response.ok) throw new Error("Could not load provider health");
       const data = await response.json();
       const rows = Array.isArray(data.providers) ? data.providers as ProviderHealth[] : [];
-      setProviderHealth(rows);
-      setViewerAggregate(data.viewers ?? null);
+      setProviderHealth(current => JSON.stringify(current) === JSON.stringify(rows) ? current : rows);
+      const nextViewers = data.viewers ?? null;
+      setViewerAggregate(current => JSON.stringify(current) === JSON.stringify(nextViewers) ? current : nextViewers);
       setLiveStates(current => {
         const next = { ...current };
         for (const row of rows) {
           // EventSub being subscribed means Twitch is authorized, not that it is live.
           if (row.provider === "twitch") {
             if (row.detailCode === "live_detected") {
-              next.twitch = { state: "live", checkedAt: row.observedAt ?? new Date().toISOString(), attempt: next.twitch.attempt };
+              next.twitch = { state: "live", checkedAt: row.observedAt ?? next.twitch.checkedAt, attempt: next.twitch.attempt };
             } else if (row.detailCode === "not_live") {
-              next.twitch = { state: "not_live", checkedAt: row.observedAt ?? new Date().toISOString(), attempt: next.twitch.attempt };
+              next.twitch = { state: "not_live", checkedAt: row.observedAt ?? next.twitch.checkedAt, attempt: next.twitch.attempt };
             } else if (row.detailCode === "live_check_failed") {
-              next.twitch = { state: "error", checkedAt: row.observedAt ?? new Date().toISOString(), attempt: next.twitch.attempt };
+              next.twitch = { state: "error", checkedAt: row.observedAt ?? next.twitch.checkedAt, attempt: next.twitch.attempt };
             }
             continue;
           }
@@ -361,20 +341,20 @@ function App() {
           const observed = row.observedAt ? Date.parse(row.observedAt) : 0;
           const fresh = Number.isFinite(observed) && Date.now() - observed <= 90_000;
           if ((row.provider === "tiktok" || row.provider === "youtube") && row.state === "connected" && fresh) {
-            next[row.provider] = { state: "live", checkedAt: row.observedAt ?? new Date().toISOString(), attempt: next[row.provider].attempt };
+            next[row.provider] = { state: "live", checkedAt: row.observedAt ?? next[row.provider].checkedAt, attempt: next[row.provider].attempt };
           } else if (row.detailCode === "tiktok_stream_offline" || row.detailCode === "no_active_live_chat" || row.detailCode === "not_live") {
-            next[row.provider] = { state: "not_live", checkedAt: row.observedAt ?? new Date().toISOString(), attempt: next[row.provider].attempt };
+            next[row.provider] = { state: "not_live", checkedAt: row.observedAt ?? next[row.provider].checkedAt, attempt: next[row.provider].attempt };
           } else if (row.state === "disconnected") {
-            next[row.provider] = { state: "disconnected", checkedAt: row.observedAt ?? new Date().toISOString(), attempt: next[row.provider].attempt };
+            next[row.provider] = { state: "disconnected", checkedAt: row.observedAt ?? next[row.provider].checkedAt, attempt: next[row.provider].attempt };
           } else if (row.state === "error" || (row.state === "degraded" && row.detailCode !== "tiktok_stream_offline" && row.detailCode !== "no_active_live_chat" && row.detailCode !== "not_live")) {
-            next[row.provider] = { state: "error", checkedAt: row.observedAt ?? new Date().toISOString(), attempt: next[row.provider].attempt };
+            next[row.provider] = { state: "error", checkedAt: row.observedAt ?? next[row.provider].checkedAt, attempt: next[row.provider].attempt };
           }
         }
-        return next;
+        return JSON.stringify(current) === JSON.stringify(next) ? current : next;
       });
     } catch {
-      setProviderHealth([]);
-      setViewerAggregate(null);
+      setProviderHealth(current => current.length ? [] : current);
+      setViewerAggregate(current => current === null ? current : null);
     } finally {
       setHealthLoading(false);
     }
@@ -496,7 +476,8 @@ function App() {
   }, [checkProviderLive, isProviderConfigured, manualReconnectsRemaining, providerReconnectCooldownUntil, refreshProviderConnections, refreshProviderHealth]);
 
   useEffect(() => {
-    const timer = window.setInterval(() => setClockNow(Date.now()), 1000);
+    // Countdown labels do not need to rerender the dashboard every second.
+    const timer = window.setInterval(() => setClockNow(Date.now()), 10_000);
     return () => window.clearInterval(timer);
   }, []);
 
@@ -580,17 +561,30 @@ function App() {
   };
 
   useEffect(() => {
-    // Keep a live device class for responsive layout and touch-friendly controls.
-    const mobileQuery = window.matchMedia("(max-width: 760px), (pointer: coarse) and (max-width: 900px)");
+    const mobileQuery = window.matchMedia("(max-width: 760px), (pointer: coarse)");
     const updateDeviceClass = () => {
-      document.documentElement.classList.toggle("is-mobile-device", mobileQuery.matches);
-      document.documentElement.classList.toggle("is-desktop-device", !mobileQuery.matches);
-      document.documentElement.dataset.device = mobileQuery.matches ? "mobile" : "desktop";
+      const userAgentMobile = /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent);
+      const touchTablet = navigator.maxTouchPoints > 0 && Math.min(window.screen.width, window.screen.height) <= 1024;
+      const mobile = mobileQuery.matches || userAgentMobile || touchTablet;
+      setIsMobileDevice(mobile);
+      document.documentElement.classList.toggle("is-mobile-device", mobile);
+      document.documentElement.classList.toggle("is-desktop-device", !mobile);
+      document.documentElement.dataset.device = mobile ? "mobile" : "desktop";
     };
     updateDeviceClass();
     mobileQuery.addEventListener("change", updateDeviceClass);
-    return () => mobileQuery.removeEventListener("change", updateDeviceClass);
+    window.addEventListener("resize", updateDeviceClass, { passive: true });
+    window.addEventListener("orientationchange", updateDeviceClass, { passive: true });
+    return () => {
+      mobileQuery.removeEventListener("change", updateDeviceClass);
+      window.removeEventListener("resize", updateDeviceClass);
+      window.removeEventListener("orientationchange", updateDeviceClass);
+    };
   }, []);
+
+  useEffect(() => {
+    if (isMobileDevice) window.scrollTo({ top: 0, behavior: "auto" });
+  }, [activeTab, isMobileDevice]);
 
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
@@ -774,7 +768,7 @@ function App() {
   // Keep YouTube chat and stream events flowing while the Chat module is enabled.
   // Respect the pollingIntervalMillis-derived delay from YouTube and pause while hidden.
   useEffect(() => {
-    if (!user?.id || (!enabled.chat && !webTtsActive)) return;
+    if (!user?.id || !enabled.chat) return;
     let disposed = false;
     let timer: number | undefined;
     const poll = async () => {
@@ -797,7 +791,7 @@ function App() {
       if (timer !== undefined) window.clearTimeout(timer);
       document.removeEventListener("visibilitychange", onVisibilityChange);
     };
-  }, [user?.id, enabled.chat, webTtsActive, refreshChat]);
+  }, [user?.id, enabled.chat, refreshChat]);
 
   useEffect(() => {
     if (!user?.id) return;
@@ -882,7 +876,7 @@ function App() {
       twitchEventSubAutoAttempted, refreshProviderConnections, refreshProviderHealth]);
 
   useEffect(() => {
-    if (!user?.id || (!enabled.chat && !enabled["bsr-song-request"] && !webTtsActive)) return;
+    if (!user?.id || (!enabled.chat && !enabled["bsr-song-request"])) return;
     let disposed = false;
     let socket: WebSocket | null = null;
     let reconnectTimer: number | undefined;
@@ -935,103 +929,12 @@ function App() {
       if (reconnectTimer !== undefined) window.clearTimeout(reconnectTimer);
       socket?.close();
     };
-  }, [user?.id, enabled.chat, enabled["bsr-song-request"], webTtsActive]);
+  }, [user?.id, enabled.chat, enabled["bsr-song-request"]]);
 
-  useEffect(() => {
-    if (!user?.id) {
-      setWebAudioRuntime(null);
-      spokenWebTtsMessageIds.current.clear();
-      webTtsBaselineReady.current = false;
-      webTtsPreviewBaselineReady.current = false;
-      lastWebTtsPreviewId.current = null;
-      lastWebTtsAt.current = 0;
-      window.speechSynthesis?.cancel();
-      return;
-    }
-
-    let disposed = false;
-    const refreshWebAudio = async () => {
-      try {
-        const response = await fetch("/api/v1/audio/config", {
-          credentials: "include", cache: "no-store",
-        });
-        if (!response.ok) return;
-        const payload = await response.json() as {
-          config?: AudioConfig;
-          moduleEnabled?: boolean;
-          webTtsPreviewId?: string | null;
-        };
-        if (disposed || !payload.config) return;
-        const moduleEnabled = payload.moduleEnabled !== false;
-        setWebAudioRuntime({ config: payload.config, moduleEnabled });
-
-        const previewId = typeof payload.webTtsPreviewId === "string" ? payload.webTtsPreviewId : null;
-        if (!webTtsPreviewBaselineReady.current) {
-          webTtsPreviewBaselineReady.current = true;
-          lastWebTtsPreviewId.current = previewId;
-        } else if (previewId && previewId !== lastWebTtsPreviewId.current) {
-          lastWebTtsPreviewId.current = previewId;
-          if (moduleEnabled) {
-            const defaultTts = resolveAudioProfile(payload.config, "twitch").tts;
-            speakWebTts("This is a RiftPulse TTS preview", defaultTts);
-          }
-        }
-      } catch {
-        // Keep the last verified web-audio profile during transient network failures.
-      }
-    };
-
-    void refreshWebAudio();
-    const refreshTimer = window.setInterval(() => { void refreshWebAudio(); }, 4000);
-    return () => {
-      disposed = true;
-      window.clearInterval(refreshTimer);
-    };
-  }, [user?.id]);
-
-  useEffect(() => {
-    if (!user?.id || chatLoading) return;
-    if (!webTtsBaselineReady.current) {
-      for (const message of chatMessages) spokenWebTtsMessageIds.current.add(message.id);
-      webTtsBaselineReady.current = true;
-      return;
-    }
-
-    for (const message of chatMessages) {
-      if (!message?.id || spokenWebTtsMessageIds.current.has(message.id)) continue;
-      spokenWebTtsMessageIds.current.add(message.id);
-      const runtime = webAudioRuntime;
-      if (!runtime || !runtime.moduleEnabled) continue;
-
-      const isEvent = message.recordType === "event" || !!message.eventKind;
-      const profile = resolveAudioProfile(runtime.config, message.provider).tts;
-      if (!profile.enabled || (isEvent ? !profile.speakEvents : !profile.speakChat)) continue;
-
-      const sender = (message.senderName || "Viewer").trim() || "Viewer";
-      let body = (message.text || "").replace(/<[^>]*>/g, " ").replace(/\s+/g, " ").trim();
-      if (!body) continue;
-      if (profile.blockedWords.some(word => word.trim()
-          && body.toLocaleLowerCase().includes(word.trim().toLocaleLowerCase()))) continue;
-
-      const now = Date.now();
-      if (now - lastWebTtsAt.current < Math.max(500, Math.min(15000, profile.cooldownMs))) continue;
-      const spoken = isEvent ? sender + " " + body : sender + " says " + body;
-      const maximum = Math.max(40, Math.min(240, profile.maxChars));
-      const bounded = spoken.length > maximum ? spoken.slice(0, maximum).trimEnd() + "…" : spoken;
-      speakWebTts(bounded, profile);
-      lastWebTtsAt.current = now;
-    }
-
-    if (spokenWebTtsMessageIds.current.size > 500) {
-      const recent = new Set(chatMessages.slice(-250).map(message => message.id));
-      spokenWebTtsMessageIds.current.clear();
-      for (const messageId of recent) spokenWebTtsMessageIds.current.add(messageId);
-    }
-  }, [user?.id, chatLoading, chatMessages, webAudioRuntime]);
 
   // Poll durable chat history as a fallback so messages still appear if realtime delivery is interrupted.
   useEffect(() => {
-    if (!user?.id || (!enabled.chat && !webTtsActive)) return;
+    if (!user?.id || !enabled.chat) return;
     let active = true;
     let loading = false;
     const refreshStoredChat = async () => {
@@ -1048,7 +951,8 @@ function App() {
           for (const message of data.messages as ChatMessage[]) {
             if (message && typeof message.id === "string") byId.set(message.id, message);
           }
-          return [...byId.values()].slice(-100);
+          const next = [...byId.values()].slice(-100);
+          return JSON.stringify(current) === JSON.stringify(next) ? current : next;
         });
         setChatError(false);
       } catch {
@@ -1059,7 +963,7 @@ function App() {
     };
     const timer = window.setInterval(() => { void refreshStoredChat(); }, 5000);
     return () => { active = false; window.clearInterval(timer); };
-  }, [user?.id, enabled.chat, webTtsActive]);
+  }, [user?.id, enabled.chat]);
 
 
   useEffect(() => {
@@ -1090,7 +994,10 @@ function App() {
       });
       const data = await response.json().catch(() => ({}));
       if (!response.ok) throw new Error(data.error?.message ?? "Could not update that song request.");
-      setSongRequests(Array.isArray(data.requests) ? data.requests as SongRequestItem[] : []);
+      setSongRequests(current => {
+        const next = Array.isArray(data.requests) ? data.requests as SongRequestItem[] : [];
+        return JSON.stringify(current) === JSON.stringify(next) ? current : next;
+      });
       flash(status === "playing" ? "Song marked as now playing."
         : status === "played" ? "Song marked complete." : "Song removed from the queue.");
     } catch (error) {
@@ -1460,7 +1367,7 @@ function App() {
           if (code === "INVALID_EMAIL_OR_PASSWORD" || response.status === 401) {
             throw new Error("Incorrect email or password. Check your details and try again.");
           }
-          if (code === "INVALID_ORIGIN" || response.status === 403) {
+          if (code === "INVALID_ORIGIN" || code === "untrusted_origin") {
             throw new Error("Your sign-in request could not be verified. Refresh the page and try again.");
           }
           throw new Error(data.message ?? data.error?.message ?? "Could not authenticate. Check your details and try again.");
@@ -1491,7 +1398,12 @@ function App() {
     ? Math.max(0, dailyWheelSpin.nextSpinAt - (clockNow + dailyWheelServerOffset))
     : 0;
   const dailyWheelCountdown = getDailyWheelCountdown(dailyWheelRemainingMs);
-  const dailyWheelReady = !dailyWheelLoading && (!dailyWheelSpin || dailyWheelRemainingMs <= 0);
+  const dailyWheelRewardPending = !!dailyWheelSpin
+    && dailyWheelSpin.prizeKey !== "none"
+    && !dailyWheelSpin.couponCode
+    && dailyWheelSpin.rewardStatus !== "issued";
+  const dailyWheelReady = !dailyWheelLoading
+    && (!dailyWheelSpin || (dailyWheelRemainingMs <= 0 && !dailyWheelRewardPending));
   const spinDailyWheel = async () => {
     if (!dailyWheelReady || dailyWheelRequesting || dailyWheelSpinning) return;
     setDailyWheelRequesting(true);
@@ -1509,14 +1421,19 @@ function App() {
         setDailyWheelSpin(data.spin as DailyWheelSpin);
       }
       if (response.status === 429) {
-        setDailyWheelMessage("You have already used today's spin. Your next spin is shown below.");
+        setDailyWheelMessage("You have already used today's spin. Your saved result is shown below.");
+        if (data.spin && typeof data.spin.nextSpinAt === "number") setDailyWheelResultOpen(true);
         return;
       }
-      if (!response.ok || !data.spin || typeof data.spin.segmentIndex !== "number") {
-        throw new Error(data.error?.message ?? "The wheel could not spin. Please try again.");
+      // Paddle coupon delivery can fail after the spin has been durably saved.
+      // Treat any valid saved spin as a successful spin result, even if its
+      // rewardStatus is "failed"; the result modal explains the delivery issue.
+      if (!data.spin || typeof data.spin.segmentIndex !== "number" || typeof data.spin.prizeKey !== "string") {
+        throw new Error(data.error?.message ?? data.message ?? "The wheel could not spin. Please try again.");
       }
 
-      const selectedIndex = Math.max(0, Math.min(7, Math.floor(data.spin.segmentIndex)));
+      const result = data.spin as DailyWheelSpin;
+      const selectedIndex = Math.max(0, Math.min(7, Math.floor(result.segmentIndex)));
       const targetAngle = (360 - selectedIndex * 45 + 360) % 360;
       setDailyWheelRotation(current => {
         const currentAngle = ((current % 360) + 360) % 360;
@@ -1524,35 +1441,93 @@ function App() {
         return current + 6 * 360 + extraAngle;
       });
       setDailyWheelSpinning(true);
-      setDailyWheelMessage("The wheel landed on a mystery reward. Prize details are coming soon.");
-      window.setTimeout(() => setDailyWheelSpinning(false), 5650);
+      setDailyWheelMessage(result.prizeKey === "none"
+        ? "No prize this time. Your next spin unlocks in 24 hours."
+        : result.couponCode
+          ? "You won " + result.prizeLabel + "! Your Paddle coupon is ready."
+          : result.rewardStatus === "failed"
+            ? "You won " + result.prizeLabel + "! Your prize is saved. Coupon delivery can be retried."
+            : "You won " + result.prizeLabel + "! Your coupon is being prepared.");
+      setDailyWheelResultOpen(false);
+      const spinDuration = window.matchMedia("(prefers-reduced-motion: reduce)").matches ? 50 : 5650;
+      window.setTimeout(() => {
+        setDailyWheelSpinning(false);
+        setDailyWheelResultOpen(true);
+      }, spinDuration);
     } catch (error) {
       setDailyWheelMessage(error instanceof Error ? error.message : "The wheel could not spin. Please try again.");
     } finally {
       setDailyWheelRequesting(false);
     }
   };
+
+  const retryDailyWheelCoupon = async () => {
+    if (!dailyWheelSpin || dailyWheelSpin.prizeKey === "none" || dailyWheelSpin.couponCode || dailyWheelRequesting) return;
+    setDailyWheelRequesting(true);
+    setDailyWheelMessage("");
+    try {
+      const response = await fetch("/api/v1/daily-wheel", {
+        method: "POST",
+        credentials: "include",
+        headers: { "content-type": "application/json" },
+        body: "{}",
+      });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) {
+        throw new Error(data.error?.message ?? data.message ?? "Paddle could not retry coupon delivery.");
+      }
+      if (!data.spin || typeof data.spin.nextSpinAt !== "number") {
+        throw new Error("The saved wheel result could not be reloaded. Refresh and try again.");
+      }
+      if (typeof data.serverNow === "number") setDailyWheelServerOffset(data.serverNow - Date.now());
+      setDailyWheelSpin(data.spin as DailyWheelSpin);
+      setDailyWheelResultOpen(true);
+      if (data.spin.couponCode) {
+        flash("Your Paddle reward code is ready. It is shown in the wheel result.");
+      } else if (data.spin.rewardStatus === "creating" || response.status === 202) {
+        flash("Paddle is still preparing your coupon. Try again in a moment.");
+      } else {
+        flash("Your prize is saved, but Paddle could not create its code. You can retry delivery.");
+      }
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "Could not retry coupon delivery.";
+      setDailyWheelMessage(message);
+      flash(message);
+    } finally {
+      setDailyWheelRequesting(false);
+    }
+  };
+
+  const copyDailyWheelCoupon = async () => {
+    const code = dailyWheelSpin?.couponCode;
+    if (!code) return;
+    try {
+      await navigator.clipboard.writeText(code);
+      flash("Coupon code copied. Redeem it in Plans & billing.");
+    } catch {
+      flash("Clipboard access is unavailable. Select and copy the coupon code manually.");
+    }
+  };
   const navItems = [
-    { label: "Overview", icon: LayoutDashboard },
-    { label: "Modules", icon: WandSparkles },
-    { label: "Downloads", icon: Download },
-    { label: "Integrations", icon: Link2 },
-    { label: "Devices", icon: Gamepad2 },
-    { label: "Wheel", icon: Gift },
-    { label: "Settings", icon: SlidersHorizontal },
+    { label: "Overview", mobileLabel: "Home", icon: LayoutDashboard },
+    { label: "Modules", mobileLabel: "Modules", icon: WandSparkles },
+    { label: "Integrations", mobileLabel: "Connect", icon: Link2 },
+    { label: "Devices", mobileLabel: "Devices", icon: Gamepad2 },
+    { label: "Downloads", mobileLabel: "Downloads", icon: Download },
   ];
 
   const rawPath = window.location.pathname;
   const legalPath = (rawPath.endsWith("/") ? rawPath.slice(0, -1) : rawPath) || "/";
-  if (legalPath === "/privacy" || legalPath === "/terms") {
-    return <LegalPage kind={legalPath === "/privacy" ? "privacy" : "terms"} />;
+  if (legalPath === "/privacy" || legalPath === "/terms" || legalPath === "/refunds") {
+    const kind = legalPath === "/privacy" ? "privacy" : "terms";
+    return <LegalPage kind={kind} />;
   }
 
-  if (!authLoaded) return <div className="auth-loading"><div className="brand-mark"><AudioLines size={25}/></div><span className="loading-ring"/><small>INITIALIZING RIFTPULSE</small></div>;
+  if (!authLoaded) return <div className="auth-loading"><div className="brand-mark"><img className="brand-symbol" src="/images/riftpulse-symbol.webp" alt="RiftPulse" /></div><span className="loading-ring"/><small>INITIALIZING RIFTPULSE</small></div>;
 
   if (!user || authMode === "reset-password" || authMode === "request-reset") return (
     <main className="auth-shell">
-      <header className="auth-top"><div className="auth-brand"><div className="brand-mark"><AudioLines size={22}/></div><span>RIFTPULSE</span><small>V1</small></div><span className="auth-secure"><ShieldCheck size={14}/> LOCAL DEVELOPMENT</span></header>
+      <header className="auth-top"><div className="auth-brand"><div className="brand-mark"><img className="brand-symbol" src="/images/riftpulse-symbol.webp" alt="" /></div><img className="brand-wordmark auth-wordmark" src="/images/riftpulse-wordmark.webp" alt="RiftPulse" /><small>V1</small></div><span className="auth-secure"><ShieldCheck size={14}/> LOCAL DEVELOPMENT</span></header>
       <section className="auth-layout">
         <div className="auth-copy"><div className="eyebrow"><span className="eyebrow-line"/> YOUR STREAMING COMMAND CENTER</div><h1>Your stream.<br/><em>Your rules.</em></h1><p>Bring your live chat, song requests, and Beat Saber setup into one clean control center.</p><div className="auth-features"><div><MessageCircle/><span><b>Chat, all in one place</b><small>Bring supported platforms into the game.</small></span></div><div><Music2/><span><b>Song requests, under control</b><small>Configure commands and queue behavior.</small></span></div><div><Gamepad2/><span><b>PCVR + Quest</b><small>One account. Separate game adapters.</small></span></div></div></div>
         <div className="auth-card"><div className="auth-card-heading"><div className="auth-card-icon"><Sparkles size={20}/></div><div><h2>{authMode === "signin" ? "Welcome back" : authMode === "signup" ? "Create your account" : authMode === "request-reset" ? "Recover your account" : "Choose a new password"}</h2><p>{authMode === "signin" ? "Sign in to manage your RiftPulse setup." : authMode === "signup" ? "Start building your streaming setup." : authMode === "request-reset" ? "We’ll email a secure password reset link." : "The link is time-limited and can only be used once."}</p></div></div>
@@ -1571,7 +1546,7 @@ function App() {
           <div className="auth-foot"><ShieldCheck size={15}/><span>RiftPulse preview account. Password reset links expire after one hour.</span></div>
         </div>
       </section>
-      <footer className="auth-footer"><span>© 2026 RiftPulse</span><span>CHAT · BSR SONG REQUEST</span><span><a href="/privacy">Privacy</a> · <a href="/terms">Terms</a></span></footer>
+      <footer className="auth-footer"><span>© 2026 RiftPulse</span><span>CHAT · BSR SONG REQUEST</span><span><a href="/privacy">Privacy</a> · <a href="/terms">Terms</a> · <a href="/refunds">Refunds</a></span></footer>
     </main>
   );
 
@@ -1579,15 +1554,15 @@ function App() {
     <div className="app-shell">
       <aside className="sidebar">
         <div className="brand">
-          <div className="brand-mark"><AudioLines size={22} strokeWidth={2.6} /></div>
-          <div className="brand-name">rift<span>pulse</span><div className="brand-caption">STREAM CONTROL</div></div>
+          <div className="brand-mark"><img className="brand-symbol" src="/images/riftpulse-symbol.webp" alt="" /></div>
+          <img className="brand-wordmark sidebar-wordmark" src="/images/riftpulse-wordmark.webp" alt="RiftPulse" />
         </div>
         <div className="workspace-switcher">
           <div className="workspace-avatar">R</div>
           <div className="workspace-copy"><b>{user.name}</b><small>{user.email}</small></div>
           <ChevronDown size={15} />
         </div>
-        <div className="nav-label">WORKSPACE</div>
+        <div className="nav-label">MENU</div>
         <nav className="primary-nav">
           {navItems.map(item => {
             const Icon = item.icon;
@@ -1606,7 +1581,7 @@ function App() {
                 else if (item.label === "Wheel") document.getElementById("daily-wheel")?.scrollIntoView({ behavior: "smooth", block: "start" });
                 else window.scrollTo({ top: 0, behavior: "smooth" });
               }
-            }}><Icon size={17} /><span>{item.label}</span>{item.label === "Integrations" && <span className="nav-count">4</span>}</button>;
+            }}><Icon size={17} /><span className="desktop-nav-label">{item.label}</span><span className="mobile-nav-label">{item.mobileLabel}</span></button>;
           })}
         </nav>
         <div className="sidebar-spacer" />
@@ -1617,12 +1592,13 @@ function App() {
           <button onClick={() => setModal("help")}>Explore RiftPulse <ArrowUpRight size={14} /></button>
         </div>
         <button className="nav-item help-nav" aria-label="Support — replay the getting started guide" onClick={startTour}><CircleHelp size={17} /><span>Support</span></button>
-        <div className="sidebar-footer"><div className="avatar"><img className="avatar-image" src="/images/riftpulse-profile.jpg" alt="RiftPulse profile" /></div><div className="footer-profile"><b>{user.name}</b><small>{user.email}</small><span className={"profile-plan-indicator " + accountTier}>{accountTier === "premium" ? "Premium plan" : "Free plan"}</span></div></div>
+        <div className="sidebar-footer"><div className="avatar"><img className="avatar-image" src="/images/riftpulse-symbol.webp" alt="RiftPulse profile" /></div><div className="footer-profile"><b>{user.name}</b><small>{user.email}</small><span className={"profile-plan-indicator " + accountTier}>{accountTier === "premium" ? "Premium plan" : "Free plan"}</span></div></div>
       </aside>
 
       <main className="main-panel">
         <header className="topbar">
           <div className="topbar-leading">
+            <div className="mobile-topbar-brand"><div className="brand-mark"><img className="brand-symbol" src="/images/riftpulse-symbol.webp" alt="" /></div><img className="brand-wordmark mobile-wordmark" src="/images/riftpulse-wordmark.webp" alt="RiftPulse" /></div>
             <button
               className={"top-pricing-button" + (activeTab === "Pricing" ? " active" : "")}
               onClick={() => {
@@ -1636,34 +1612,29 @@ function App() {
             ><CreditCard size={15} /> Prices</button>
             <div className="breadcrumbs"><span>Workspace</span><span className="crumb-sep">/</span><b>{activeTab}</b></div>
           </div>
-          <div className="topbar-actions"><button className="icon-button support-trigger" data-tour-target="support" title="Support and getting started guide" aria-label="Support and getting started guide" onClick={startTour}><CircleHelp size={18} /></button><div className="notification-anchor"><button className={"icon-button notification-button" + (updates.some(update => !update.isRead) ? " has-unread" : "")} aria-label="Updates" aria-haspopup="dialog" aria-expanded={updatesOpen} onClick={() => { const next = !updatesOpen; setUpdatesOpen(next); if (next) void refreshUpdates(); }}><Bell size={17} />{updates.some(update => !update.isRead) && <i />}</button>{updatesOpen && <div className="updates-dropdown" role="dialog" aria-label="RiftPulse updates"><div className="updates-header"><div><b>RiftPulse updates</b><small>Website and mod release notes</small></div><button className="updates-close" aria-label="Close updates" onClick={() => setUpdatesOpen(false)}><X size={15} /></button></div><div className="updates-toolbar"><span>{updates.some(update => !update.isRead) ? updates.filter(update => !update.isRead).length + " new update" + (updates.filter(update => !update.isRead).length === 1 ? "" : "s") : "You’re all caught up"}</span>{updates.some(update => !update.isRead) && <button onClick={() => void markUpdatesRead()}>Mark all read</button>}</div><div className="updates-list">{updatesLoading && updates.length === 0 ? <div className="updates-empty"><RefreshCw size={16} className="spin" /> Loading updates…</div> : updates.length === 0 ? <div className="updates-empty"><Bell size={18} /><b>No updates yet</b><span>Website and mod changes will show up here.</span></div> : updates.map(update => <article className={"update-entry" + (update.isRead ? "" : " unread")} key={update.id}><div className="update-entry-top"><span className={"update-tag " + update.category}>{update.category === "both" ? "Website + Mod" : update.category === "mod" ? "Mod update" : "Website update"}</span><time dateTime={update.publishedAt}>{new Date(update.publishedAt).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" })}</time></div><div className="update-entry-title">{update.title}{update.version && <small>{update.version}</small>}</div><p>{update.summary}</p>{update.changes.length > 0 && <ul>{update.changes.map((change, index) => <li key={update.id + "-" + index}>{change}</li>)}</ul>}</article>)}</div></div>}</div><span className={"account-plan-chip " + accountTier} role="status">{accountTier === "premium" ? "Premium plan" : "Free plan"}</span><div className="account-menu-anchor"><button className="avatar top-avatar" onClick={() => setProfileOpen(!profileOpen)} aria-label="Account menu" aria-haspopup="menu" aria-expanded={profileOpen}><img className="avatar-image" src="/images/riftpulse-profile.jpg" alt="" /></button>{profileOpen && <div className="profile-menu account-dropdown" role="menu"><div className="account-dropdown-heading"><div className="avatar"><img className="avatar-image" src="/images/riftpulse-profile.jpg" alt="" /></div><span><b>{user.name}</b><small>{user.email}</small></span></div><div className="profile-menu-title">ACCOUNT</div><button role="menuitem" onClick={() => { setProfileOpen(false); setModal("settings"); }}><Settings2 size={15} /> Preferences</button><button role="menuitem" onClick={() => { void signOut(); }}><LogOut size={15} /> Sign out</button></div>}</div></div>
+          <div className="topbar-actions"><button className="icon-button support-trigger" data-tour-target="support" title="Support and getting started guide" aria-label="Support and getting started guide" onClick={startTour}><CircleHelp size={18} /></button><div className="notification-anchor"><button className={"icon-button notification-button" + (updates.some(update => !update.isRead) ? " has-unread" : "")} aria-label="Updates" aria-haspopup="dialog" aria-expanded={updatesOpen} onClick={() => { const next = !updatesOpen; setUpdatesOpen(next); if (next) void refreshUpdates(); }}><Bell size={17} />{updates.some(update => !update.isRead) && <i />}</button>{updatesOpen && <div className="updates-dropdown" role="dialog" aria-label="RiftPulse updates"><div className="updates-header"><div><b>RiftPulse updates</b><small>Website and mod release notes</small></div><button className="updates-close" aria-label="Close updates" onClick={() => setUpdatesOpen(false)}><X size={15} /></button></div><div className="updates-toolbar"><span>{updates.some(update => !update.isRead) ? updates.filter(update => !update.isRead).length + " new update" + (updates.filter(update => !update.isRead).length === 1 ? "" : "s") : "You’re all caught up"}</span>{updates.some(update => !update.isRead) && <button onClick={() => void markUpdatesRead()}>Mark all read</button>}</div><div className="updates-list">{updatesLoading && updates.length === 0 ? <div className="updates-empty"><RefreshCw size={16} className="spin" /> Loading updates…</div> : updates.length === 0 ? <div className="updates-empty"><Bell size={18} /><b>No updates yet</b><span>Website and mod changes will show up here.</span></div> : updates.map(update => <article className={"update-entry" + (update.isRead ? "" : " unread")} key={update.id}><div className="update-entry-top"><span className={"update-tag " + update.category}>{update.category === "both" ? "Website + Mod" : update.category === "mod" ? "Mod update" : "Website update"}</span><time dateTime={update.publishedAt}>{new Date(update.publishedAt).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" })}</time></div><div className="update-entry-title">{update.title}{update.version && <small>{update.version}</small>}</div><p>{update.summary}</p>{update.changes.length > 0 && <ul>{update.changes.map((change, index) => <li key={update.id + "-" + index}>{change}</li>)}</ul>}</article>)}</div></div>}</div><span className={"account-plan-chip " + accountTier} role="status">{accountTier === "premium" ? "Premium plan" : "Free plan"}</span><div className="account-menu-anchor"><button className="avatar top-avatar" onClick={() => setProfileOpen(!profileOpen)} aria-label="Account menu" aria-haspopup="menu" aria-expanded={profileOpen}><img className="avatar-image" src="/images/riftpulse-symbol.webp" alt="" /></button>{profileOpen && <div className="profile-menu account-dropdown" role="menu"><div className="account-dropdown-heading"><div className="avatar"><img className="avatar-image" src="/images/riftpulse-symbol.webp" alt="" /></div><span><b>{user.name}</b><small>{user.email}</small></span></div><div className="profile-menu-title">ACCOUNT</div><button role="menuitem" onClick={() => { setProfileOpen(false); setActiveTab("Pricing"); window.history.pushState({}, "", "/pricing"); window.scrollTo({ top: 0, behavior: "auto" }); }}><CreditCard size={15} /> Plans & billing</button><button role="menuitem" onClick={() => { setProfileOpen(false); setModal("settings"); }}><Settings2 size={15} /> Preferences</button><button role="menuitem" onClick={() => { void signOut(); }}><LogOut size={15} /> Sign out</button></div>}</div></div>
         </header>
 
-        <div className="page-content">
+        <div className="page-content" data-mobile-active={activeTab.toLowerCase()}>
           {activeTab === "Pricing" ? <PricingPage onPlanChange={setAccountTier} /> : <>
-          <section className="welcome-row">
-            <div><div className="eyebrow"><span className="eyebrow-line" /> YOUR STREAMING COMMAND CENTER</div><h1>Make your stream <span>pulse.</span></h1><p className="welcome-sub">Your setup at a glance. Let's get everything connected.</p></div>
+<div className="mobile-page" data-mobile-page="overview">          <section className="welcome-row">
+            <div><div className="eyebrow"><span className="eyebrow-line" /> YOUR STREAMING COMMAND CENTER</div><h1>Welcome to RiftPulse</h1><p className="welcome-sub">Your stream setup, connected in one simple place.</p></div>
             <div className="welcome-actions">{!tourCompleted && <button className="outline-button get-started-button" onClick={startTour}><WandSparkles size={15} /> Get started</button>}<button className="primary-button" onClick={() => { startPairing(); setModal("pair"); }}><Plus size={17} /> Connect a device</button></div>
           </section>
 
-          <section className="hero-card">
-            <div className="hero-content">
-              <div className="hero-kicker"><Sparkles size={14} /> RIFTPULSE V1 <span className="kicker-divider" /> EARLY ACCESS</div>
-              <h2>Bring your chat<br />into the <span>game.</span></h2>
-              <p>Connect your streaming platforms, configure your modules, and let your community become part of the action.</p>
-              <button className="hero-button" onClick={() => { setActiveTab("Integrations"); document.getElementById("integrations")?.scrollIntoView({ behavior: "smooth" }); }}>Set up integrations <ArrowDownRight size={16} /></button>
-            </div>
-            <div className="hero-art" aria-hidden="true">
-              <div className="orbit orbit-one" /><div className="orbit orbit-two" /><div className="orbit orbit-three" />
-              <div className="hero-core"><AudioLines size={48} strokeWidth={1.8} /></div>
-              <div className="float-chip chip-chat"><MessageCircle size={16} /><span>Live chat</span><i /></div>
-              <div className="float-chip chip-viewers"><Users size={16} /><span>Viewers</span><b>—</b></div>
-              <div className="float-chip chip-song"><Music2 size={16} /><span>Song queue</span><i /></div>
-              <div className="art-particle p1" /><div className="art-particle p2" /><div className="art-particle p3" />
-            </div>
-            <div className="hero-grid" aria-hidden="true" />
-          </section>
+          <section className="quick-start-card" aria-labelledby="quick-start-title">
+            <div className="quick-start-intro">
+              <div className="section-overline">GETTING STARTED</div>
+              <h2 id="quick-start-title">Three steps to your first stream.</h2>
+              <p>Install the mod, connect your platforms, and choose the tools you want to use.</p>
 
+            </div>
+            <div className="quick-start-actions">
+              <button className="quick-start-action primary" onClick={() => { setActiveTab("Downloads"); document.getElementById("downloads")?.scrollIntoView({ behavior: "smooth", block: "start" }); }}><span className="quick-start-number">01</span><span><b>Install RiftPulse</b><small>Choose the build for your platform</small></span><ArrowRight size={17} /></button>
+              <button className="quick-start-action" onClick={() => { setActiveTab("Integrations"); document.getElementById("integrations")?.scrollIntoView({ behavior: "smooth", block: "start" }); }}><span className="quick-start-number">02</span><span><b>Connect platforms</b><small>Link Twitch, YouTube, or TikTok</small></span><ArrowRight size={17} /></button>
+              <button className="quick-start-action" onClick={() => { setActiveTab("Modules"); document.getElementById("modules")?.scrollIntoView({ behavior: "smooth", block: "start" }); }}><span className="quick-start-number">03</span><span><b>Choose your modules</b><small>Configure Chat, BSR, and audio</small></span><ArrowRight size={17} /></button>
+            </div>
+          </section>
           <section className="metrics-grid" data-tour-target="overview">
             <MetricCard icon={<Radio size={17} />} label="PLATFORMS CONNECTED" value={String(Object.values(providerConnections).filter(connection => connection.status === "connected").length).padStart(2, "0")} detail="connected platform accounts" />
             <MetricCard icon={<Gamepad2 size={17} />} label="DEVICES PAIRED" value={String(devices.length).padStart(2, "0")} detail={devices.length ? "Active paired devices" : "Connect Beat Saber to begin"} />
@@ -1671,60 +1642,7 @@ function App() {
             <MetricCard icon={<Users size={17} />} label="LIVE VIEWERS" value={viewerAggregate?.total == null ? "—" : String(viewerAggregate.total)} detail={viewerAggregate?.total == null ? (healthLoading ? "Checking provider counts" : "No fresh counts available") : viewerAggregate.partial ? "Partial · some providers unavailable" : "Fresh counts across providers"} muted={viewerAggregate?.total == null} />
           </section>
 
-          <section className="section-block daily-wheel-section" id="daily-wheel">
-            <div className="section-heading">
-              <div>
-                <div className="section-overline">A LITTLE DAILY LUCK</div>
-                <h3>Daily Lucky Wheel</h3>
-                <p>One spin every 24 hours. Your spin and next unlock are saved to your account.</p>
-              </div>
-              <span className="settings-badge">DAILY REWARD</span>
-            </div>
-            <div className="daily-wheel-card">
-              <div className="daily-wheel-layout">
-                <div className="daily-wheel-visual">
-                  <div className="daily-wheel-pointer" aria-hidden="true" />
-                  <div
-                    className={"daily-wheel-disc" + (dailyWheelSpinning ? " is-spinning" : "")}
-                    style={{ transform: "rotate(" + dailyWheelRotation + "deg)" }}
-                    role="img"
-                    aria-label="Eight segment mystery reward wheel"
-                  >
-                    {dailyWheelSegments.map(index => {
-                      const angle = index * 45;
-                      return <span key={index} className="daily-wheel-question" style={{ transform: "translate(-50%, -50%) rotate(" + angle + "deg) translateY(-108px) rotate(" + (-angle) + "deg)" }}>?</span>;
-                    })}
-                    <div className="daily-wheel-hub"><Gift size={26} /><small>RP</small></div>
-                  </div>
-                </div>
-                <div className="daily-wheel-info">
-                  <div className="daily-wheel-kicker"><Sparkles size={15} /> YOUR DAILY CHANCE</div>
-                  <h4>{dailyWheelSpin ? "Your spin is saved" : "Take your daily spin"}</h4>
-                  <p className="daily-wheel-description">Give the wheel a spin and see where it lands. Reward details are being prepared and will be added here later.</p>
-                  <div className="daily-wheel-countdown">
-                    <div className="daily-wheel-countdown-label">
-                      <span>{dailyWheelLoading ? "CHECKING YOUR SPIN" : dailyWheelRemainingMs > 0 ? "NEXT SPIN IN" : "YOUR WHEEL IS READY"}</span>
-                      <small>{dailyWheelRemainingMs > 0 ? "Unlocks 24 hours after your last spin" : "A new daily spin is available"}</small>
-                    </div>
-                    <div className="daily-wheel-time" aria-live="off" aria-label={dailyWheelRemainingMs > 0 ? dailyWheelCountdown.hours + " hours " + dailyWheelCountdown.minutes + " minutes " + dailyWheelCountdown.seconds + " seconds" : "Ready to spin"}>
-                      <div><b>{dailyWheelCountdown.hours}</b><span>HOURS</span></div>
-                      <i>:</i>
-                      <div><b>{dailyWheelCountdown.minutes}</b><span>MINUTES</span></div>
-                      <i>:</i>
-                      <div><b>{dailyWheelCountdown.seconds}</b><span>SECONDS</span></div>
-                    </div>
-                  </div>
-                  <button className="daily-wheel-spin-button" onClick={() => void spinDailyWheel()} disabled={!dailyWheelReady || dailyWheelRequesting || dailyWheelSpinning}>
-                    {dailyWheelLoading ? "Loading wheel..." : dailyWheelRequesting ? "Preparing your spin..." : dailyWheelSpinning ? "Spinning..." : dailyWheelRemainingMs > 0 ? "Come back when it unlocks" : "Spin today's wheel"}
-                    {!dailyWheelLoading && !dailyWheelRequesting && !dailyWheelSpinning && dailyWheelRemainingMs <= 0 && <Sparkles size={17} />}
-                  </button>
-                  {dailyWheelMessage && <p className="daily-wheel-message" role="status">{dailyWheelMessage}</p>}
-                  {dailyWheelSpin && <p className="daily-wheel-last-spin">Last result: <b>{dailyWheelSpin.prizeLabel}</b></p>}
-                  <p className="daily-wheel-preview-note">Wheel preview: prize details and redemption will be added in a future update.</p>
-                </div>
-              </div>
-            </div>
-          </section>
+</div><div className="mobile-page" data-mobile-page="modules">
           <section className="section-block" id="modules" data-tour-target="modules">
             <div className="section-heading"><div><div className="section-overline">YOUR TOOLKIT</div><h3>Modules <span className="subtle-count">02</span></h3><p>Small tools. Big stream energy.</p></div><button className="text-button" onClick={() => setActiveTab("Modules")}>Manage modules <ArrowUpRight size={15} /></button></div>
             <div className="module-grid">
@@ -1768,48 +1686,50 @@ function App() {
             )}
           </section>
 
+</div><div className="mobile-page" data-mobile-page="downloads">
           <section className="section-block downloads-block" id="downloads" data-tour-target="downloads">
-            <div className="section-heading"><div><div className="section-overline">LATEST MOD BUILDS</div><h3>Beat Saber downloads <span className="subtle-count">03</span></h3><p>Choose the package that matches your Beat Saber platform and game version.</p></div><span className="settings-badge">PCVR 0.7.2 | Quest 1.40.8 0.7.0 | Quest 1.45.3 0.7.0</span></div>
+            <div className="section-heading"><div><div className="section-overline">LATEST MOD BUILDS</div><h3>Beat Saber downloads <span className="subtle-count">03</span></h3><p>Choose the package that matches your Beat Saber platform and game version.</p></div><span className="settings-badge">PCVR 0.8.4 | Quest 1.40.8 0.7.9 | Quest 1.45.3 0.7.9</span></div>
             <div className="downloads-grid">
               <article className="panel-card download-card">
-                <div className="download-card-head"><div className="download-platform-icon pcvr-download"><Monitor size={20} /></div><div><b>PCVR</b><small>Windows / Beat Saber 1.40.8</small></div><span className="download-state">v0.7.2 | Copy-ready ZIP</span></div>
+                <div className="download-card-head"><div className="download-platform-icon pcvr-download"><Monitor size={20} /></div><div><b>PCVR</b><small>Windows / Beat Saber 1.40.8</small></div><span className="download-state">v0.8.4 | Copy-ready ZIP</span></div>
                 <p className="download-step-title">Install PCVR</p>
                 <ol className="download-steps">
-                  <li>Download the PCVR ZIP.</li>
+                  <li>Download the PCVR ZIP. It is already arranged for a simple Plugins-folder copy.</li>
                   <li>Open your Beat Saber PCVR 1.40.8 folder - the one containing <code>Beat Saber.exe</code>.</li>
-                  <li>Extract the ZIP into that folder and keep the included folder structure.</li>
-                  <li>Start Beat Saber once to complete the installation.</li>
+                  <li>Open the ZIP and copy its Plugins folder into the same Beat Saber folder as Beat Saber.exe. Choose Merge/Replace when Windows asks. All four DLLs are included.</li>
+                  <li>Start Beat Saber. The module hub only shows modules that successfully load.</li>
                 </ol>
-                <p className="download-platform-note">PCVR only - Windows ZIP - Beat Saber 1.40.8</p>
-                <a className="primary-button download-link" href="/downloads/RiftPulse.Pcvr-0.7.2.zip" download="RiftPulse.Pcvr-0.7.2.zip"><Download size={15} /> Download PCVR ZIP</a>
+                <p className="download-platform-note">PCVR only - Windows / Beat Saber 1.40.8. Core is required; Chat, Song Requests and Audio are separate optional DLL modules. The ZIP contains the Plugins folder with all four DLLs. Copy that folder into your Beat Saber install directory and replace existing RiftPulse files.</p>
+                <a className="primary-button download-link" href="/downloads/RiftPulse.Pcvr-0.8.4.zip" download="RiftPulse.Pcvr-0.8.4.zip"><Download size={15} /> Download PCVR Copy-ready ZIP</a><p className="download-platform-note">Individual ZIPs: <a href="/downloads/RiftPulse.Pcvr-Core-0.8.4.zip" download>Core</a> / <a href="/downloads/RiftPulse.Pcvr-Chat-0.8.4.zip" download>Chat</a> / <a href="/downloads/RiftPulse.Pcvr-BSR-0.8.4.zip" download>Song Requests</a> / <a href="/downloads/RiftPulse.Pcvr-Audio-0.8.4.zip" download>Audio</a></p>
               </article>
               <article className="panel-card download-card">
-                <div className="download-card-head"><div className="download-platform-icon quest-download"><Gamepad2 size={20} /></div><div><b>Quest Standalone</b><small>Meta Quest / Beat Saber 1.40.8</small></div><span className="download-state">v0.7.0 | Modular ZIP</span></div>
+                <div className="download-card-head"><div className="download-platform-icon quest-download"><Gamepad2 size={20} /></div><div><b>Quest Standalone</b><small>Meta Quest / Beat Saber 1.40.8</small></div><span className="download-state">v0.7.9 | Modular ZIP</span></div>
                 <p className="download-step-title">Install Quest 1.40.8</p>
                 <ol className="download-steps">
                   <li>Make sure standalone Beat Saber 1.40.8 is installed on the headset.</li>
-                  <li>Connect the Quest to ModsBeforeFriday (MBF).</li>
-                  <li>Import the 1.40.8 QMOD in MBF and install it.</li>
-                  <li>Start Beat Saber once to complete the installation.</li>
+                  <li>Download and extract the ZIP. The four individual .qmod files are directly at the top level - there is no extra QMODs folder.</li>
+                  <li>In MBF or QuestPatcher, import RiftPulse Core first. Then import only the Chat, Song Requests and/or Audio QMODs you want.</li>
+                  <li>Start Beat Saber. The module hub only shows modules that successfully load.</li>
                 </ol>
-                <p className="download-platform-note">Quest Standalone only - QMOD - Beat Saber 1.40.8</p>
-                <a className="primary-button download-link" href="/downloads/RiftPulse-Quest-1.40.8-Modular-0.7.0.zip" download="RiftPulse-Quest-1.40.8-Modular-0.7.0.zip"><Download size={15} /> Download Quest 1.40.8 Modular ZIP</a>
+                <p className="download-platform-note">Quest Standalone only - Beat Saber 1.40.8. Core is required; Chat, Song Requests and Audio are separate optional QMODs.</p>
+                <a className="primary-button download-link" href="/downloads/RiftPulse-Quest-1.40.8-Modular-0.7.9.zip" download="RiftPulse-Quest-1.40.8-Modular-0.7.9.zip"><Download size={15} /> Download Quest 1.40.8 Modular ZIP</a><p className="download-platform-note">Individual QMODs: <a href="/downloads/RiftPulse-Quest-1.40.8-Core-0.7.9.qmod" download>Core</a> / <a href="/downloads/RiftPulse-Quest-1.40.8-CHAT-0.7.9.qmod" download>Chat</a> / <a href="/downloads/RiftPulse-Quest-1.40.8-BSR-0.7.9.qmod" download>Song Requests</a> / <a href="/downloads/RiftPulse-Quest-1.40.8-AUDIO-0.7.9.qmod" download>Audio</a></p>
               </article>
               <article className="panel-card download-card">
-                <div className="download-card-head"><div className="download-platform-icon quest-download"><Gamepad2 size={20} /></div><div><b>Quest Standalone</b><small>Meta Quest / Beat Saber 1.45.3</small></div><span className="download-state">v0.7.0 | Modular ZIP</span></div>
+                <div className="download-card-head"><div className="download-platform-icon quest-download"><Gamepad2 size={20} /></div><div><b>Quest Standalone</b><small>Meta Quest / Beat Saber 1.45.3</small></div><span className="download-state">v0.7.9 | Modular ZIP</span></div>
                 <p className="download-step-title">Install Quest 1.45.3</p>
                 <ol className="download-steps">
                   <li>Make sure standalone Beat Saber 1.45.3 is installed on the headset.</li>
-                  <li>Connect the Quest to ModsBeforeFriday (MBF).</li>
-                  <li>Import the 1.45.3 QMOD in MBF and install it.</li>
-                  <li>Start Beat Saber once to complete the installation.</li>
+                  <li>Download and extract the ZIP. The four individual .qmod files are directly at the top level - there is no extra QMODs folder.</li>
+                  <li>In MBF or QuestPatcher, import RiftPulse Core first. Then import only the Chat, Song Requests and/or Audio QMODs you want.</li>
+                  <li>Start Beat Saber. The module hub only shows modules that successfully load.</li>
                 </ol>
-                <p className="download-platform-note">Quest Standalone only - QMOD - Beat Saber 1.45.3</p>
-                <a className="primary-button download-link" href="/downloads/RiftPulse-Quest-1.45.3-Modular-0.7.0.zip" download="RiftPulse-Quest-1.45.3-Modular-0.7.0.zip"><Download size={15} /> Download Quest 1.45.3 Modular ZIP</a>
+                <p className="download-platform-note">Quest Standalone only - Beat Saber 1.45.3. Core is required; Chat, Song Requests and Audio are separate optional QMODs.</p>
+                <a className="primary-button download-link" href="/downloads/RiftPulse-Quest-1.45.3-Modular-0.7.9.zip" download="RiftPulse-Quest-1.45.3-Modular-0.7.9.zip"><Download size={15} /> Download Quest 1.45.3 Modular ZIP</a><p className="download-platform-note">Individual QMODs: <a href="/downloads/RiftPulse-Quest-1.45.3-Core-0.7.9.qmod" download>Core</a> / <a href="/downloads/RiftPulse-Quest-1.45.3-CHAT-0.7.9.qmod" download>Chat</a> / <a href="/downloads/RiftPulse-Quest-1.45.3-BSR-0.7.9.qmod" download>Song Requests</a> / <a href="/downloads/RiftPulse-Quest-1.45.3-AUDIO-0.7.9.qmod" download>Audio</a></p>
               </article>
             </div>
           </section>
 
+</div><div className="mobile-page" data-mobile-page="integrations">
           <section className="section-block integrations-block" id="integrations" data-tour-target="integrations">
             <div className="section-heading"><div><div className="section-overline">BRING IT TOGETHER</div><h3>Integrations <span className="subtle-count">03</span></h3><p>Your platforms, one connected experience.</p></div><button className="outline-button" onClick={() => openProvider("twitch")}><Plus size={15} /> Connect platform</button></div>
             <div className="provider-list">
@@ -1884,6 +1804,7 @@ function App() {
             <div className="integration-footnote"><ShieldCheck size={15} /><span>Connect Live and platform reconnect buttons are always manual. Twitch EventSub remains connected while your channel is offline.</span></div>
           </section>
 
+</div><div className="mobile-page" data-mobile-page="devices">
           <section className="bottom-grid" id="devices">
             <div className="panel-card devices-card" data-tour-target="devices">
               <div className="panel-title"><div><div className="section-overline">YOUR HARDWARE</div><h3>Connected devices</h3></div><button className="icon-button" onClick={() => { startPairing(); setModal("pair"); }} aria-label="Add device"><Plus size={17} /></button></div>
@@ -1891,7 +1812,87 @@ function App() {
             </div>
           </section>
 
-          <footer className="page-footer"><div><span className="footer-pulse" /> RIFTPULSE <span className="footer-version">V0.1.0 | DEVELOPMENT PREVIEW</span></div><div><span>Built for the beat.</span><span className="footer-separator"> | </span><a href="/privacy">Privacy</a><span className="footer-separator"> | </span><a href="/terms">Terms</a><span className="footer-separator"> | </span><button onClick={startTour}>Support</button><span className="footer-separator"> | </span><button onClick={() => setModal("settings")}>Preferences</button></div></footer>
+</div><div className="mobile-page" data-mobile-page="overview">
+          <section className="section-block daily-wheel-section" id="daily-wheel">
+            <div className="section-heading">
+              <div>
+                <div className="section-overline">A LITTLE DAILY LUCK</div>
+                <h3>Daily Lucky Wheel</h3>
+                <p>One spin every 24 hours. Your spin and next unlock are saved to your account.</p>
+              </div>
+              <span className="settings-badge">DAILY REWARD</span>
+            </div>
+            <div className="daily-wheel-card">
+              <div className="daily-wheel-layout">
+                <div className="daily-wheel-visual">
+                  <div className="daily-wheel-pointer" aria-hidden="true" />
+                  <div
+                    className={"daily-wheel-disc" + (dailyWheelSpinning ? " is-spinning" : "")}
+                    style={{ transform: "rotate(" + dailyWheelRotation + "deg)" }}
+                    role="img"
+                    aria-label="Eight segment mystery reward wheel"
+                  >
+                    {dailyWheelSegments.map(index => {
+                      const angle = index * 45;
+                      return <span key={index} className="daily-wheel-question" style={{ transform: "translate(-50%, -50%) rotate(" + angle + "deg) translateY(-108px) rotate(" + (-angle) + "deg)" }}>?</span>;
+                    })}
+                    <div className="daily-wheel-hub"><Gift size={26} /><small>RP</small></div>
+                  </div>
+                </div>
+                <div className="daily-wheel-info">
+                  <div className="daily-wheel-kicker"><Sparkles size={15} /> YOUR DAILY CHANCE</div>
+                  <h4>{dailyWheelSpin ? "Your spin is saved" : "Take your daily spin"}</h4>
+                  <p className="daily-wheel-description">Every spin stays a mystery. Land on a winning result to receive a single-use Paddle coupon code.</p>
+                  <div className="daily-wheel-countdown">
+                    <div className="daily-wheel-countdown-label">
+                      <span>{dailyWheelLoading ? "CHECKING YOUR SPIN" : dailyWheelRewardPending ? "REWARD SAVED" : dailyWheelRemainingMs > 0 ? "NEXT SPIN IN" : "YOUR WHEEL IS READY"}</span>
+                      <small>{dailyWheelRewardPending ? "Your saved prize needs its coupon code before another spin." : dailyWheelRemainingMs > 0 ? "Unlocks 24 hours after your last spin" : "A new daily spin is available"}</small>
+                    </div>
+                    <div className="daily-wheel-time" aria-live="off" aria-label={dailyWheelRemainingMs > 0 ? dailyWheelCountdown.hours + " hours " + dailyWheelCountdown.minutes + " minutes " + dailyWheelCountdown.seconds + " seconds" : "Ready to spin"}>
+                      <div><b>{dailyWheelCountdown.hours}</b><span>HOURS</span></div>
+                      <i>:</i>
+                      <div><b>{dailyWheelCountdown.minutes}</b><span>MINUTES</span></div>
+                      <i>:</i>
+                      <div><b>{dailyWheelCountdown.seconds}</b><span>SECONDS</span></div>
+                    </div>
+                  </div>
+                  <button className="daily-wheel-spin-button" onClick={() => void spinDailyWheel()} disabled={!dailyWheelReady || dailyWheelRequesting || dailyWheelSpinning}>
+                    {dailyWheelLoading ? "Loading wheel..." : dailyWheelRequesting ? "Preparing your spin..." : dailyWheelSpinning ? "Spinning..." : dailyWheelRewardPending ? "Retry your saved reward below" : dailyWheelRemainingMs > 0 ? "Come back when it unlocks" : "Spin today's wheel"}
+                    {!dailyWheelLoading && !dailyWheelRequesting && !dailyWheelSpinning && !dailyWheelRewardPending && dailyWheelRemainingMs <= 0 && <Sparkles size={17} />}
+                  </button>
+                  <div className="daily-wheel-prize-list" aria-label="Wheel prize odds">
+                    <div><span>24-HOUR TTS PASS</span><b>1 IN 20</b></div>
+                    <div><span>PREMIUM MONTHLY</span><b>1 IN 1,000</b></div>
+                    <div><span>PREMIUM YEARLY</span><b>1 IN 370,000</b></div>
+                    <div><span>NO PRIZE</span><b>94.8997%</b></div>
+                  </div>
+                  {dailyWheelMessage && <p className="daily-wheel-message" role="status">{dailyWheelMessage}</p>}
+                  {dailyWheelSpin && <div className="daily-wheel-result" aria-live="polite">
+                    <div className="daily-wheel-result-label">YOUR LAST RESULT</div>
+                    <h5>{dailyWheelSpin.prizeLabel}</h5>
+                    {dailyWheelSpin.couponCode && <div className="daily-wheel-coupon">
+                      <code>{dailyWheelSpin.couponCode}</code>
+                      <button type="button" onClick={() => void copyDailyWheelCoupon()}><Copy size={14} /> Copy code</button>
+                    </div>}
+                    {dailyWheelSpin.prizeKey === "tts_24h" && dailyWheelSpin.couponCode
+                      && <p>Use this code in Plans & billing for your 24-hour TTS pass at no charge.</p>}
+                    {(dailyWheelSpin.prizeKey === "premium_monthly" || dailyWheelSpin.prizeKey === "premium_yearly") && dailyWheelSpin.couponCode
+                      && <p>This code gives 100% off your first {dailyWheelSpin.prizeKey === "premium_monthly" ? "monthly" : "yearly"} billing period. Your subscription renews at the regular price after that period unless cancelled.</p>}                    {!dailyWheelSpin.couponCode && dailyWheelSpin.rewardStatus !== "none" && <div className="daily-wheel-retry">
+                      <p>{dailyWheelSpin.rewardStatus === "creating"
+                        ? "Paddle is creating your single-use coupon code."
+                        : dailyWheelSpin.rewardStatus === "pending"
+                          ? "Your winning result is saved. Your coupon code is being prepared."
+                          : "Your prize is saved, but Paddle did not return a coupon code."}</p>
+                      <button type="button" onClick={() => void retryDailyWheelCoupon()} disabled={dailyWheelRequesting}>
+                        {dailyWheelRequesting ? "Retrying..." : dailyWheelSpin.rewardStatus === "creating" ? "Check coupon status" : "Retry coupon delivery"}
+                      </button>
+                    </div>}
+                  </div>}
+                </div>
+              </div>
+            </div>
+          </section>
+</div>          <footer className="page-footer"><div><span className="footer-pulse" /> RIFTPULSE <span className="footer-version">V0.1.0 | DEVELOPMENT PREVIEW</span></div><div><span>Built for the beat.</span><span className="footer-separator"> | </span><a href="/privacy">Privacy</a><span className="footer-separator"> | </span><a href="/terms">Terms</a><span className="footer-separator"> | </span><a href="/refunds">Refunds</a><span className="footer-separator"> | </span><button onClick={startTour}>Support</button><span className="footer-separator"> | </span><button onClick={() => setModal("settings")}>Preferences</button></div></footer>
           </>}
         </div>
       </main>
@@ -1959,6 +1960,69 @@ function App() {
           {modal === "help" && <><div className="modal-icon purple-modal"><Headphones size={22} /></div><div className="modal-eyebrow">RIFTPULSE GUIDE</div><h2 id="modal-title">Ready when you are.</h2><p className="modal-copy">RiftPulse connects your livestream community with Beat Saber. V1 is focused on two modules: in-game Chat and BSR Song Request.</p><div className="help-list"><div><MessageCircle size={18} /><span><b>Chat</b><small>Bring supported live messages into your game.</small></span></div><div><Music2 size={18} /><span><b>BSR Song Request</b><small>Queue viewer song requests with configurable commands.</small></span></div><div><Gamepad2 size={18} /><span><b>Pair your game</b><small>Use the in-game five-digit pairing flow once the mod is installed.</small></span></div></div><button className="primary-button modal-submit" onClick={() => { setModal(null); startPairing(); setModal("pair"); }}>Connect a device <ArrowUpRight size={15} /></button></>}
         </div>
       </div>}
+      {dailyWheelResultOpen && dailyWheelSpin && (
+        <div className="daily-wheel-result-backdrop" onMouseDown={event => {
+          if (event.target === event.currentTarget) setDailyWheelResultOpen(false);
+        }}>
+          <section
+            className={"daily-wheel-result-modal " + (dailyWheelSpin.prizeKey === "none" ? "is-no-win" : "is-win")}
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="daily-wheel-result-title"
+            aria-describedby="daily-wheel-result-description"
+          >
+            <button type="button" className="daily-wheel-result-close" aria-label="Close result" onClick={() => setDailyWheelResultOpen(false)}>
+              <X size={18} />
+            </button>
+            <div className="daily-wheel-result-icon">
+              {dailyWheelSpin.prizeKey === "none" ? <Sparkles size={30} /> : <Gift size={30} />}
+            </div>
+            <div className="daily-wheel-result-eyebrow">
+              {dailyWheelSpin.prizeKey === "none" ? "DAILY WHEEL RESULT" : "RIFTPULSE DAILY REWARD"}
+            </div>
+            <h2 id="daily-wheel-result-title">
+              {dailyWheelSpin.prizeKey === "none" ? "No win this time" : "You won!"}
+            </h2>
+            <h3>{dailyWheelSpin.prizeLabel}</h3>
+            <p id="daily-wheel-result-description" className="daily-wheel-result-description">
+              {dailyWheelSpin.prizeKey === "none"
+                ? "Thanks for playing. Your next spin unlocks in 24 hours."
+                : dailyWheelSpin.couponCode
+                  ? "Your prize is secured. Use the single-use coupon below when checking out."
+                  : "Your prize is saved to your account. RiftPulse is still working on the coupon code; you do not need to spin again."}
+            </p>
+            {dailyWheelSpin.couponCode && (
+              <div className="daily-wheel-result-code">
+                <span>YOUR REWARD CODE</span>
+                <div><code>{dailyWheelSpin.couponCode}</code><button type="button" onClick={() => void copyDailyWheelCoupon()}><Copy size={14} /> Copy</button></div>
+              </div>
+            )}
+            {dailyWheelSpin.prizeKey === "tts_24h" && dailyWheelSpin.couponCode && (
+              <p className="daily-wheel-result-detail">Redeem this code in Plans &amp; billing for your 24-hour TTS pass at no charge.</p>
+            )}
+            {(dailyWheelSpin.prizeKey === "premium_monthly" || dailyWheelSpin.prizeKey === "premium_yearly") && dailyWheelSpin.couponCode && (
+              <p className="daily-wheel-result-detail">This code gives 100% off your first {dailyWheelSpin.prizeKey === "premium_monthly" ? "monthly" : "yearly"} billing period. Your subscription renews at the regular price after that period unless cancelled.</p>
+            )}
+            {dailyWheelSpin.prizeKey !== "none" && !dailyWheelSpin.couponCode && (
+              <div className="daily-wheel-result-pending">
+                <p>{dailyWheelSpin.rewardStatus === "creating"
+                  ? "Paddle is creating your code. Check again shortly."
+                  : dailyWheelSpin.rewardStatus === "pending"
+                    ? "Your winning result is saved. Coupon delivery is being prepared."
+                    : "Coupon delivery did not complete. Your prize is still saved and can be retried."}</p>
+                <button type="button" onClick={() => void retryDailyWheelCoupon()} disabled={dailyWheelRequesting}>
+                  {dailyWheelRequesting
+                    ? "Checking delivery..."
+                    : dailyWheelSpin.rewardStatus === "creating" ? "Check coupon delivery" : "Retry coupon delivery"}
+                </button>
+              </div>
+            )}
+            <button type="button" className="daily-wheel-result-done" onClick={() => setDailyWheelResultOpen(false)}>
+              {dailyWheelSpin.prizeKey === "none" ? "Close result" : dailyWheelSpin.couponCode ? "Claim later" : "Got it"}
+            </button>
+          </section>
+        </div>
+      )}
     </div>
   );
 }
@@ -2013,5 +2077,4 @@ function ModuleCard({ title, description, tag, icon, accent, onConfigure, status
 }
 
 export default App;
-
 

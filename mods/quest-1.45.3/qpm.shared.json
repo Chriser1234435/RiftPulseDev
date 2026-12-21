@@ -8,7 +8,7 @@
                    "info":  {
                                 "name":  "RiftPulse",
                                 "id":  "riftpulse",
-                                "version":  "0.4.6",
+                                "version":  "0.7.9",
                                 "url":  "https://app.riftpulse.me",
                                 "additionalData":  {
                                                        "overrideSoName":  "libriftpulse.so",
@@ -67,7 +67,7 @@
                                                                }
                                         },
                                         {
-                                            "versionRange":  "^0.6.5",
+                                            "versionRange":  "^0.6.6",
                                             "id":  "bsml",
                                             "additionalData":  {
 

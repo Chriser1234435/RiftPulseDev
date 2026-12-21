@@ -2,8 +2,10 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
+using System.Reflection;
 using System.Text;
 using UnityEngine;
+using BeatSaberMarkupLanguage;
 using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
 
@@ -27,6 +29,30 @@ namespace RiftPulse.Pcvr
         internal const float BsrPanelHeight = 112f;
     }
 
+    /// <summary>
+    /// Floating screens must not capture the temporary menu camera pose while
+    /// Beat Saber is still initializing its XR tracking origin. Both panels use
+    /// this shared gate so their first placement is based on the same settled rig.
+    /// </summary>
+    /// <summary>
+    /// BSML 1.12.5 creates its Zenject container during main-menu installation.
+    /// FloatingScreen injects its VR components through that container. Check
+    /// the backing field quietly so early startup does not emit the BSML warning.
+    /// </summary>
+    internal static class RiftPulseBsmlReadiness
+    {
+        private static readonly FieldInfo? ContainerField =
+            typeof(BeatSaberUI).GetField("diContainer", BindingFlags.NonPublic | BindingFlags.Static);
+
+        internal static bool IsReady
+        {
+            get
+            {
+                try { return ContainerField != null && ContainerField.GetValue(null) != null; }
+                catch { return false; }
+            }
+        }
+    }
     /// <summary>
     /// Floating screens must not capture the temporary menu camera pose while
     /// Beat Saber is still initializing its XR tracking origin. Both panels use
@@ -100,7 +126,7 @@ namespace RiftPulse.Pcvr
     [Serializable]
     internal sealed class RiftPulsePcvrConfigData
     {
-        public int version = 6;
+        public int version = 8;
         public RiftPulseChatConfig chat = new RiftPulseChatConfig();
 
         // BSR and module state remain independent from the chat profile.
@@ -218,7 +244,7 @@ namespace RiftPulse.Pcvr
         public bool initialized;
         public bool chat = true;
         public bool bsr = true;
-        public bool audio;
+        public bool audio = true;
     }
 
     internal sealed class RiftPulseUnityValueConverter : JsonConverter
@@ -405,7 +431,8 @@ namespace RiftPulse.Pcvr
             // gameplay coordinates are both reset once; later user adjustments
             // remain persistent and are decoded in their original XR-origin basis.
             var resetBsrDefaultsForV6 = _data.version < 6;
-            if (_data.version < 6) _data.version = 6;
+            var enableAudioForV8 = _data.version < 8;
+            if (_data.version < 8) _data.version = 8;
             if (_data.chat == null) _data.chat = new RiftPulseChatConfig();
             if (_data.bsr == null) _data.bsr = new RiftPulseBsrSettings();
             var commandBody = new StringBuilder();
@@ -466,6 +493,7 @@ namespace RiftPulse.Pcvr
             if (_data.bsrLobby == null) _data.bsrLobby = new RiftPulsePanelConfig();
             if (_data.bsrInGame == null) _data.bsrInGame = new RiftPulsePanelConfig();
             if (_data.modules == null) _data.modules = new RiftPulseModuleConfig();
+            if (enableAudioForV8) _data.modules.audio = true;
         }
 
         private static bool IsDefaultPose(Vector3 value, Vector3 expected)
@@ -714,7 +742,7 @@ namespace RiftPulse.Pcvr
             try
             {
                 Normalize();
-                if (_data.version < 6) _data.version = 6;
+                if (_data.version < 8) _data.version = 8;
                 var path = ConfigPath;
                 var temp = path + ".tmp";
                 var serialized = JsonConvert.SerializeObject(_data, ConfigJsonSettings);
@@ -821,7 +849,7 @@ namespace RiftPulse.Pcvr
             {
                 _data.modules.chat = modules[0] == "1";
                 _data.modules.bsr = modules.Length > 1 ? modules[1] == "1" : true;
-                _data.modules.audio = modules.Length > 2 && modules[2] == "1";
+                _data.modules.audio = modules.Length > 2 ? modules[2] == "1" : true;
                 _data.modules.initialized = true;
             }
             MigrateLegacyChatSchema();

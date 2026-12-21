@@ -1,6 +1,6 @@
 $ErrorActionPreference = 'Stop'
 $root = 'C:\Users\chris\Documents\RiftPulse Audio Worktree'
-$version = '0.7.2'
+$version = '0.7.3'
 $pcvr = Join-Path $root 'mods\pcvr'
 $out = Join-Path $root 'public\downloads'
 $bin = Join-Path $pcvr 'bin\Release\net472'
