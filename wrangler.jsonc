@@ -5,11 +5,14 @@
   "main": "./src/index.ts",
   "upload_source_maps": true,
   "observability": { "enabled": true },
+  "routes": [{ "pattern": "dev.riftpulse.me", "custom_domain": true }],
   "vars": {
-    "APP_BASE_URL": "https://riftpulse-dev.chrismeten0.workers.dev",
-    "RAILWAY_API_URL": "https://riftpulse-api-development.up.railway.app",
-    "TRUSTED_ORIGINS": "https://riftpulse-dev.chrismeten0.workers.dev",
-    "ALLOW_REMOTE_DEV_AUTH": "true",
+    "APP_BASE_URL": "https://dev.riftpulse.me",
+    "RAILWAY_API_URL": "https://riftpulse-api-devteam-development.up.railway.app",
+    "TRUSTED_ORIGINS": "https://dev.riftpulse.me",
+    "DEVELOPER_EMAILS": "aburkhart573@gmail.com,tonychoppered@gmail.com,lukaslukaswolf371@gmail.com,rayan-bhr2003@hotmail.com,chrismeten0@gmail.com,iamgagecorduck@outlook.com",
+    "ALLOW_REMOTE_DEV_AUTH": "false",
+    "ALLOW_DEV_DOMAIN_AUTH": "true",
     "PADDLE_ENV": "sandbox"
   },
   "durable_objects": { "bindings": [{ "name": "CHAT_ROOM", "class_name": "ChatRoom" }] },
@@ -18,16 +21,16 @@
     "directory": "./dist/client",
     "binding": "ASSETS",
     "not_found_handling": "single-page-application",
-    "run_worker_first": ["/", "/api/*", "/downloads/*"]
+    "run_worker_first": ["/", "/api/*", "/downloads/RiftPulse*"]
   },
   "r2_buckets": [
-    { "binding": "AUDIO_BUCKET", "bucket_name": "riftpulse-audio" }
+    { "binding": "AUDIO_BUCKET", "bucket_name": "riftpulse-team-dev-audio" }
   ],
   "d1_databases": [
     {
       "binding": "DB",
-      "database_name": "riftpulse-dev-db",
-      "database_id": "1ebf28ca-fcc5-4cb6-8be3-92d889ffc090",
+      "database_name": "riftpulse-team-dev-db",
+      "database_id": "30ffb78e-fe17-4937-b433-07f6eeac8568",
       "migrations_dir": "migrations"
     }
   ]
