@@ -8,13 +8,13 @@ export function parseBeatSaverMapKey(input: string): string | null {
   if (!value || value.length > 300) return null;
 
   // Accept a bare hexadecimal map ID or a canonical BeatSaver map page URL.
-  if (/^[a-f0-9]{4,12}$/i.test(value)) return value.toLowerCase();
+  if (/^[a-f0-9]{1,12}$/i.test(value)) return value.toLowerCase();
 
   try {
     const url = new URL(value);
     if (url.protocol !== "https:" && url.protocol !== "http:") return null;
     if (url.hostname.toLowerCase() !== "beatsaver.com" && url.hostname.toLowerCase() !== "www.beatsaver.com") return null;
-    const match = url.pathname.match(/^\/maps\/([a-f0-9]{4,12})\/?$/i);
+    const match = url.pathname.match(/^\/maps\/([a-f0-9]{1,12})\/?$/i);
     return match ? match[1].toLowerCase() : null;
   } catch {
     return null;

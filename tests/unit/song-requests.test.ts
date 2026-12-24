@@ -51,3 +51,12 @@ test("BeatSaver map titles use song metadata with a subtitle when present", () =
   assert.equal(beatSaverSongName({ name: "Fallback title" }), "Fallback title");
   assert.equal(beatSaverSongName({ metadata: {} }), null);
 });
+
+test("classic BeatSaver hexadecimal IDs are accepted without minimum length padding", () => {
+  for (const key of ["3a","25f","abcdef123456"]) {
+    assert.equal(parseBeatSaverMapKey(key),key);
+    assert.equal(parseBeatSaverMapKey("https://beatsaver.com/maps/"+key), key);
+  }
+  assert.equal(parseBeatSaverMapKey("abcdef1234567"), null);
+  assert.equal(parseBeatSaverMapKey("25f/other"), null);
+});

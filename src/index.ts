@@ -511,6 +511,21 @@ export default {
   async fetch(request: Request, env: Env): Promise<Response> {
     const url = new URL(request.url);
     const requestId = crypto.randomUUID();
+    // Quest uses Android HTTPS, whose method whitelist can reject PATCH.
+    // Only paired-device mutations may use this explicit POST transport.
+    if (request.headers.has("x-riftpulse-method")) {
+      const allowedPath = /^\/api\/v1\/device\/(?:settings\/modules\/(?:chat|bsr-song-request|tts-sound-alerts)|audio\/config|song-requests\/(?:settings|[0-9a-f-]{36}))$/i.test(url.pathname);
+      if (request.method !== "POST" || request.headers.get("x-riftpulse-method") !== "PATCH" || !allowedPath)
+        return jsonError(405, "method_not_allowed", "Invalid device method override.", requestId);
+      if (!/^Bearer [0-9a-f]{64}$/i.test(request.headers.get("authorization") ?? ""))
+        return jsonError(401, "device_authentication_required", "Device credential required.", requestId);
+      const headers = new Headers(request.headers);
+      headers.delete("x-riftpulse-method");
+      const init: RequestInit & { duplex?: "half" } = {
+        method: "PATCH", headers, body: request.body, signal: request.signal, duplex: "half",
+      };
+      request = new Request(request.url, init);
+    }
     // Authentication cookies and CSRF checks are HTTPS-only in production. Redirect
     // browser-facing custom domains and Worker previews before proxying any API calls.
     // Do not redirect Railway's internal upstream host, which terminates TLS separately.
@@ -2307,7 +2322,7 @@ export default {
       const row = await env.DB.prepare(
         "SELECT beatsaver_key AS beatsaverKey, song_name AS songName FROM song_requests WHERE id = ? AND account_id = ? AND status IN ('queued', 'playing') LIMIT 1",
       ).bind(deviceSongRequestArchiveMatch[1], authContext.userId).first<{ beatsaverKey: string; songName: string }>();
-      if (!row || !/^[a-fA-F0-9]{5,8}$/.test(row.beatsaverKey)) {
+      if (!row || !/^[a-fA-F0-9]{1,12}$/.test(row.beatsaverKey)) {
         return jsonError(404, "song_request_not_found", "That active song request could not be found.", requestId);
       }
       try {
@@ -2463,7 +2478,7 @@ export default {
       const beatsaverKey = typeof value.beatsaverKey === "string" ? value.beatsaverKey.trim().toLowerCase() : "";
       const songName = typeof value.songName === "string" ? value.songName.trim().slice(0, 160) : "";
       if (Object.keys(value).some(key => key !== "beatsaverKey" && key !== "songName" && key !== "songRequestId")
-        || !/^[a-f0-9]{5,8}$/.test(beatsaverKey) || !songName) {
+        || !/^[a-f0-9]{1,12}$/.test(beatsaverKey) || !songName) {
         return jsonError(400, "validation_failed", "Provide a valid BeatSaver key and song name.", requestId);
       }
       if (value.songRequestId !== undefined && (typeof value.songRequestId !== "string"
@@ -2484,7 +2499,7 @@ export default {
       return Response.json({ blocked: true, removed: removed.meta?.changes ?? 0, blocklist: blocklist.results ?? [] }, { headers: JSON_HEADERS });
     }
 
-    const deviceSongRequestUnblockMatch = url.pathname.match(/^\/api\/v1\/device\/song-requests\/blocklist\/([a-f0-9]{5,8})$/i);
+    const deviceSongRequestUnblockMatch = url.pathname.match(/^\/api\/v1\/device\/song-requests\/blocklist\/([a-f0-9]{1,12})$/i);
     if (deviceSongRequestUnblockMatch && request.method === "DELETE") {
       const authContext = await getDeviceAuthContext(request, env);
       if (!authContext.ok) return jsonError(authContext.status, authContext.code, authContext.message, requestId);
