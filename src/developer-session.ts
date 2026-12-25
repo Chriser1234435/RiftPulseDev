@@ -57,6 +57,8 @@ export async function createDeveloperSessionToken(env: Env, email: string): Prom
 }
 
 export async function getDeveloperSessionEmail(request: Request, env: Env): Promise<string | null> {
+  // The public launch retires email-only developer sessions. Existing users use normal sign-in or password recovery.
+  if (env.PUBLIC_SIGNUP_ENABLED === "true") return null;
   const token = readCookie(request, DEVELOPER_SESSION_COOKIE);
   if (!token) return null;
   const parts = token.split(".");
