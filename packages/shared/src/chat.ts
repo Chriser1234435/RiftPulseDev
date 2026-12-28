@@ -134,7 +134,10 @@ export function normalizeTikTokProviderEvent(
       : ""));
   if (!eventId) return null;
   const gift = child(root, "giftDetails") ?? child(root, "extendedGiftInfo") ?? child(root, "gift");
-  const amountValue = root.amount ?? root.superChatAmount ?? root.bits;
+  const coinValue = gift?.diamondCount ?? gift?.diamond_count ?? root.diamondCount ?? root.diamond_count;
+  const repeatValue = Number(root.repeatCount ?? root.repeat_count ?? 1);
+  const coinTotal = kind==="gift" && typeof coinValue==="number" && Number.isSafeInteger(coinValue) && coinValue>=0 && Number.isSafeInteger(repeatValue) && repeatValue>0 && Number.isSafeInteger(coinValue*repeatValue) ? coinValue*repeatValue : null;
+  const amountValue = coinTotal ?? root.amount ?? root.superChatAmount ?? root.bits;
   const amount = typeof amountValue === "number" && Number.isFinite(amountValue) && amountValue >= 0 ? amountValue : null;
   const quantityValue = kind === "viewer_count"
     ? root.viewerCount ?? root.totalUser ?? root.total ?? root.totalUserCount ?? root.memberCount
@@ -149,7 +152,7 @@ export function normalizeTikTokProviderEvent(
     actorName: text(user?.displayName ?? user?.display_name ?? user?.nickname ?? user?.uniqueId ?? user?.displayId ?? user?.username, 80) || null,
     message: text(root.comment ?? root.message ?? root.text, 500) || null,
     itemName: text(gift?.giftName ?? gift?.name ?? root.giftName ?? root.gift_name ?? child(root, "trayInfo")?.name ?? (kind === "subscription" ? "TikTok LIVE subscription" : ""), 100) || null,
-    quantity, amount, currency: text(root.currency, 8) || null,
+    quantity, amount, currency: coinTotal!==null?"coins":text(root.currency, 8) || null,
     occurredAt: date(eventTime, receivedAt),
     receivedAt: receivedAt.toISOString(),
   };

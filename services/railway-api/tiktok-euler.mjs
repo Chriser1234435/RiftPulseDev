@@ -7,14 +7,14 @@ const USER_FIELDS = [
   "userId", "user_id", "id", "uniqueId", "nickname", "displayName", "display_name", "displayId", "username",
   "isModerator", "isSubscriber", "isVerified",
 ];
-const GIFT_FIELDS = ["giftId", "id", "giftName", "name", "giftType"];
+const GIFT_FIELDS = ["giftId", "id", "giftName", "name", "giftType", "diamondCount", "diamond_count"];
 const ROOT_FIELDS = [
   "msgId", "messageId", "commentId", "id", "roomId", "room_id", "roomName",
   "comment", "message", "text", "content", "createTime", "create_time", "timestamp",
   "isModerator", "isSubscriber", "repeatEnd", "repeatCount", "repeat_count",
   "count", "likeCount", "subMonth", "viewerCount", "totalUser", "total",
   "totalUserCount", "memberCount", "amount", "superChatAmount", "bits",
-  "currency", "giftId", "giftName", "gift_name",
+  "currency", "giftId", "giftName", "gift_name", "diamondCount", "diamond_count",
 ];
 
 function asRecord(value) {

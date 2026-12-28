@@ -1,4 +1,6 @@
 import type { Env } from "./env.ts";
+import {previewAllowed,previewState,previewResult} from "./v2-preview.ts";
+const previewLiveRequests = new WeakSet<Request>();
 import { API_VERSION, PROVIDERS, SUPPORTED_MODULES, validateCreatePairingChallenge, validateClaimPairing } from "../packages/contracts/src/v1.ts";
 import type { NormalizedProviderEvent, ProviderHealthSnapshot } from "../packages/contracts/src/chat-v1.ts";
 import { aggregateViewerCounts, emptyProviderHealth, normalizePlatformProviderEvent, normalizeTikTokChatMessage, normalizeTikTokProviderEvent, normalizeTwitchChatMessage, normalizeYouTubeChatMessage, normalizeYouTubeProviderEvent } from "../packages/shared/src/chat.ts";
@@ -1017,6 +1019,22 @@ export default {
       }, { headers: JSON_HEADERS });
     }
 
+    // Owner-only V2 preview, authenticated with normal production device credentials.
+    if (url.pathname.startsWith("/api/v1/device/v2/")) {
+      const a=await getDeviceAuthContext(request,env);if(!a.ok)return jsonError(a.status,a.code,a.message,requestId);
+      if(!env.DB||env.APP_BASE_URL!=="https://app.riftpulse.me"||!await previewAllowed(env.DB,a.userId))return jsonError(403,"preview_only","V2 preview is restricted to the linked owner",requestId);
+      if(url.pathname==="/api/v1/device/v2/state"&&request.method==="GET")return Response.json(await previewState(env.DB,a.userId),{headers:JSON_HEADERS});
+      if(url.pathname==="/api/v1/device/v2/result"&&request.method==="POST"){const raw=await request.text();if(raw.length>1024)return jsonError(413,"too_large","Result too large",requestId);let body:unknown;try{body=JSON.parse(raw)}catch{return jsonError(400,"invalid_result","Invalid result",requestId)}return previewResult(env.DB,a.userId,body)}
+      if(url.pathname==="/api/v1/device/v2/go-live"&&request.method==="POST"){
+        const claim=await env.DB.prepare("INSERT INTO v2_preview_sessions(account_id,started_at,last_check) VALUES(?,?,unixepoch()) ON CONFLICT(account_id) DO UPDATE SET last_check=excluded.last_check,started_at=CASE WHEN v2_preview_sessions.last_check<unixepoch()-3600 THEN excluded.started_at ELSE v2_preview_sessions.started_at END WHERE last_check<=unixepoch()-600").bind(a.userId,new Date().toISOString()).run();
+        if(!claim.success)return jsonError(503,"storage_unavailable","Preview storage unavailable",requestId);
+        if(!claim.meta?.changes)return jsonError(429,"cooldown","Wait 10 minutes between live checks",requestId);
+        const results=await Promise.all(["twitch/live-check","youtube/poll","tiktok/reconnect"].map(async p=>{try{const internal=new Request("https://app.riftpulse.me/api/v1/providers/"+p,{method:"POST",headers:{authorization:request.headers.get("authorization")!,origin:"https://app.riftpulse.me","content-type":"application/json"},body:"{}"});previewLiveRequests.add(internal);const r=await this.fetch(internal,env);return {provider:p.split("/")[0],status:r.status}}catch{return {provider:p.split("/")[0],status:502}}}));
+        return Response.json({results},{headers:JSON_HEADERS});
+      }
+      return jsonError(404,"not_found","Unknown preview route",requestId);
+    }
+
     // Device-authenticated feed for the native PCVR and Quest world-space chat panel.
     // The browser route remains account-session authenticated; game builds never need
     // a browser cookie or an account secret to read their own feed.
@@ -1243,7 +1261,9 @@ export default {
       return Response.json({ accountId: authContext.userId, username, saved: !!row, updatedAt: row?.updatedAt ?? null }, { headers: JSON_HEADERS });
     }
     if (url.pathname === "/api/v1/providers/tiktok/reconnect" && request.method === "POST") {
-      const authContext = await getAuthContext(request, env);
+      const preview = previewLiveRequests.has(request);
+      const authContext = preview ? await getDeviceAuthContext(request,env) : await getAuthContext(request, env);
+      if(preview&&authContext.ok&&(!env.DB||env.APP_BASE_URL!=="https://app.riftpulse.me"||!await previewAllowed(env.DB,authContext.userId)))return jsonError(403,"preview_only","V2 preview is restricted",requestId);
       if (!authContext.ok) return jsonError(authContext.status, authContext.code, authContext.message, requestId);
       if (!isTrustedMutationOrigin(request, env)) return jsonError(403, "untrusted_origin", "Request origin is not trusted.", requestId);
       if (!env.DB || !env.TIKTOK_CONNECTOR_INGEST_SECRET) {
@@ -1653,7 +1673,9 @@ export default {
     }
 
     if (url.pathname === "/api/v1/providers/twitch/live-check" && request.method === "POST") {
-      const authContext = await getAuthContext(request, env);
+      const preview = previewLiveRequests.has(request);
+      const authContext = preview ? await getDeviceAuthContext(request,env) : await getAuthContext(request, env);
+      if(preview&&authContext.ok&&(!env.DB||env.APP_BASE_URL!=="https://app.riftpulse.me"||!await previewAllowed(env.DB,authContext.userId)))return jsonError(403,"preview_only","V2 preview is restricted",requestId);
       if (!authContext.ok) return jsonError(authContext.status, authContext.code, authContext.message, requestId);
       if (!isTrustedMutationOrigin(request, env)) return jsonError(403, "untrusted_origin", "Request origin is not trusted.", requestId);
       if (!env.DB || !env.TWITCH_CLIENT_ID || !env.TWITCH_CLIENT_SECRET) {
@@ -2011,7 +2033,9 @@ export default {
     }
 
     if (url.pathname === "/api/v1/providers/youtube/poll" && request.method === "POST") {
-      const authContext = await getAuthContext(request, env);
+      const preview = previewLiveRequests.has(request);
+      const authContext = preview ? await getDeviceAuthContext(request,env) : await getAuthContext(request, env);
+      if(preview&&authContext.ok&&(!env.DB||env.APP_BASE_URL!=="https://app.riftpulse.me"||!await previewAllowed(env.DB,authContext.userId)))return jsonError(403,"preview_only","V2 preview is restricted",requestId);
       if (!authContext.ok) return jsonError(authContext.status, authContext.code, authContext.message, requestId);
       if (!isTrustedMutationOrigin(request, env)) return jsonError(403, "untrusted_origin", "Request origin is not trusted.", requestId);
       if (!env.DB || !env.TOKEN_ENCRYPTION_KEY || !env.YOUTUBE_CLIENT_ID || !env.YOUTUBE_CLIENT_SECRET) {
