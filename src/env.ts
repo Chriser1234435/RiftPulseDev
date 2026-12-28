@@ -15,6 +15,7 @@ export interface D1Database {
   exec(query: string): Promise<{ count: number; duration: number }>;
 }
 export interface Env {
+  V2_VERIFY_DEVELOPER?: (discordId:string)=>Promise<boolean>;
   DB?: D1Database;
   AUDIO_BUCKET?: {
     put(key: string, value: ArrayBuffer | ArrayBufferView, options?: { httpMetadata?: { contentType?: string; cacheControl?: string }; customMetadata?: Record<string, string> }): Promise<unknown>;

@@ -126,6 +126,12 @@ env.TIKTOK_RECONNECT = async (accountId) => typeof stopTikTokEulerConnector.reco
 // Private dev bridge: Railway never receives dev browser cookies or device credentials.
 const devBridgeSecret = process.env.DEV_RAILWAY_BRIDGE_SECRET?.trim();
 const devOrigin = "https://dev.riftpulse.me";
+env.V2_VERIFY_DEVELOPER = async discordId => {
+ if(!devBridgeSecret||!/^\d{17,20}$/.test(discordId))return false;
+ const r=await fetch(devOrigin+"/team/hooks/v2-member",{method:"POST",headers:{"x-riftpulse-dev-bridge":devBridgeSecret,"content-type":"application/json"},body:JSON.stringify({discordId}),redirect:"error",signal:AbortSignal.timeout(5000)});
+ if(!r.ok)return false;
+ return (await r.json()).allowed===true;
+};
 const devWorker = { async fetch(request) {
   const path = new URL(request.url).pathname;
   if (!["/api/v1/internal/tiktok/accounts", "/api/v1/internal/tiktok/status", "/api/v1/providers/tiktok/ingest"].includes(path)) return new Response(null, {status: 403});

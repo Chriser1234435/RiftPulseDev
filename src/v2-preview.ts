@@ -1,6 +1,10 @@
 import type {D1Database} from './env.ts';
-export const previewDiscordId='1259187168769998943';
-export async function previewAllowed(db:D1Database,id:string){return !!await db.prepare("SELECT 1 AS allowed FROM public_pulser_links l JOIN accounts a ON a.id=l.account_id WHERE l.account_id=? AND l.discord_id=? AND a.status='active' LIMIT 1").bind(id,previewDiscordId).first()}
+export async function previewAllowed(db:D1Database,id:string,verifyMember?:(discordId:string)=>Promise<boolean>){
+ if(!verifyMember)return false;
+ const row=await db.prepare("SELECT l.discord_id AS discordId FROM public_pulser_links l JOIN accounts a ON a.id=l.account_id WHERE l.account_id=? AND a.status='active' LIMIT 1").bind(id).first<{discordId:string}>();
+ if(!row||!/^\d{17,20}$/.test(row.discordId))return false;
+ try{return await verifyMember(row.discordId)}catch{return false}
+}
 export async function previewState(db:D1Database,id:string){
  const [r,live,health]=await Promise.all([
  db.prepare('SELECT COUNT(*) AS clears,COALESCE(MAX(difficulty=4),0) AS expertPlus,COALESCE(MAX(full_combo),0) AS fullCombo FROM v2_preview_results WHERE account_id=?').bind(id).first<{clears:number,expertPlus:number,fullCombo:number}>(),

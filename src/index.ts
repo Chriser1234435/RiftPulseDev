@@ -1019,10 +1019,10 @@ export default {
       }, { headers: JSON_HEADERS });
     }
 
-    // Owner-only V2 preview, authenticated with normal production device credentials.
+    // Developer-only V2 preview, authenticated with normal production device credentials.
     if (url.pathname.startsWith("/api/v1/device/v2/")) {
       const a=await getDeviceAuthContext(request,env);if(!a.ok)return jsonError(a.status,a.code,a.message,requestId);
-      if(!env.DB||env.APP_BASE_URL!=="https://app.riftpulse.me"||!await previewAllowed(env.DB,a.userId))return jsonError(403,"preview_only","V2 preview is restricted to the linked owner",requestId);
+      if(!env.DB||env.APP_BASE_URL!=="https://app.riftpulse.me"||!await previewAllowed(env.DB,a.userId,env.V2_VERIFY_DEVELOPER))return jsonError(403,"preview_only","V2 preview requires an active developer account linked to the same Discord account",requestId);
       if(url.pathname==="/api/v1/device/v2/state"&&request.method==="GET")return Response.json(await previewState(env.DB,a.userId),{headers:JSON_HEADERS});
       if(url.pathname==="/api/v1/device/v2/result"&&request.method==="POST"){const raw=await request.text();if(raw.length>1024)return jsonError(413,"too_large","Result too large",requestId);let body:unknown;try{body=JSON.parse(raw)}catch{return jsonError(400,"invalid_result","Invalid result",requestId)}return previewResult(env.DB,a.userId,body)}
       if(url.pathname==="/api/v1/device/v2/go-live"&&request.method==="POST"){
@@ -1263,7 +1263,7 @@ export default {
     if (url.pathname === "/api/v1/providers/tiktok/reconnect" && request.method === "POST") {
       const preview = previewLiveRequests.has(request);
       const authContext = preview ? await getDeviceAuthContext(request,env) : await getAuthContext(request, env);
-      if(preview&&authContext.ok&&(!env.DB||env.APP_BASE_URL!=="https://app.riftpulse.me"||!await previewAllowed(env.DB,authContext.userId)))return jsonError(403,"preview_only","V2 preview is restricted",requestId);
+      if(preview&&authContext.ok&&(!env.DB||env.APP_BASE_URL!=="https://app.riftpulse.me"||!await previewAllowed(env.DB,authContext.userId,env.V2_VERIFY_DEVELOPER)))return jsonError(403,"preview_only","V2 preview is restricted",requestId);
       if (!authContext.ok) return jsonError(authContext.status, authContext.code, authContext.message, requestId);
       if (!isTrustedMutationOrigin(request, env)) return jsonError(403, "untrusted_origin", "Request origin is not trusted.", requestId);
       if (!env.DB || !env.TIKTOK_CONNECTOR_INGEST_SECRET) {
@@ -1675,7 +1675,7 @@ export default {
     if (url.pathname === "/api/v1/providers/twitch/live-check" && request.method === "POST") {
       const preview = previewLiveRequests.has(request);
       const authContext = preview ? await getDeviceAuthContext(request,env) : await getAuthContext(request, env);
-      if(preview&&authContext.ok&&(!env.DB||env.APP_BASE_URL!=="https://app.riftpulse.me"||!await previewAllowed(env.DB,authContext.userId)))return jsonError(403,"preview_only","V2 preview is restricted",requestId);
+      if(preview&&authContext.ok&&(!env.DB||env.APP_BASE_URL!=="https://app.riftpulse.me"||!await previewAllowed(env.DB,authContext.userId,env.V2_VERIFY_DEVELOPER)))return jsonError(403,"preview_only","V2 preview is restricted",requestId);
       if (!authContext.ok) return jsonError(authContext.status, authContext.code, authContext.message, requestId);
       if (!isTrustedMutationOrigin(request, env)) return jsonError(403, "untrusted_origin", "Request origin is not trusted.", requestId);
       if (!env.DB || !env.TWITCH_CLIENT_ID || !env.TWITCH_CLIENT_SECRET) {
@@ -2035,7 +2035,7 @@ export default {
     if (url.pathname === "/api/v1/providers/youtube/poll" && request.method === "POST") {
       const preview = previewLiveRequests.has(request);
       const authContext = preview ? await getDeviceAuthContext(request,env) : await getAuthContext(request, env);
-      if(preview&&authContext.ok&&(!env.DB||env.APP_BASE_URL!=="https://app.riftpulse.me"||!await previewAllowed(env.DB,authContext.userId)))return jsonError(403,"preview_only","V2 preview is restricted",requestId);
+      if(preview&&authContext.ok&&(!env.DB||env.APP_BASE_URL!=="https://app.riftpulse.me"||!await previewAllowed(env.DB,authContext.userId,env.V2_VERIFY_DEVELOPER)))return jsonError(403,"preview_only","V2 preview is restricted",requestId);
       if (!authContext.ok) return jsonError(authContext.status, authContext.code, authContext.message, requestId);
       if (!isTrustedMutationOrigin(request, env)) return jsonError(403, "untrusted_origin", "Request origin is not trusted.", requestId);
       if (!env.DB || !env.TOKEN_ENCRYPTION_KEY || !env.YOUTUBE_CLIENT_ID || !env.YOUTUBE_CLIENT_SECRET) {
