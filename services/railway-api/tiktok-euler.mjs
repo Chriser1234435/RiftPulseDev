@@ -148,7 +148,7 @@ export function makeEulerUrl(username, apiKey) {
   return url;
 }
 
-export function startTikTokEulerConnector({ worker, env }) {
+export function startTikTokEulerConnector({ worker, env, maxAccountsOverride, capacity }) {
   const disabled = process.env.TIKTOK_EULER_CONNECTOR_DISABLED === "true";
   const apiKey = process.env.EULER_API_KEY?.trim();
   const secret = env.TIKTOK_CONNECTOR_INGEST_SECRET?.trim();
@@ -161,7 +161,7 @@ export function startTikTokEulerConnector({ worker, env }) {
     return async () => {};
   }
 
-  const maxAccounts = Math.max(1, Math.min(MAX_CONCURRENT, Number(process.env.TIKTOK_EULER_MAX_ACCOUNTS) || MAX_CONCURRENT));
+  const maxAccounts = Math.max(1, Math.min(MAX_CONCURRENT, maxAccountsOverride || Number(process.env.TIKTOK_EULER_MAX_ACCOUNTS) || MAX_CONCURRENT));
   const runners = new Map();
   let stopped = false;
   let syncInProgress = false;
@@ -377,6 +377,7 @@ export function startTikTokEulerConnector({ worker, env }) {
 
       for (const account of desired.values()) {
         if (runners.has(account.accountId)) continue;
+        if (runners.size >= maxAccounts || (capacity && capacity() <= 0)) continue;
         // Start only the account explicitly selected by the user.
         const runner = new AccountRunner(account);
         runners.set(account.accountId, runner);
@@ -409,5 +410,6 @@ export function startTikTokEulerConnector({ worker, env }) {
     await syncAccounts(accountId);
     return runners.has(accountId);
   };
+  stopTikTokEulerConnector.activeCount = () => runners.size;
   return stopTikTokEulerConnector;
 }

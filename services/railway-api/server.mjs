@@ -1,5 +1,5 @@
 import { createServer } from "node:http";
-import { createHash } from "node:crypto";
+import { createHash, timingSafeEqual } from "node:crypto";
 import { createAuth } from "../../src/auth.ts";
 import worker from "../../src/index.ts";
 import { getDeveloperSession } from "../../src/developer-session.ts";
@@ -119,8 +119,26 @@ const env = {
   KICK_REDIRECT_URI: process.env.KICK_REDIRECT_URI,
 };
 
-const stopTikTokEulerConnector = startTikTokEulerConnector({ worker, env });
+const stopTikTokEulerConnector = startTikTokEulerConnector({ worker, env, capacity:()=>Math.max(0, Math.min(25, Number(process.env.TIKTOK_EULER_MAX_ACCOUNTS)||25) - (stopTikTokEulerConnector.activeCount?.() || 0) - (stopDevConnector?.activeCount?.() || 0)) });
 env.TIKTOK_RECONNECT = async (accountId) => typeof stopTikTokEulerConnector.reconnectAccount === "function" ? stopTikTokEulerConnector.reconnectAccount(accountId) : false;
+
+
+// Private dev bridge: Railway never receives dev browser cookies or device credentials.
+const devBridgeSecret = process.env.DEV_RAILWAY_BRIDGE_SECRET?.trim();
+const devOrigin = "https://dev.riftpulse.me";
+const devWorker = { async fetch(request) {
+  const path = new URL(request.url).pathname;
+  if (!["/api/v1/internal/tiktok/accounts", "/api/v1/internal/tiktok/status", "/api/v1/providers/tiktok/ingest"].includes(path)) return new Response(null, {status: 403});
+  const headers = new Headers(request.headers);
+  headers.set("x-riftpulse-dev-bridge", devBridgeSecret);
+  return fetch(devOrigin + path, {method:request.method,headers, ...(request.method === "GET" ? {} : {body:await request.arrayBuffer()}),redirect:"error",signal:AbortSignal.timeout(15000)});
+}};
+const stopDevConnector = devBridgeSecret ? startTikTokEulerConnector({worker:devWorker,env:{TIKTOK_CONNECTOR_INGEST_SECRET:devBridgeSecret},maxAccountsOverride:1,capacity:()=>Math.max(0, Math.min(25, Number(process.env.TIKTOK_EULER_MAX_ACCOUNTS)||25) - (stopTikTokEulerConnector.activeCount?.() || 0))}) : null;
+function bridgeAuthorized(value) {
+  const supplied = Buffer.from(String(value || ""));
+  const expected = Buffer.from(devBridgeSecret || "");
+  return expected.length >= 32 && supplied.length === expected.length && timingSafeEqual(supplied, expected);
+}
 
 const server = createServer(async (req, res) => {
   try {
@@ -129,6 +147,19 @@ const server = createServer(async (req, res) => {
     for (const [name, value] of Object.entries(req.headers)) {
       if (Array.isArray(value)) headers.set(name, value.join(", "));
       else if (value !== undefined) headers.set(name, value);
+    }
+    if (requestUrl.pathname.startsWith("/internal/riftpulse-dev/")) {
+      let status=404, result={ok:false};
+      if (!bridgeAuthorized(headers.get("x-riftpulse-dev-bridge"))) status=401;
+      else if (requestUrl.pathname === "/internal/riftpulse-dev/health" && req.method === "GET") {
+        const check=await devWorker.fetch(new Request("https://riftpulse.internal/api/v1/internal/tiktok/accounts",{headers:{authorization:"Bearer "+devBridgeSecret}}));
+        status=check.ok && stopDevConnector?.reconnectAccount ? 200 : 503; result={ok:status===200,dev:true};
+      } else if (requestUrl.pathname === "/internal/riftpulse-dev/tiktok/reconnect" && req.method === "POST") {
+        const accountId=requestUrl.searchParams.get("accountId");
+        if (!accountId || !/^[a-zA-Z0-9_-]{1,128}$/.test(accountId)) status=400;
+        else { const accepted=await stopDevConnector?.reconnectAccount?.(accountId); status=accepted?200:409; result={ok:!!accepted}; }
+      }
+      res.writeHead(status, JSON_HEADERS); return res.end(JSON.stringify(result));
     }
     if (req.method === "OPTIONS") {
       const allowedOrigins = (process.env.TRUSTED_ORIGINS || "https://app.riftpulse.me,https://riftpulse.me")
@@ -217,7 +248,7 @@ let shuttingDown = false;
 async function shutdown() {
   if (shuttingDown) return;
   shuttingDown = true;
-  await stopTikTokEulerConnector();
+  await Promise.allSettled([stopTikTokEulerConnector(), stopDevConnector?.()]);
   for (const client of wss.clients) {
     try { client.close(1001, "RiftPulse API shutting down"); } catch {}
   }
